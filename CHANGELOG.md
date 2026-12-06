@@ -5,12 +5,42 @@
 Part of the 0.5.0 API break (the version number moves when the release is
 cut). zid now diverges from the-grid: `src/` and `tests/it/` are no longer
 the grid's copy, and the security review's proposals land here as code.
-No key, DID or encoding of 0.4.0 changes: every known-answer value and
-vector is unchanged, and 0.4.0 Shamir shares still decode. New shares from
-`shamir_split` use a new, checksummed encoding (proposal 7, below).
+No key changes: the same root key derives the same keys, every 0.4.0
+known-answer value and vector is unchanged, and 0.4.0 Shamir shares still
+decode. DIDs and the machine public key encoding do change (proposal 11,
+below): zid now issues version 3 DIDs and writes `MachinePublicKey`
+version 2, and reads the 0.4.0 forms through explicitly named migration
+APIs until 0.6.0. New shares from `shamir_split` use a new, checksummed
+encoding (proposal 7, below).
 
 ### Breaking changes
 
+- **Version 3 DIDs (proposal 11; code H1, M1 and M2, dependency M1).** A
+  fingerprint is now 49 bytes: `0x03 ‖ SHA-384(input)`, where every input
+  field is `lp(x)` (`x` behind its length as u32 big-endian): the label
+  `zid:fingerprint:v3`, a role (1 identity, 2 machine), then the
+  signature algorithm id and verifying key, and for a machine also the KEM
+  algorithm id and encapsulation key. A DID is `did:zid:` + base58 of the
+  49 bytes. So every identity and machine DID changes once; a machine DID
+  now covers both public keys, and never equals the identity DID of the
+  same ML-DSA key. `did()`, `fingerprint()` and `matches_did()` on
+  `IdentityVerifyingKey`, `IdentitySigningKey` and `MachinePublicKey`
+  return or check v3 only. `IdentityBundle.did` and `IdentityInfo.did` are
+  v3 DIDs.
+- **`Fingerprint` API.** A `Fingerprint` is v2 or v3 (`version()`).
+  `Fingerprint::from_bytes` takes `&[u8]` (32 or 49 bytes) and returns a
+  `Result`; `as_bytes()` returns `&[u8]`. `From<[u8; 32]>` and the const
+  `from_bytes([u8; 32])` are removed. `from_did` reads v2 and v3 DIDs, and
+  refuses a suffix over 67 characters before decoding (was 44). A v2 and
+  a v3 fingerprint are never equal.
+- **`MachinePublicKey` version 2 (4171 bytes):** `0x02 ‖ sig_alg ‖
+  lp(ML-DSA-87 vk) ‖ kem_alg ‖ lp(ML-KEM-1024 ek)`.
+  `MACHINE_PUBLIC_KEY_VERSION` is 2, and `from_bytes` reads only version
+  2. Capabilities and epoch left the public key: `capabilities()` and
+  `epoch()` are removed from `MachinePublicKey` (they stay on
+  `MachineKeyPair`) and come from a `MachineCertificate` instead.
+- **`SignatureAlgorithm` and `KemAlgorithm` are `#[non_exhaustive]`**, so
+  a later algorithm is a new variant, not a breaking release.
 - **Signing contexts (proposal 13, code M2).** Every signature is made and
   checked under a `SigningContext`, encoded `zid:v3:<role>:<purpose>` and
   passed as the FIPS 204 context string of pure ML-DSA-87. Roles are
@@ -47,9 +77,10 @@ vector is unchanged, and 0.4.0 Shamir shares still decode. New shares from
   u32 big-endian length-prefixed fields: `zid:v3:kem-derive-key`, the
   purpose, the recipient's tagged ML-DSA-87 and ML-KEM-1024 public keys,
   the tagged bundle, then N (16 to 64). The recipient is named by its keys,
-  not by its fingerprint, which covers only the ML-DSA key and changes with
-  v3 DIDs. The docs of `decapsulate` now say that `Ok` does not mean the
-  bundle was meant for this key.
+  not by its fingerprint, which in 0.4.0 covered only the ML-DSA key and
+  changed with v3 DIDs; the value is pinned, so it stays that way. The docs
+  of `decapsulate` now say that `Ok` does not mean the bundle was meant for
+  this key.
 - New public items: `SigningContext`, `SigningRole`,
   `SIGNING_CONTEXT_PREFIX`, `MAX_SIGNING_CONTEXT_LEN`,
   `KEM_DERIVE_KEY_LABEL`, `MIN_DERIVED_KEY_LEN`, `MAX_DERIVED_KEY_LEN`,
@@ -62,6 +93,37 @@ vector is unchanged, and 0.4.0 Shamir shares still decode. New shares from
   `derive_key` value for the fixed ciphertext, also recomputed from the
   documented layout. The 0.4.0 signatures are checked with `verify_legacy`
   and with `ml-dsa` and an empty context.
+- **`MachineCertificate` (proposal 11, code H1).** The identity key's
+  signed statement about a machine key: `1 ‖ lp(identity fingerprint) ‖
+  identity_id ‖ machine_id ‖ epoch (u64 BE) ‖ capabilities (u32 BE) ‖
+  lp(machine fingerprint) ‖ lp(signature)`, 4783 bytes, signed under
+  `zid:v3:identity:machine-cert` over every byte before the signature.
+  `MachineCertificate::issue` is its own function (derivation does not
+  return a certificate); `verify` takes the identity verifying key and the
+  machine public key and fails with `FingerprintMismatch` if either does
+  not match, or `SignatureVerifyFailed`. Strict `from_bytes` accepts only
+  v3 fingerprints inside. zid does not check that the certified key was
+  derived with the stated epoch and capabilities: the identity vouches for
+  what it signs.
+- **Migration APIs, removed in 0.6.0.** `fingerprint_v2()` on
+  `IdentityVerifyingKey`, `IdentitySigningKey` and `MachinePublicKey`
+  computes the 0.4.0 fingerprint, to recognise a stored v2 DID.
+  `MachinePublicKeyV1` reads the 4173-byte 0.4.0 encoding (`from_bytes`,
+  `key()`, `into_key()`), with `claimed_capabilities()` and
+  `claimed_epoch()` named for what they are: unauthenticated claims. It
+  has no encoder.
+- New public items: `FingerprintVersion`, `FINGERPRINT_VERSION` (3),
+  `Fingerprint::LEN` (49) and `Fingerprint::V2_LEN` (32),
+  `MACHINE_CERTIFICATE_VERSION` (1), `MACHINE_CERTIFICATE_PURPOSE`
+  (`machine-cert`), `MachinePublicKey::matches_did`,
+  `KemAlgorithm::encapsulation_key_len`.
+- **Known-answer vectors for v3**, next to the 0.4.0 ones: v3 identity and
+  machine fingerprints and DIDs (also recomputed independently with
+  `sha2::Sha384` from the documented layout),
+  `tests/vectors/machine_public_key_v2.hex`, and a stored
+  `tests/vectors/machine_certificate.hex` that must verify. The 0.4.0
+  fingerprints, DIDs and machine key encoding are read through
+  `fingerprint_v2()` and `MachinePublicKeyV1`, with their values unchanged.
 
 ### Tests
 
@@ -88,6 +150,15 @@ vector is unchanged, and 0.4.0 Shamir shares still decode. New shares from
   `machine_did_differs_from_identity_did_of_same_key` (code M2, proposals
   11 and 13). Remove an `#[ignore]` when its fix ships. Review note N3 is
   closed.
+- **Version 3 identifiers are tested.** `machine_did_covers_kem_key` and
+  `machine_did_differs_from_identity_did_of_same_key` are no longer
+  ignored and pass. A new property test checks that a certificate with a
+  changed capability or epoch never verifies, and `tests/it/certificates.rs`
+  covers issuing, verifying, wrong keys and strict decoding. The three
+  share tests (`share_with_x_zero_is_refused`,
+  `corrupted_share_never_recovers_other_secret` and
+  `recovery_never_yields_other_identity`) stay ignored until the shares API
+  change (proposals 7 and 12).
 - **README examples are compiled and run.** `tests/readme.rs` holds a test
   for each `rust` example in `README.md`, copied verbatim, and fails if an
   example in the README no longer matches its copy (or if the number of
@@ -141,7 +212,16 @@ vector is unchanged, and 0.4.0 Shamir shares still decode. New shares from
 - **`Fingerprint::from_did` refuses a suffix over 44 characters before
   decoding it (proposal 16, code L6).** Base58 decoding is quadratic, and a
   one-million-character DID used to take 200 s to reject; it is now
-  rejected at once.
+  rejected at once. With v3 DIDs the bound is 67 characters, the longest
+  49-byte value.
+- **A machine is named and certified by its identity (proposal 11, code
+  H1, M1 and M2).** A swapped KEM key now changes the machine's DID, a
+  machine DID never equals an identity DID, new DIDs use SHA-384 instead
+  of SHA3-256 (SHA3-256 stays only to compute and read v2 DIDs during
+  migration), and capabilities, epoch and the machine's identity are
+  authenticated by a `MachineCertificate`. The README duties and the
+  review record say what is left: check the certificate, and accept v2
+  DIDs only for migration.
 - **The entropy check reports no measurements (proposal 16, code L4).**
   Every check runs on every candidate, and the error is a fixed message
   per check. It is documented as a sanity check for a broken generator,
@@ -155,10 +235,12 @@ vector is unchanged, and 0.4.0 Shamir shares still decode. New shares from
   comment on why and what must hold; a unit test checks the hidden signing
   path against `ml-dsa`'s public verifier. The two RustCrypto requests that
   would remove them are written, ready to file, in the review record.
-- **Review record and README updated.** The status of code M2, L2 to L7
-  and dependency L2 in `docs/security-review-post-quantum.md`, a status
-  line on proposals 3, 4 and 13 to 17 in `docs/upstream-proposals.md`, and
-  the README Security duties for contexts, `derive_key` and capabilities.
+- **Review record and README updated.** The status of code H1, M1, M2,
+  L2 to L7 and N1 and dependency M1 and L2 in
+  `docs/security-review-post-quantum.md`, a status line on proposals 3, 4,
+  11 and 13 to 17 in `docs/upstream-proposals.md`, and the README Security
+  duties for contexts, `derive_key`, capabilities, machine certificates
+  and v2 DIDs.
 - **README Security section.** What a caller must do with zid 0.4.0 today,
   one point each: authenticate the whole `MachinePublicKey` before
   encapsulating (its DID covers only the ML-DSA key); compare the identity

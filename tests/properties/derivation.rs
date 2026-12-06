@@ -180,9 +180,10 @@ proptest! {
         prop_assert_ne!(machine.did(), identity);
     }
 
-    /// Capabilities are policy, not key material, and the key reports back
-    /// the capabilities and epoch it was derived with. This stays true under
-    /// proposal 11, which moves both into a certificate instead of the DID.
+    /// Capabilities are policy, not key material: they change neither the
+    /// keys, nor the encoding, nor the DID (proposal 11 moves them into a
+    /// certificate). The key pair reports back the capabilities and epoch
+    /// it was derived with.
     #[test]
     fn capabilities_do_not_change_key_material(
         inputs in machine_inputs(),
@@ -198,11 +199,12 @@ proptest! {
         let (a, b) = (pair_a.public_key(), pair_b.public_key());
         prop_assert_eq!(a.ml_dsa_bytes(), b.ml_dsa_bytes());
         prop_assert_eq!(a.ml_kem_bytes(), b.ml_kem_bytes());
+        prop_assert_eq!(a.to_bytes(), b.to_bytes());
+        prop_assert_eq!(a.fingerprint(), b.fingerprint());
         prop_assert_eq!(a.did(), b.did());
         prop_assert_eq!(pair_a.capabilities(), caps_a);
-        prop_assert_eq!(a.capabilities(), caps_a);
-        prop_assert_eq!(b.capabilities(), caps_b);
+        prop_assert_eq!(pair_b.capabilities(), caps_b);
         prop_assert_eq!(pair_a.epoch(), inputs.epoch);
-        prop_assert_eq!(a.epoch(), inputs.epoch);
+        prop_assert_eq!(pair_b.epoch(), inputs.epoch);
     }
 }

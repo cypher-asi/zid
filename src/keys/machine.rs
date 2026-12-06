@@ -1,17 +1,25 @@
 //! Machine key pairs: ML-DSA-87 signing and ML-KEM-1024 encapsulation.
 //!
-//! Encoded [`MachinePublicKey`] (4173 bytes):
-//! `version (1) || ML-DSA-87 vk (2592) || ML-KEM-1024 ek (1568) || caps (u32 LE) || epoch (u64 LE)`.
+//! Encoded [`MachinePublicKey`], version 2 (4171 bytes), where `lp(x)` is
+//! `x` behind its length as a u32 big-endian:
+//!
+//! ```text
+//! version (1) = 2 ‖ sig_alg (1) ‖ lp(ML-DSA-87 vk (2592)) ‖ kem_alg (1) ‖ lp(ML-KEM-1024 ek (1568))
+//! ```
+//!
+//! The public key holds only the two keys. Capabilities and epoch are
+//! policy that changes over a key's life; they are authenticated by a
+//! [`MachineCertificate`](crate::MachineCertificate) signed by the identity
+//! key, never by the key encoding (review finding code H1). The version 1
+//! encoding of zid 0.4.0, which carried them unauthenticated, is read by
+//! [`MachinePublicKeyV1`](crate::MachinePublicKeyV1).
 //!
 //! Capabilities are enforced on the holder's side: [`MachineKeyPair::sign`]
 //! needs [`SIGN`](MachineKeyCapabilities::SIGN) and
 //! [`MachineKeyPair::decapsulate`] needs
 //! [`ENCRYPT`](MachineKeyCapabilities::ENCRYPT). That guards against
 //! mistakes by whoever holds the key; it proves nothing to anyone else. The
-//! flags are not part of key derivation, and the flags in a
-//! [`MachinePublicKey`] someone hands you are only a claim: a verifier must
-//! rely on capabilities only from an identity-signed statement about the
-//! machine key, never from the key encoding itself.
+//! flags are not part of key derivation.
 
 use ml_dsa::MlDsa87;
 use ml_kem::{KeyExport, MlKem1024};
@@ -27,12 +35,13 @@ use crate::ops::signing::{
     decode_ml_dsa87_vk, encode_ml_dsa87_vk, sign_ml_dsa87, verify_ml_dsa87, Signature,
     SignatureAlgorithm, ML_DSA_87_VERIFYING_KEY_LEN,
 };
+use crate::wire::{push_field, Reader};
 
-/// Version byte of the [`MachinePublicKey`] encoding.
-pub const MACHINE_PUBLIC_KEY_VERSION: u8 = 1;
+/// Version byte of the [`MachinePublicKey`] encoding zid writes.
+pub const MACHINE_PUBLIC_KEY_VERSION: u8 = 2;
 
 type KemDecapKey = ml_kem::DecapsulationKey<MlKem1024>;
-type KemEncapKey = ml_kem::EncapsulationKey<MlKem1024>;
+pub(crate) type KemEncapKey = ml_kem::EncapsulationKey<MlKem1024>;
 
 /// Machine key pair: ML-DSA-87 signing key and ML-KEM-1024 decapsulation
 /// key. Both secrets are zeroized on drop.
@@ -102,18 +111,17 @@ impl MachineKeyPair {
         }
     }
 
-    /// The corresponding public key.
+    /// The corresponding public key (the two public keys only).
     pub fn public_key(&self) -> MachinePublicKey {
         let vk: &ml_dsa::VerifyingKey<MlDsa87> = self.ml_dsa.as_ref();
         MachinePublicKey {
             ml_dsa: vk.clone(),
             ml_kem: self.ml_kem_decap.encapsulation_key().clone(),
-            capabilities: self.capabilities,
-            epoch: self.epoch,
         }
     }
 
-    /// The capability flags granted to this machine.
+    /// The capability flags this key pair was derived with. Others learn
+    /// them from a [`MachineCertificate`](crate::MachineCertificate).
     pub fn capabilities(&self) -> MachineKeyCapabilities {
         self.capabilities
     }
@@ -133,32 +141,30 @@ impl core::fmt::Debug for MachineKeyPair {
     }
 }
 
-/// Machine public key: ML-DSA-87 verifying key, ML-KEM-1024 encapsulation
-/// key, capabilities and epoch.
+/// Machine public key: an ML-DSA-87 verifying key and an ML-KEM-1024
+/// encapsulation key.
+///
+/// It says nothing about the machine's capabilities, epoch or identity:
+/// those come from a verified
+/// [`MachineCertificate`](crate::MachineCertificate).
 #[derive(Clone, PartialEq, Debug)]
 pub struct MachinePublicKey {
     pub(crate) ml_dsa: ml_dsa::VerifyingKey<MlDsa87>,
     pub(crate) ml_kem: KemEncapKey,
-    pub(crate) capabilities: MachineKeyCapabilities,
-    pub(crate) epoch: u64,
 }
 
 impl Eq for MachinePublicKey {}
 
-const DSA_START: usize = 1;
-const KEM_START: usize = DSA_START + ML_DSA_87_VERIFYING_KEY_LEN;
-const CAPS_START: usize = KEM_START + ML_KEM_1024_ENCAPSULATION_KEY_LEN;
-const EPOCH_START: usize = CAPS_START + 4;
-
 impl MachinePublicKey {
-    /// Encoded length in bytes.
-    pub const ENCODED_LEN: usize = EPOCH_START + 8;
+    /// Encoded length in bytes (version 2).
+    pub const ENCODED_LEN: usize =
+        1 + 1 + 4 + ML_DSA_87_VERIFYING_KEY_LEN + 1 + 4 + ML_KEM_1024_ENCAPSULATION_KEY_LEN;
 
     /// Verify a signature over `msg` made under `ctx` with the ML-DSA-87 key.
     ///
     /// `ctx` must be a [`machine`](SigningRole::Machine) context; another
-    /// role is [`CryptoError::InvalidSigningContext`]. The capabilities in
-    /// this public key are not checked: they are the holder's claim.
+    /// role is [`CryptoError::InvalidSigningContext`]. Whether the machine
+    /// may sign is said by its certificate, not checked here.
     pub fn verify(
         &self,
         ctx: &SigningContext,
@@ -176,14 +182,37 @@ impl MachinePublicKey {
         verify_ml_dsa87(&self.ml_dsa, &[], msg, sig)
     }
 
-    /// Fingerprint of the ML-DSA-87 key (same function as identity keys).
+    /// v3 fingerprint of the machine, in the machine role: it covers both
+    /// public keys with their algorithm ids.
     pub fn fingerprint(&self) -> Fingerprint {
-        Fingerprint::compute(SignatureAlgorithm::MlDsa87, &self.ml_dsa_bytes())
+        Fingerprint::machine(
+            SignatureAlgorithm::MlDsa87,
+            &self.ml_dsa_bytes(),
+            KemAlgorithm::MlKem1024,
+            &self.ml_kem_bytes(),
+        )
     }
 
-    /// `did:zid:` identifier of the ML-DSA-87 key.
+    /// v2 fingerprint, as zid 0.4.0 computed a machine's: the fingerprint
+    /// of the ML-DSA-87 key alone, with no role.
+    ///
+    /// **Migration only, removed in 0.6.0.** It does not cover the ML-KEM
+    /// key (review finding code H1): use it only to recognise a machine
+    /// `did:zid:` stored before 0.5.0, never to authenticate the machine.
+    pub fn fingerprint_v2(&self) -> Fingerprint {
+        Fingerprint::v2(SignatureAlgorithm::MlDsa87, &self.ml_dsa_bytes())
+    }
+
+    /// `did:zid:` identifier (v3) of the machine.
     pub fn did(&self) -> String {
         self.fingerprint().to_did()
+    }
+
+    /// Check that `did` is this machine's v3 DID. A v2 DID is a
+    /// [`CryptoError::FingerprintMismatch`]; see
+    /// [`fingerprint_v2`](Self::fingerprint_v2).
+    pub fn matches_did(&self, did: &str) -> Result<(), CryptoError> {
+        self.fingerprint().matches_did(did)
     }
 
     /// ML-DSA-87 verifying key bytes (2592).
@@ -196,21 +225,12 @@ impl MachinePublicKey {
         self.ml_kem.to_bytes().to_vec()
     }
 
-    /// The capability flags granted to this machine.
-    pub fn capabilities(&self) -> MachineKeyCapabilities {
-        self.capabilities
-    }
-
-    /// The epoch (rotation counter) of this key set.
-    pub fn epoch(&self) -> u64 {
-        self.epoch
-    }
-
     /// Both public keys, each behind its algorithm id:
     /// `sig_alg (1) || ML-DSA-87 vk (2592) || kem_alg (1) || ML-KEM-1024 ek (1568)`.
     ///
-    /// Names the recipient in [`SharedSecret::derive_key`](crate::SharedSecret::derive_key);
-    /// capabilities and epoch are left out on purpose, they are not keys.
+    /// Names the recipient in [`SharedSecret::derive_key`](crate::SharedSecret::derive_key).
+    /// Not length-prefixed: the layout is pinned by the derived-key
+    /// known answer of 0.5.0.
     pub(crate) fn tagged_keys(&self) -> Vec<u8> {
         let dsa = self.ml_dsa_bytes();
         let kem = self.ml_kem_bytes();
@@ -222,19 +242,25 @@ impl MachinePublicKey {
         out
     }
 
-    /// Encode as `version || ml_dsa_vk || ml_kem_ek || caps_le || epoch_le`.
+    /// Encode as version 2:
+    /// `2 ‖ sig_alg ‖ lp(ML-DSA-87 vk) ‖ kem_alg ‖ lp(ML-KEM-1024 ek)`.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(Self::ENCODED_LEN);
         out.push(MACHINE_PUBLIC_KEY_VERSION);
-        out.extend_from_slice(&self.ml_dsa_bytes());
-        out.extend_from_slice(&self.ml_kem_bytes());
-        out.extend_from_slice(&self.capabilities.bits().to_le_bytes());
-        out.extend_from_slice(&self.epoch.to_le_bytes());
+        out.push(SignatureAlgorithm::MlDsa87.id());
+        push_field(&mut out, &self.ml_dsa_bytes());
+        out.push(KemAlgorithm::MlKem1024.id());
+        push_field(&mut out, &self.ml_kem_bytes());
         out
     }
 
-    /// Decode strictly: known version, exact length, canonical keys and no
-    /// unknown capability bits.
+    /// Decode version 2 strictly: known version, exact length, known
+    /// algorithm ids, length fields equal to what the algorithms fix,
+    /// canonical keys and no trailing bytes.
+    ///
+    /// Version 1 (zid 0.4.0) is refused with
+    /// [`CryptoError::UnknownAlgorithm`]; read it with
+    /// [`MachinePublicKeyV1`](crate::MachinePublicKeyV1).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
         let version = *bytes.first().ok_or(CryptoError::InvalidLength {
             what: "machine public key",
@@ -254,30 +280,20 @@ impl MachinePublicKey {
                 got: bytes.len(),
             });
         }
-        Ok(Self {
-            ml_dsa: decode_ml_dsa87_vk(&bytes[DSA_START..KEM_START])?,
-            ml_kem: decode_ml_kem1024_ek(&bytes[KEM_START..CAPS_START])?,
-            capabilities: decode_caps(&bytes[CAPS_START..EPOCH_START])?,
-            epoch: u64::from_le_bytes(fixed(&bytes[EPOCH_START..])?),
-        })
+        let mut r = Reader::new(bytes, "machine public key");
+        r.byte()?;
+        let sig_alg = SignatureAlgorithm::from_id(r.byte()?)?;
+        let ml_dsa = decode_ml_dsa87_vk(r.field(sig_alg.verifying_key_len())?)?;
+        let kem_alg = KemAlgorithm::from_id(r.byte()?)?;
+        let ml_kem = decode_ml_kem1024_ek(r.field(kem_alg.encapsulation_key_len())?)?;
+        r.finish()?;
+        Ok(Self { ml_dsa, ml_kem })
     }
 }
 
-fn fixed<const N: usize>(bytes: &[u8]) -> Result<[u8; N], CryptoError> {
-    bytes.try_into().map_err(|_| CryptoError::InvalidLength {
-        what: "machine public key field",
-        expected: N,
-        got: bytes.len(),
-    })
-}
-
-fn decode_caps(bytes: &[u8]) -> Result<MachineKeyCapabilities, CryptoError> {
-    MachineKeyCapabilities::from_bits(u32::from_le_bytes(fixed(bytes)?)).ok_or(
-        CryptoError::InvalidEncoding("unknown machine capability bits"),
-    )
-}
-
-fn decode_ml_kem1024_ek(bytes: &[u8]) -> Result<KemEncapKey, CryptoError> {
+/// Decode an ML-KEM-1024 encapsulation key (1568 bytes), checking that the
+/// encoding is canonical.
+pub(crate) fn decode_ml_kem1024_ek(bytes: &[u8]) -> Result<KemEncapKey, CryptoError> {
     let arr =
         ml_kem::Key::<KemEncapKey>::try_from(bytes).map_err(|_| CryptoError::InvalidLength {
             what: "ML-KEM-1024 encapsulation key",
@@ -303,18 +319,35 @@ mod tests {
     }
 
     #[test]
-    fn encoded_len_is_4173() {
-        assert_eq!(MachinePublicKey::ENCODED_LEN, 4173);
-        assert_eq!(keypair().public_key().to_bytes().len(), 4173);
+    fn encoded_len_is_4171() {
+        assert_eq!(MachinePublicKey::ENCODED_LEN, 4171);
+        assert_eq!(keypair().public_key().to_bytes().len(), 4171);
+    }
+
+    #[test]
+    fn encoding_layout() {
+        let pk = keypair().public_key();
+        let mut expected = vec![2, 1, 0, 0, 0x0A, 0x20];
+        expected.extend_from_slice(&pk.ml_dsa_bytes());
+        expected.extend_from_slice(&[1, 0, 0, 0x06, 0x20]);
+        expected.extend_from_slice(&pk.ml_kem_bytes());
+        assert_eq!(pk.to_bytes(), expected);
     }
 
     #[test]
     fn public_key_round_trip() {
-        let pk = keypair().public_key();
+        let kp = keypair();
+        let pk = kp.public_key();
         let back = MachinePublicKey::from_bytes(&pk.to_bytes()).unwrap();
         assert_eq!(back, pk);
-        assert_eq!(back.epoch(), 7);
-        assert_eq!(back.capabilities(), MachineKeyCapabilities::SIGN);
+        assert_eq!(back.did(), pk.did());
+        assert_eq!(kp.epoch(), 7);
+        assert_eq!(kp.capabilities(), MachineKeyCapabilities::SIGN);
+    }
+
+    #[test]
+    fn machine_did_is_not_the_identity_did_of_its_ml_dsa_key() {
+        let pk = keypair().public_key();
         let identity_view = crate::IdentityVerifyingKey::from_bytes(
             &[
                 &[SignatureAlgorithm::MlDsa87.id()],
@@ -323,7 +356,41 @@ mod tests {
             .concat(),
         )
         .unwrap();
-        assert_eq!(identity_view.fingerprint(), pk.fingerprint());
+        assert_ne!(identity_view.fingerprint(), pk.fingerprint());
+        assert!(matches!(
+            pk.matches_did(&identity_view.did()),
+            Err(CryptoError::FingerprintMismatch)
+        ));
+        // In v2 they were the same, which is what v3 fixes.
+        assert_eq!(identity_view.fingerprint_v2(), pk.fingerprint_v2());
+    }
+
+    #[test]
+    fn decoding_refuses_bad_ids_and_length_fields() {
+        let bytes = keypair().public_key().to_bytes();
+        let kem_alg_at = 1 + 1 + 4 + ML_DSA_87_VERIFYING_KEY_LEN;
+        for (at, value) in [(1, 2), (kem_alg_at, 2)] {
+            let mut bad = bytes.clone();
+            bad[at] = value;
+            assert!(matches!(
+                MachinePublicKey::from_bytes(&bad),
+                Err(CryptoError::UnknownAlgorithm { id: 2, .. })
+            ));
+        }
+        for at in [2, 5, kem_alg_at + 1, kem_alg_at + 4] {
+            let mut bad = bytes.clone();
+            bad[at] ^= 1;
+            assert!(matches!(
+                MachinePublicKey::from_bytes(&bad),
+                Err(CryptoError::InvalidEncoding(_))
+            ));
+        }
+        let mut v1 = bytes.clone();
+        v1[0] = 1;
+        assert!(matches!(
+            MachinePublicKey::from_bytes(&v1),
+            Err(CryptoError::UnknownAlgorithm { id: 1, .. })
+        ));
     }
 
     #[test]
@@ -371,16 +438,6 @@ mod tests {
             ]
             .concat()
         );
-    }
-
-    #[test]
-    fn rejects_unknown_capability_bits() {
-        let mut bytes = keypair().public_key().to_bytes();
-        bytes[CAPS_START + 3] = 0x80;
-        assert!(matches!(
-            MachinePublicKey::from_bytes(&bytes),
-            Err(CryptoError::InvalidEncoding(_))
-        ));
     }
 
     #[test]

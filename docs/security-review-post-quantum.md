@@ -24,7 +24,7 @@ has its own ids; where both parts use the same id, say "dependency M1" or
    [`upstream-proposals.md`](upstream-proposals.md), not a local patch.
    **Superseded for 0.5.0:** the user decided that zid diverges from
    the-grid for now, so the proposals are implemented in this repo; see
-   [Fixed in zid 0.5.0](#fixed-in-zid-050-proposals-3-and-13-to-17).
+   [Fixed in zid 0.5.0](#fixed-in-zid-050-proposals-3-11-and-13-to-17).
    Proposal 7 (zid's own Shamir engine, without its API changes) is
    described under [After proposal 7](#after-proposal-7).
 2. zid's dependency tree is post-quantum only. `deny.toml` bans classical
@@ -70,7 +70,7 @@ here or is recorded as an accepted risk.
 | H1 | `shamir-vault` handles the root key in variable time and zeroizes nothing | Fixed here: proposal 7, zid's own engine |
 | H2 | Shamir coefficients come from a caller RNG with no `CryptoRng` bound on `shamir_split` | Proposed upstream: proposal 8. Open |
 | H3 | `ml-dsa` and `ml-kem` are unaudited and pre-1.0; fixes ship without RustSec advisories | Accepted risk, with a watch list |
-| M1 | Fingerprints and DIDs use SHA3-256 | Same as code M1: proposal 11. Open |
+| M1 | Fingerprints and DIDs use SHA3-256 | Same as code M1: fixed in 0.5.0 (proposal 11): v3 DIDs use SHA-384; SHA3-256 remains only to compute and read v2 DIDs during migration |
 | M2 | `deny.toml` banned no classical crate | Fixed here |
 | M3 | Minimum versions in `Cargo.toml` allowed flagged releases | Fixed here; for the grid's manifest, proposal 9 |
 | L1 | The `ml-dsa` pin comment understated the safe floor | Fixed here; proposal 9 |
@@ -155,7 +155,9 @@ both caveats next to it: the fingerprint hash is SHA3-256, which CNSA 2.0
 does not approve as a general-purpose hash, and the implementations are
 not validated. Never "CNSA 2.0 compliant", "meets" or "is validated for"
 CNSA 2.0, and no FIPS validation claim. Part 2 checked this against the
-documents (see [M4](#m4-algorithms-are-not-compliance)).
+documents (see [M4](#m4-algorithms-are-not-compliance)). Since 0.5.0 the
+first caveat reads: v3 DIDs use SHA-384, and SHA3-256 remains only in the
+v2 DIDs zid still reads for migration.
 
 ### M1: SHA3-256 fingerprints
 
@@ -163,7 +165,9 @@ Fingerprints and DIDs use SHA3-256 (`src/fingerprint.rs:26`); the reviewer
 recalls CNSA 2.0 as asking for SHA-384 or SHA-512. This is a design
 question about zid's own code. Status: confirmed against CNSA 2.0 FAQ
 v2.2 in Part 2 as [code M1](#m1-sha3-256-fingerprints-and-dids); proposal
-11.
+11. **Fixed in 0.5.0:** new (v3) fingerprints use SHA-384 from `sha2`,
+which zid already used. SHA3-256 remains only to compute and read v2 DIDs
+during migration, until 0.6.0.
 
 ### M2: No classical crate was banned
 
@@ -498,6 +502,8 @@ says so.
    implementations not validated). Never "CNSA 2.0 compliant" or "meets
    CNSA 2.0". README, CHANGELOG and `docs/` were searched; the only
    stronger-sounding text was this record's own H3 wording, now aligned.
+   Since 0.5.0 the first caveat is narrower: v3 DIDs use SHA-384, and
+   SHA3-256 is left only in the v2 DIDs read for migration.
 10. **The README carries a Security section** with what a caller must do
     today, one or two lines per point (the eight duties), because every
     finding below stays open in the shipped crate until the-grid fixes it.
@@ -554,15 +560,17 @@ only the ML-DSA key (H1), recovery from shares never checks which identity
 it produced (H2), and a signature says nothing about role or purpose (M2).
 All three were executed and hold. Each is open in the shipped crate and
 proposed to the-grid; until then the README tells callers what to check.
+(In 0.5.0, M2 and H1 are fixed here, and H2's share format; see the
+findings table.)
 
 ## Part 2 findings
 
 | Id | Severity | Finding | Status |
 | --- | --- | --- | --- |
-| H1 | High | A machine DID authenticates only the ML-DSA key | Proposed upstream: 11. Documented in README. Open |
+| H1 | High | A machine DID authenticates only the ML-DSA key | Fixed in 0.5.0 (proposal 11): the machine DID covers both public keys; a `MachineCertificate` authenticates capabilities, epoch and identity. README duty: check the certificate |
 | H2 | High | Shares have no integrity; recovery never checks the identity | Share format fixed here (proposal 7: x = 0 and wrong lengths refused, checksummed shares). Identity check: proposal 12. Documented in README. Open |
-| M1 | Medium | Fingerprints and DIDs use SHA3-256 | Proposed upstream: 11. Stated with the CNSA 2.0 wording. Open |
-| M2 | Medium | No signing context; roles share one key type | Signatures: fixed in 0.5.0 (proposal 13). DIDs: proposal 11, open |
+| M1 | Medium | Fingerprints and DIDs use SHA3-256 | Fixed in 0.5.0 (proposal 11): v3 DIDs use SHA-384; SHA3-256 remains only to read v2 DIDs during migration. Stated with the CNSA 2.0 wording |
+| M2 | Medium | No signing context; roles share one key type | Fixed in 0.5.0: signatures (proposal 13) and DIDs (proposal 11, role id in the v3 fingerprint) |
 | M3 | Medium | `shamir_split` accepts a non-cryptographic RNG | Same as dependency H2: proposal 8. Documented in README. Open |
 | M4 | Medium | Algorithm choice is not CNSA 2.0 compliance | Documented (decisions 9 and 15). Seeds: open question |
 | L1 | Low | No forward secrecy | Proposed to the grid's protocol: 19. Documented in README |
@@ -570,17 +578,17 @@ proposed to the-grid; until then the README tells callers what to check.
 | L3 | Low | Capabilities are advisory; `from_seeds` is public | Fixed in 0.5.0 (proposal 15) |
 | L4 | Low | Entropy check leaks statistics and is not a health test | Fixed in 0.5.0 (proposal 16) |
 | L5 | Low | Zeroization gaps | zid's own copies fixed in 0.5.0 (proposal 16); `shamir-vault` and share copies fixed here (proposal 7); `ShamirShare: Clone` and `to_hex`: the API part of proposal 7. Open |
-| L6 | Low | `from_did` decodes input of any length | Fixed in 0.5.0 (proposal 16) |
+| L6 | Low | `from_did` decodes input of any length | Fixed in 0.5.0 (proposal 16; bound 67 characters with v3 DIDs) |
 | L7 | Low | Hidden and hazmat API calls | 0.5.0: isolated, documented and tested (proposal 17); RustCrypto requests written, not filed |
 | L8 | Low | The share index byte is not the x-coordinate and is never checked | Fixed here for new shares (proposal 7); legacy shares documented |
-| N1 | Note | Epoch is big-endian in the KDF, little-endian on the wire | Recorded; harmless |
+| N1 | Note | Epoch is big-endian in the KDF, little-endian on the wire | Settled in 0.5.0 (proposal 11): new formats are big-endian; the little-endian v1 encoding is only read |
 | N2 | Note | The grid wraps keys with XChaCha20-Poly1305 and Argon2id | A matter for the-grid: proposal 20 |
 | N3 | Note | No property tests | Added: `tests/properties/`. Open findings have ignored tests |
 
 Part 2 findings were in code this repo copies (decision 1), so none was
 fixed here at first. By the user's decision zid now diverges from the-grid:
-proposals 3 and 13 to 17 landed for 0.5.0 (see [Fixed in zid
-0.5.0](#fixed-in-zid-050-proposals-3-and-13-to-17)), and proposal 7 fixed
+proposals 3, 11 and 13 to 17 landed for 0.5.0 (see [Fixed in zid
+0.5.0](#fixed-in-zid-050-proposals-3-11-and-13-to-17)), and proposal 7 fixed
 code L8 and the share-format part of code H2 and L5 (see [After proposal
 7](#after-proposal-7)). The statuses in the table are current.
 
@@ -600,7 +608,13 @@ encapsulated to it is recovered by the attacker's key pair, the victim's
 `decapsulate` returns `Ok` with a different secret, and a signature by the
 victim still verifies under the forged key. Confirmed as stated.
 
-Status: proposal 11; README duty 1.
+Status: proposal 11; README duty 1. **Fixed in 0.5.0:** the v3 machine
+fingerprint covers both public keys with their algorithm ids, so the
+executed swap of the ML-KEM key changes the DID
+(`machine_did_covers_kem_key` is no longer ignored). `MachinePublicKey`
+version 2 holds only the two keys; capabilities, epoch and the identity
+the machine belongs to are authenticated by a `MachineCertificate` that
+the identity key signs. The README duty is now: verify the certificate.
 
 ### H2: Shares have no integrity, and recovery never checks the identity
 
@@ -650,7 +664,10 @@ weakest link, from NIST IR 8547 Table 8) is REV72's reading and was not
 re-checked here.
 
 Status: proposal 11 (v3 fingerprint, SHA-384 or SHA-512 only, 48 bytes);
-the CNSA 2.0 wording states the caveat.
+the CNSA 2.0 wording states the caveat. **Fixed in 0.5.0:** v3
+fingerprints are `0x03 ‖ SHA-384(input)`, 49 bytes. SHA3-256 remains only
+to compute (`fingerprint_v2()`) and read v2 DIDs during migration, until
+0.6.0; the CNSA 2.0 caveat now says so.
 
 ### M2: No signing context, and roles share one key type
 
@@ -668,8 +685,11 @@ checked under a `SigningContext` `zid:v3:<role>:<purpose>`, and a key
 accepts only contexts of its own role, so the executed replay now fails
 (`machine_signature_does_not_verify_as_identity` in
 `tests/it/signatures.rs`). `MachinePublicKey::signing_key()` is removed.
-The DID half (one DID for both views of the same key) waits for the v3
-fingerprint of proposal 11; its property test stays ignored.
+The DID half (one DID for both views of the same key) is **fixed in
+0.5.0 by proposal 11**: the v3 fingerprint carries a role id (1 identity,
+2 machine), so a machine DID never equals the identity DID of the same
+ML-DSA key, and `machine_did_differs_from_identity_did_of_same_key` is no
+longer ignored.
 
 ### M3: `shamir_split` accepts any RNG
 
@@ -778,6 +798,9 @@ proposal 16 (reject a suffix over 44 characters before decoding).
 **Fixed in 0.5.0:** `from_did` refuses a longer suffix before decoding;
 a 1,000,000-character suffix is now rejected at once
 (`from_did_rejects_long_suffix_without_decoding` in `tests/it/dids.rs`).
+With the 49-byte v3 fingerprints of proposal 11 the bound is 67
+characters, the longest base58 encoding of 49 bytes, still checked before
+decoding.
 
 ### L7: Hidden and hazmat API calls
 
@@ -854,6 +877,11 @@ little-endian in the `MachinePublicKey` encoding (`src/keys/machine.rs:159`).
 Harmless: each is used consistently. The README states both. Any v3 format
 (proposal 11) should pick one.
 
+**Settled in 0.5.0:** new formats are big-endian. The epoch in the
+`MachineCertificate` is a u64 big-endian, like the HKDF info, and
+`MachinePublicKey` version 2 carries no epoch. The little-endian version 1
+encoding is only read, by `MachinePublicKeyV1`.
+
 ### N2: The grid's key wrapping
 
 Outside zid; see [A matter for the-grid](#a-matter-for-the-grid-key-wrapping).
@@ -873,7 +901,10 @@ all failed against 0.4.0, which is what
 when its fix ships. Since proposal 7 landed, `share_with_x_zero_is_refused`
 and `corrupted_share_never_recovers_other_secret` pass with `--ignored`;
 their `#[ignore]` comes off with the API change that follows. They assert
-the fixed behaviour, so decision 21 holds.
+the fixed behaviour, so decision 21 holds. Since proposal 11 landed,
+`machine_did_covers_kem_key` and
+`machine_did_differs_from_identity_did_of_same_key` are no longer ignored
+and pass.
 
 ## Is identity authentication post-quantum end to end in zid?
 
@@ -884,7 +915,10 @@ fallback. Signing is hedged with 32 OS-random bytes per signature and is
 pure ML-DSA (verified, decision 20). Verification is strict on algorithm
 tag and length. A DID is a hash of an ML-DSA-87 verifying key, so a party
 that holds the right DID and checks a signature against it is relying on
-post-quantum cryptography only.
+post-quantum cryptography only. Since 0.5.0 a DID is a SHA-384 hash of the
+key's role and all its public keys, and a `MachineCertificate`, an
+ML-DSA-87 signature by the identity key, ties a machine key to its
+identity.
 
 **What is not yet.**
 
@@ -892,33 +926,42 @@ post-quantum cryptography only.
   cryptographic says that a machine key belongs to an identity, and a
   machine DID does not cover its KEM key, capabilities or epoch. That link
   is made today by whatever the application does, which may be classical
-  (a TLS channel, for example). Proposal 11.
+  (a TLS channel, for example). Proposal 11. **Fixed in 0.5.0:** the
+  machine DID covers both keys, and the identity-signed certificate
+  carries capabilities, epoch, identity id and machine id. The caller must
+  still verify the certificate against an identity key it trusts.
 - **No signing contexts (M2).** Fixed for signatures in 0.5.0 (proposal
-  13): a signature is bound to its key's role and to a purpose. A DID still
-  does not say which role its key has (proposal 11).
+  13): a signature is bound to its key's role and to a purpose. Fixed for
+  DIDs in 0.5.0 (proposal 11): a DID says which role its key has.
 - **Recovery from shares does not check the identity (H2).** Authentication
   starts from a root key that may not be the user's. Proposal 12.
 
 So: post-quantum in every primitive, but not yet end to end as a design,
-until proposals 11 and 12 land (13 landed in 0.5.0).
+until proposal 12 lands (11 and 13 landed in 0.5.0).
 
-## Fixed in zid 0.5.0: proposals 3 and 13 to 17
+## Fixed in zid 0.5.0: proposals 3, 11 and 13 to 17
 
 The user decided that zid diverges from the-grid for now, so these
 proposals were implemented in this repo for the 0.5.0 API break (the
 version number moves with the rest of 0.5.0). The finding sections above
 carry each status. Every known-answer value and vector from 0.4.0 is
-unchanged; signing contexts change the signed bytes, so new vectors were
-added instead (`tests/vectors/*_signature_ctx.hex` and a `derive_key`
-value), and the 0.4.0 signatures still verify through `verify_legacy`.
+unchanged; signing contexts change the signed bytes and proposal 11
+changes DIDs and the machine key encoding, so new vectors were added
+instead (`tests/vectors/*_signature_ctx.hex`, a `derive_key` value, v3
+fingerprints and DIDs, `machine_public_key_v2.hex` and a stored
+`machine_certificate.hex` that must verify). The 0.4.0 signatures still
+verify through `verify_legacy`, and the 0.4.0 fingerprints, DIDs and
+machine key encoding are read through `fingerprint_v2()` and
+`MachinePublicKeyV1`. No key changed.
 
 | Proposal | What 0.5.0 does |
 | --- | --- |
 | 3 | `CryptoError` is `#[non_exhaustive]`; new variants `InvalidSigningContext`, `InvalidKeyDerivation`, `CapabilityDenied` |
+| 11 | v3 fingerprints and DIDs (SHA-384, role ids, both machine keys); `MachinePublicKey` version 2 without capabilities and epoch; `MachineCertificate`; `MachinePublicKeyV1` and `fingerprint_v2()` for migration; `SignatureAlgorithm` and `KemAlgorithm` non-exhaustive |
 | 13 | `SigningContext` and `SigningRole`; `sign`/`verify` take a context; `verify_legacy`; `sign_with_shares` takes a context; `signing_key()` removed |
 | 14 | `SharedSecret::derive_key`, `expose_raw`, `as_bytes` deprecated, `decapsulate` docs |
 | 15 | `SIGN` and `ENCRYPT` enforced; `from_seeds` behind `testkit` |
-| 16 | DID suffix capped at 44 before decoding; fixed entropy messages; secrets by reference; no stack copy of the shared secret |
+| 16 | DID suffix capped before decoding (44 characters, 67 since v3); fixed entropy messages; secrets by reference; no stack copy of the shared secret |
 | 17 | Hidden and hazmat calls isolated, commented and tested; RustCrypto requests written under code L7 |
 
 Decisions taken while implementing them:
@@ -943,6 +986,44 @@ Decisions taken while implementing them:
   key at recovery would lock its owner out.
 - **`ShamirShare::to_hex`** (L5) stays with proposal 7, which owns the
   share code.
+
+Decisions taken while implementing proposal 11:
+
+- **Every field of a hash input is length-prefixed** (u32 big-endian),
+  with role ids 1 for an identity and 2 for a machine. So no two inputs
+  share bytes across a field boundary, and an identity DID and a machine
+  DID never collide.
+- **Wire formats follow one rule.** An algorithm or version byte comes
+  before each key; any field whose length depends on an algorithm or
+  version gets a u32 big-endian length prefix; fixed-width ids and
+  integers get none, and integers are big-endian. So `MachinePublicKey`
+  version 2 is 4171 bytes, not the unprefixed 4163 of proposal 11 item 4.
+  This settles note N1: the certificate's epoch is big-endian like the
+  HKDF info, and the little-endian version 1 encoding is only read.
+- **v2 is read only through explicit names:** `fingerprint_v2()`,
+  `MachinePublicKeyV1`, and `Fingerprint::from_did` with `version()`.
+  `did()`, `matches_did()` and `MachinePublicKey::from_bytes` are v3 and
+  version 2 only. v2 DIDs and version 1 encodings are readable until
+  0.6.0.
+- **The certificate.** Version 1, the layout under
+  [`MachineCertificate`](../README.md#wire-formats) in the README, signed
+  under `zid:v3:identity:machine-cert` over every byte before the
+  signature, with only v3 fingerprints inside. `issue` and `verify` are
+  their own functions: derivation does not return a certificate (the
+  user's decision, recorded in the implementation plan). zid does not
+  check that the certified key was derived with the stated epoch and
+  capabilities; the identity vouches for what it signs.
+- **What stays.** Key fields stay concrete ML-DSA-87 and ML-KEM-1024
+  values behind the now non-exhaustive enums; the fields are private, so
+  moving to an enum later breaks nothing. Derivation labels are unchanged,
+  with no algorithm-named labels such as `zid:v3:identity:ml-dsa-87` yet:
+  a second algorithm gets its own labels when it is added (proposal 11
+  item 5). `derive_key` keeps naming the recipient by its tagged keys,
+  because its value is pinned. `MachinePublicKeyV1`'s accessors are
+  `claimed_capabilities` and `claimed_epoch`, to say they are
+  unauthenticated.
+- **Open, for the shares package (PKG-4):** no certificate can be issued
+  from shares yet.
 
 ## Algorithm foundations and replaceability
 
@@ -1003,6 +1084,17 @@ algorithm is a breaking release. Proposal 11 gives the table and the v3
 design: each identifier names its algorithms, so a later signature scheme,
 KEM or hash is a new id, not a new format, and old and new keys coexist as
 separate keys with separate credentials (decision 12).
+
+**Since 0.5.0 (proposal 11).** The fingerprint is 49 bytes and starts
+with its version, so a later hash is a new version byte and `from_did`
+reads both 32- and 49-byte values; its input names the role and each
+key's algorithm. `MachinePublicKey` version 2 puts an algorithm byte and
+a length before each key. `SignatureAlgorithm`, `KemAlgorithm` and
+`CryptoError` are `#[non_exhaustive]`. Still the same: the `did:zid:`
+string itself carries no version beyond the fingerprint's first byte, the
+key types hold ML-DSA-87 and ML-KEM-1024 values directly (private fields,
+so this can change without a break), and the derivation labels name no
+algorithm until a second one is added.
 
 ## A matter for the-grid: key wrapping
 

@@ -1,7 +1,8 @@
 use zid::{
-    CryptoError, IdentitySigningKey, IdentityVerifyingKey, MachineKeyCapabilities,
-    MachinePublicKey, Signature, SignatureAlgorithm, SigningContext, SigningRole,
-    MACHINE_PUBLIC_KEY_VERSION, ML_DSA_87_SIGNATURE_LEN, ML_DSA_87_VERIFYING_KEY_LEN,
+    CryptoError, IdentitySigningKey, IdentityVerifyingKey, KemAlgorithm, MachineKeyCapabilities,
+    MachinePublicKey, MachinePublicKeyV1, Signature, SignatureAlgorithm, SigningContext,
+    SigningRole, MACHINE_PUBLIC_KEY_VERSION, ML_DSA_87_SIGNATURE_LEN, ML_DSA_87_VERIFYING_KEY_LEN,
+    ML_KEM_1024_ENCAPSULATION_KEY_LEN,
 };
 
 use crate::{fixed_neural_key, machine_keypair, IDENTITY, MACHINE};
@@ -222,16 +223,36 @@ fn identity_key_decoding_is_strict() {
 fn machine_public_key_decoding_is_strict() {
     let pk = machine_keypair(&fixed_neural_key(), 3).public_key();
     let bytes = pk.to_bytes();
+    assert_eq!(MACHINE_PUBLIC_KEY_VERSION, 2);
     assert_eq!(bytes.len(), MachinePublicKey::ENCODED_LEN);
+    assert_eq!(bytes.len(), 4171);
     assert_eq!(bytes[0], MACHINE_PUBLIC_KEY_VERSION);
     assert_eq!(MachinePublicKey::from_bytes(&bytes).unwrap(), pk);
 
-    let mut wrong_version = bytes.clone();
-    wrong_version[0] = MACHINE_PUBLIC_KEY_VERSION + 1;
-    assert!(matches!(
-        MachinePublicKey::from_bytes(&wrong_version),
-        Err(CryptoError::UnknownAlgorithm { .. })
-    ));
+    // Layout: version, sig_alg, lp(vk), kem_alg, lp(ek).
+    let kem_alg_at = 1 + 1 + 4 + ML_DSA_87_VERIFYING_KEY_LEN;
+    let ek_at = kem_alg_at + 1 + 4;
+    assert_eq!(bytes[1], SignatureAlgorithm::MlDsa87.id());
+    assert_eq!(&bytes[2..6], &[0, 0, 0x0A, 0x20]);
+    assert_eq!(&bytes[6..kem_alg_at], pk.ml_dsa_bytes().as_slice());
+    assert_eq!(bytes[kem_alg_at], KemAlgorithm::MlKem1024.id());
+    assert_eq!(&bytes[kem_alg_at + 1..ek_at], &[0, 0, 0x06, 0x20]);
+    assert_eq!(&bytes[ek_at..], pk.ml_kem_bytes().as_slice());
+    assert_eq!(bytes.len() - ek_at, ML_KEM_1024_ENCAPSULATION_KEY_LEN);
+
+    // The version is checked first: version 1 (zid 0.4.0) and any other
+    // version are refused whatever the length.
+    for version in [0, 1, 3, 0xFF] {
+        for len in [bytes.len(), MachinePublicKeyV1::ENCODED_LEN, 1] {
+            let mut wrong_version = bytes.clone();
+            wrong_version.resize(len, 0);
+            wrong_version[0] = version;
+            assert!(matches!(
+                MachinePublicKey::from_bytes(&wrong_version),
+                Err(CryptoError::UnknownAlgorithm { id, .. }) if id == version
+            ));
+        }
+    }
     assert!(matches!(
         MachinePublicKey::from_bytes(&bytes[..bytes.len() - 1]),
         Err(CryptoError::InvalidLength { .. })
@@ -242,5 +263,72 @@ fn machine_public_key_decoding_is_strict() {
         MachinePublicKey::from_bytes(&long),
         Err(CryptoError::InvalidLength { .. })
     ));
-    assert!(MachinePublicKey::from_bytes(&[]).is_err());
+    assert!(matches!(
+        MachinePublicKey::from_bytes(&[]),
+        Err(CryptoError::InvalidLength { got: 0, .. })
+    ));
+    assert!(matches!(
+        MachinePublicKey::from_bytes(&[MACHINE_PUBLIC_KEY_VERSION]),
+        Err(CryptoError::InvalidLength { got: 1, .. })
+    ));
+
+    // Unknown algorithm ids.
+    for at in [1, kem_alg_at] {
+        let mut bad = bytes.clone();
+        bad[at] = 9;
+        assert!(matches!(
+            MachinePublicKey::from_bytes(&bad),
+            Err(CryptoError::UnknownAlgorithm { id: 9, .. })
+        ));
+    }
+    // Length prefixes other than what the algorithms fix.
+    for at in [2, 5, kem_alg_at + 1, kem_alg_at + 4] {
+        let mut bad = bytes.clone();
+        bad[at] ^= 1;
+        assert!(matches!(
+            MachinePublicKey::from_bytes(&bad),
+            Err(CryptoError::InvalidEncoding(_))
+        ));
+    }
+    // A non-canonical ML-KEM key: its first 12-bit coefficient is 4095,
+    // not reduced modulo q = 3329.
+    let mut non_canonical = bytes.clone();
+    non_canonical[ek_at] = 0xFF;
+    non_canonical[ek_at + 1] |= 0x0F;
+    assert!(matches!(
+        MachinePublicKey::from_bytes(&non_canonical),
+        Err(CryptoError::InvalidEncoding(_))
+    ));
+}
+
+/// The version 1 encoding of zid 0.4.0 is read by `MachinePublicKeyV1`
+/// only, and holds the same keys.
+#[test]
+fn machine_public_key_v1_is_read_separately() {
+    let pk = machine_keypair(&fixed_neural_key(), 3).public_key();
+    let v1 = [
+        &[MachinePublicKeyV1::VERSION][..],
+        &pk.ml_dsa_bytes(),
+        &pk.ml_kem_bytes(),
+        &MachineKeyCapabilities::FULL_DEVICE.bits().to_le_bytes(),
+        &3u64.to_le_bytes(),
+    ]
+    .concat();
+    assert_eq!(v1.len(), MachinePublicKeyV1::ENCODED_LEN);
+    assert!(matches!(
+        MachinePublicKey::from_bytes(&v1),
+        Err(CryptoError::UnknownAlgorithm { id: 1, .. })
+    ));
+    let read = MachinePublicKeyV1::from_bytes(&v1).unwrap();
+    assert_eq!(read.key(), &pk);
+    assert_eq!(
+        read.claimed_capabilities(),
+        MachineKeyCapabilities::FULL_DEVICE
+    );
+    assert_eq!(read.claimed_epoch(), 3);
+    assert_eq!(read.into_key().did(), pk.did());
+    assert!(matches!(
+        MachinePublicKeyV1::from_bytes(&pk.to_bytes()),
+        Err(CryptoError::UnknownAlgorithm { id: 2, .. })
+    ));
 }

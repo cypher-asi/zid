@@ -13,12 +13,13 @@ fn identity_derivation_is_deterministic() {
 #[test]
 fn machine_derivation_is_deterministic() {
     let nk = fixed_neural_key();
-    let a = machine_keypair(&nk, 5).public_key();
+    let pair = machine_keypair(&nk, 5);
+    let a = pair.public_key();
     let b = machine_keypair(&nk, 5).public_key();
     assert_eq!(a, b);
     assert_eq!(a.to_bytes(), b.to_bytes());
-    assert_eq!(a.epoch(), 5);
-    assert_eq!(a.capabilities(), MachineKeyCapabilities::FULL_DEVICE);
+    assert_eq!(pair.epoch(), 5);
+    assert_eq!(pair.capabilities(), MachineKeyCapabilities::FULL_DEVICE);
 }
 
 #[test]
@@ -58,7 +59,11 @@ fn capabilities_do_not_change_key_material() {
         .unwrap()
         .public_key();
     assert_eq!(a.ml_dsa_bytes(), b.ml_dsa_bytes());
-    assert_ne!(a.to_bytes(), b.to_bytes());
+    assert_eq!(a.ml_kem_bytes(), b.ml_kem_bytes());
+    // Capabilities are stated by a certificate, not by the key encoding
+    // or the DID.
+    assert_eq!(a.to_bytes(), b.to_bytes());
+    assert_eq!(a.did(), b.did());
 }
 
 #[test]
