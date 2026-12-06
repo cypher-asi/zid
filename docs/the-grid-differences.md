@@ -18,6 +18,9 @@ and problems found in the-grid that should be fixed there first.
 - 2026-12-06: the user decided zid should follow the grid's fork. 0.4.0
   replaces the hybrid crate with it. Zero-id compatibility is dropped on
   purpose (see `CHANGELOG.md`).
+- After 0.4.0: this repo added its own tests on top of the grid's:
+  `tests/readme.rs` (README examples) and `tests/known_answers.rs` with
+  `tests/vectors/` (known-answer vectors recorded from grid `ce78353`).
 
 ## Matched commit
 
@@ -27,8 +30,9 @@ and problems found in the-grid that should be fixed there first.
 | Last change to `crates/zid` | `42336fa` (`crates/zid` is identical at `2c7150f` and `ce78353`) |
 | Unmerged ZID work | None: the grid remote has only `master`, all PRs (1 to 12) are merged, and the old draft branch `aura/pq-phase-3-identity-crypto-4b9c4426` is gone |
 
-`src/` and `tests/` here are byte-identical to `crates/zid/src` and
-`crates/zid/tests` at that commit.
+`src/` and `tests/it/` here are byte-identical to `crates/zid/src` and
+`crates/zid/tests/it` at that commit. The grid's `crates/zid/tests` holds
+only `it/`; everything else under `tests/` here belongs to this repo.
 
 ## What differs from the grid's crate
 
@@ -36,7 +40,10 @@ and problems found in the-grid that should be fixed there first.
 | --- | --- | --- |
 | `Cargo.toml` | Grid manifest with `version = "0.4.0"` and an empty `[workspace]` table | `version = "0.3.0"`, a member of the grid workspace |
 | `Cargo.lock` | This crate's own lock file | The grid workspace's lock file |
-| `README.md` | Full README with layouts, examples (checked to compile) and this tracking note | Short crate README |
+| `README.md` | Full README with layouts, examples (compiled and run by `tests/readme.rs`) and this tracking note | Short crate README, example not compiled |
+| `tests/readme.rs` | This repo only: compiles and runs every README `rust` example and fails if one no longer matches its copy | Not present |
+| `tests/known_answers.rs` | This repo only: pins seeds, encodings, fingerprints, DIDs, KEM decapsulation, stored signatures and Shamir recombination to recorded bytes | Not present (no known-answer tests) |
+| `tests/vectors/` | This repo only: the large expected values for `tests/known_answers.rs` and how they were made | Not present |
 | `CHANGELOG.md`, `docs/`, `.gitignore`, `.cursor/` | This repo only | Not present |
 
 Why the version differs: this repo already released a hybrid 0.3.0, which
@@ -61,21 +68,50 @@ crate:
 
 ## How to re-sync
 
+Only `src/` and `tests/it/` are replaced. Never delete or overwrite
+`tests/readme.rs`, `tests/known_answers.rs` or `tests/vectors/`: they are
+this repo's, and the known-answer tests are what tells you whether the
+grid's change is compatible.
+
 ```sh
 # the-grid, read-only
 git clone https://github.com/cypher-asi/the-grid.git /tmp/the-grid
 cd /tmp/the-grid && git log --oneline -- crates/zid   # anything after 42336fa?
-
-# copy the crate's sources over this repo's
-rm -rf src tests
 git -C /tmp/the-grid archive master crates/zid | tar -x -C /tmp
-cp -r /tmp/crates/zid/src /tmp/crates/zid/tests .
-diff /tmp/crates/zid/Cargo.toml Cargo.toml   # expect only version and [workspace]
+ls /tmp/crates/zid/tests      # expect only `it`; anything else is new grid test code
 
+# in this repo: replace the grid-owned parts only
+rm -rf src tests/it
+cp -r /tmp/crates/zid/src src
+cp -r /tmp/crates/zid/tests/it tests/it
+diff -r /tmp/crates/zid/src src            # expect no output
+diff -r /tmp/crates/zid/tests/it tests/it  # expect no output
+diff /tmp/crates/zid/Cargo.toml Cargo.toml # expect only version and [workspace]
+
+# checks: this repo's tests first, then everything
+cargo test --all-features --test known_answers --test readme
 cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-features
 ```
+
+If the grid adds test files outside `crates/zid/tests/it`, copy them under
+`tests/it/` and wire them into `tests/it/main.rs` by hand, and record that
+here.
+
+> **Warning: a `known_answers` failure after a re-sync is not a test to
+> fix.** It means the grid's code now produces different keys, seeds,
+> fingerprints, DIDs, encodings or KEM outputs for the same inputs, or no
+> longer accepts stored signatures or shares. Every user's keys and DIDs
+> would change. Do **not** regenerate `tests/vectors/` or edit the expected
+> constants in `tests/known_answers.rs`. Stop the sync, find the grid commit
+> that changed the output, and raise it in the-grid. Ship it here only as a
+> deliberate new derivation version that keeps the old one, with its own
+> new vectors next to the existing ones.
+
+A `readme` failure means the public API changed under a README example.
+Update the example in `README.md` and its copy in `tests/readme.rs`
+together.
 
 Then update the matched commit here, the README and `CHANGELOG.md`, and
 check the grid's unmerged branches (`git ls-remote`) for newer ZID work.
@@ -83,36 +119,37 @@ check the grid's unmerged branches (`git ls-remote`) for newer ZID work.
 ## Findings in the-grid
 
 These were found during the 0.4.0 sync. They are not fixed here, so that
-`src/` and `tests/` stay identical to the grid's. Fix them in the-grid's
-`crates/zid` and sync again.
+`src/` and `tests/it/` stay identical to the grid's. Each one is written up
+as a concrete change for the-grid's `crates/zid` in
+[`upstream-proposals.md`](upstream-proposals.md). Fix them in the-grid and
+sync again.
 
-- **No known-answer vectors.** No test pins derived keys, fingerprints,
-  DIDs or encodings to fixed bytes. A change to a derivation label, the
-  HKDF hash or a seed length would pass every test while silently changing
-  every user's keys. Add vectors for a fixed NeuralKey (identity vk
-  fingerprint, machine public key hash, DID).
+- **No known-answer vectors in the grid.** This repo now pins outputs in
+  `tests/known_answers.rs`, but the grid's own tests still compare the code
+  only with itself, so a changed label or hash passes there.
 - **Version clash.** The grid's crate is 0.3.0, the same number as this
-  repo's different hybrid 0.3.0. Bump it to 0.4.0.
+  repo's different hybrid 0.3.0.
 - **`CryptoError` is not `#[non_exhaustive]`.** Every new error variant is a
-  breaking change for downstream `match`es.
-- **`MachinePublicKey::signing_key()`** returns an `IdentityVerifyingKey`.
-  The name suggests a secret key. `verifying_key()` would be clearer.
-- **The crate README example is not compiled.** The crate has no doctests.
-  This repo's README examples were checked once by hand. Including the
-  README as crate docs (`#![doc = include_str!("../README.md")]`) would test
-  them.
-- **Two `rand_core` versions.** ml-dsa and ml-kem use rand_core 0.10, and the
-  Shamir API takes a rand 0.8 (rand_core 0.6) RNG because `shamir-vault`
-  needs it. Minor, but callers need both `rand` and `getrandom` stacks.
+  breaking change.
+- **`MachinePublicKey::signing_key()`** returns a verifying key.
+- **The grid's README example is not compiled.** This repo's README
+  examples are now compiled and run by `tests/readme.rs`; the grid's are not.
+- **Two `rand_core` versions.** Shamir pulls in rand 0.8 / rand_core 0.6
+  through `shamir-vault` next to the rand_core 0.10 of ml-dsa and ml-kem,
+  and that rand 0.8 needs to be at least 0.8.6 (RUSTSEC-2026-0097).
 
 ## Decisions
 
 - zid follows the grid's PQ-only fork. The hybrid crate and zero-id
   compatibility end with 0.3.0. Users who need hybrid keys stay on 0.3.
-- `src/` and `tests/` are copied unchanged, including the crate-level docs,
-  so a later sync is a plain `diff -r`. This repo's additions live only in
-  the README, CHANGELOG, `docs/`, `Cargo.lock` and the two `Cargo.toml`
-  lines.
+- `src/` and `tests/it/` are copied unchanged, including the crate-level
+  docs, so a later sync is a plain `diff -r`. This repo's additions live
+  only in the README, CHANGELOG, `docs/`, `Cargo.lock`, the two `Cargo.toml`
+  lines and its own tests (`tests/readme.rs`, `tests/known_answers.rs`,
+  `tests/vectors/`).
+- The known-answer vectors were recorded from grid `ce78353` and are never
+  regenerated; a mismatch is handled as a compatibility break (see the
+  warning above).
 - The version is 0.4.0, not the grid's 0.3.0 (see above).
 - The empty `[workspace]` table is kept so the crate builds when checked out
   inside another Cargo workspace.

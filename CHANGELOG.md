@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+No API or output changes. `src/` and `tests/it/` are still the grid's at
+`ce78353`; the new tests are this repo's own.
+
+### Tests
+
+- **README examples are compiled and run.** `tests/readme.rs` holds a test
+  for each `rust` example in `README.md`, copied verbatim, and fails if an
+  example in the README no longer matches its copy (or if the number of
+  `rust` blocks changes). This replaces the README doctests that 0.4.0
+  dropped. Change a README example and its test together.
+- **Known-answer tests.** `tests/known_answers.rs` and `tests/vectors/` pin
+  zid's outputs to bytes recorded once from zid 0.4.0 (grid `ce78353`, ml-dsa
+  0.1.2, ml-kem 0.3.4) for a fixed root key, identity id, machine id, epoch
+  and capabilities: the HKDF-SHA-512 seeds (also recomputed independently
+  from the documented labels), the identity verifying key and machine public
+  key encodings, fingerprints and `did:zid:` DIDs, ML-KEM-1024
+  decapsulation of a fixed ciphertext and its implicit-rejection secret,
+  stored identity and machine signatures, 2-of-3 Shamir shares recombining
+  to the root key, and the wire constants and strict decoders. **A mismatch
+  is a compatibility break**: fix the code, or add a new derivation version
+  on purpose and keep the old one. Never regenerate the vectors to make the
+  tests pass.
+
 ## 0.4.0
 
 zid now tracks the post-quantum-only ZID of the-grid instead of keeping the

@@ -167,11 +167,15 @@ the-grid vendored zid as a post-quantum-only fork in `crates/zid`. From
 - `Cargo.toml` is the grid's, with this repo's version (0.4.0, because this
   repo already released a different 0.3.0) and an empty `[workspace]` table
   so the crate builds inside another workspace.
-- This README, `tests/readme.rs` (the README example tests), `CHANGELOG.md`,
-  `Cargo.lock` and `docs/` belong to this repo.
+- This README, `tests/readme.rs` (the README example tests),
+  `tests/known_answers.rs` and `tests/vectors/` (known-answer tests that
+  pin keys, DIDs and encodings to bytes recorded from grid `ce78353`),
+  `CHANGELOG.md`, `Cargo.lock` and `docs/` belong to this repo. A re-sync
+  replaces only `src/` and `tests/it/`.
 
 `docs/the-grid-differences.md` records the matched commit, what stays in
 the-grid, how to re-sync, and open findings to fix in the-grid first.
+`docs/upstream-proposals.md` proposes a concrete fix for each finding.
 
 ## License
 
