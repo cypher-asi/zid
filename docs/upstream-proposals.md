@@ -9,11 +9,42 @@ names the finding behind each). They are written against the-grid commit
 
 `src/` and `tests/it/` here were copies of the grid's in 0.4.0, so these
 were written as changes for the-grid to make first. **Since then the user
-decided that zid diverges from the-grid for now:** the proposals are
-implemented in this repo for 0.5.0, and each one says so in a **Status**
-line when it lands. They remain valid proposals for the grid's copy.
+decided that zid diverges from the-grid for now:** the proposals for zid's
+code were implemented in this repo and released in zid 0.5.0, and each
+proposal ends with its **Status**. They remain valid proposals for the
+grid's copy, which has none of them yet.
 
 Numbers are stable: a proposal keeps its number, and new ones are appended.
+
+## Status in zid 0.5.0
+
+Final statuses as released in zid 0.5.0. "For the-grid" means the grid's
+copy still lacks the change: the grid's `crates/zid` has none of these
+proposals as of grid `3bee265`, checked when 0.5.0 was cut (see
+[`the-grid-differences.md`](the-grid-differences.md)).
+
+| No. | Proposal | In zid 0.5.0 | For the-grid |
+| --- | --- | --- | --- |
+| 1 | Known-answer vectors | Done (`tests/known_answers.rs`, `tests/vectors/`; v3 vectors added) | Open |
+| 2 | Version 0.4.0 | Done in 0.4.0; zid is now 0.5.0 | Open (the grid's crate says 0.3.0) |
+| 3 | `#[non_exhaustive]` on `CryptoError` | Done | Open |
+| 4 | Rename `signing_key()` | Done: removed, no replacement | Open |
+| 5 | Compile the README example | Done (`tests/readme.rs`) | Open |
+| 6 | One RNG stack, rand 0.8.6 | Done: no rand 0.8 or `rand_core` 0.6 left | Open |
+| 7 | Replace `shamir-vault` | Done, all nine items | Open |
+| 8 | Shamir coefficients from the OS RNG | Done | Open |
+| 9 | Dependency floors | Done (this repo's manifest) | Open |
+| 10 | `hkdf` 0.13, `sha2` 0.11 | Done; sha2 held at 0.11.0 until the MSRV is 1.88 | Open |
+| 11 | Version 3 identifiers | Done; v2 read until 0.6.0 | Open |
+| 12 | Expected identity for shares | Done; a v2 expected identity accepted until 0.6.0 | Open |
+| 13 | Signing contexts | Done | Open |
+| 14 | KDF helper for the shared secret | Done | Open |
+| 15 | Enforce capabilities | Done | Open |
+| 16 | Smaller hardening | Done | Open |
+| 17 | Hidden and hazmat calls | Points 1 and 2 done; point 3 (two RustCrypto requests) written, not filed: needs a GitHub account | Open |
+| 18 | Evaluate SLH-DSA | Record: option A kept (ML-DSA-87 only) | For the-grid to decide |
+| 19 | Forward secrecy in the grid's protocol | Record: nothing to change in zid | Open |
+| 20 | Key wrapping in the-grid | Record: nothing to change in zid | Open |
 
 ## What each proposal breaks
 
@@ -82,6 +113,13 @@ Keep the rule from their header in the grid too: a mismatch is a
 compatibility break; fix the code or add a new derivation version, never
 regenerate the vectors.
 
+**Status: done in this repo.** In zid 0.5.0 the 0.4.0 vectors pass
+unchanged (read through `fingerprint_v2()`, `MachinePublicKeyV1` and
+`verify_legacy`), and v3 fingerprints and DIDs, the version 2 machine
+public key, a machine certificate, signatures under signing contexts and a
+`derive_key` value have vectors of their own. Still a proposal for
+the-grid.
+
 ## 2. Bump the crate version to 0.4.0
 
 **Problem.** `crates/zid/Cargo.toml` says `version = "0.3.0"`. This repo
@@ -96,6 +134,10 @@ would collide. This repo already ships the grid's code as 0.4.0.
 **Suggested change.** Set `version = "0.4.0"` in `crates/zid/Cargo.toml`
 (and in any grid crate that pins zid by version). From then on both repos
 use the same number, and the next breaking change is 0.5.0 in both.
+
+**Status: done in this repo** for 0.4.0. zid is now 0.5.0, with the
+review's breaking changes; the grid's crate still says 0.3.0. If the grid
+takes these proposals, its crate should become 0.5.0 too.
 
 ## 3. Mark `CryptoError` as `#[non_exhaustive]`
 
@@ -155,6 +197,10 @@ extracts the README's `rust` blocks and fails if one is missing from the
 test file or the block count changes. The second keeps `src/lib.rs` docs
 independent of the README.
 
+**Status: done in this repo** with `tests/readme.rs` (the second option),
+which compiles and runs every `rust` example of the README in zid 0.5.0.
+Still a proposal for the-grid.
+
 ## 6. One RNG stack for Shamir, and rand at least 0.8.6
 
 **Problem.** ml-dsa and ml-kem use `rand_core` 0.10, and zid gets OS
@@ -171,7 +217,7 @@ to get wrong and doubles the RNG code in the build. And rand below 0.8.6 is
 affected by RUSTSEC-2026-0097, so a default zid build can link a flagged
 rand through `shamir-vault`.
 
-**Status in this repo.** The floor was set here first: `Cargo.toml` had
+**Status: done in zid 0.5.0.** The floor was set here first: `Cargo.toml` had
 an optional `rand = { version = "0.8.6", default-features = false }`
 enabled by the `shamir` feature, and `Cargo.lock` resolved 0.8.6. A
 `-Z minimal-versions` resolution of this repo no longer contains rand
@@ -196,7 +242,7 @@ this repo has no rand 0.8 or `rand_core` 0.6 left, not even in the tests.
 
 ## 7. Replace `shamir-vault`
 
-**Status: landed in this repo** (the user decided that zid diverges from
+**Status: done in zid 0.5.0** (the user decided that zid diverges from
 the-grid for this), all nine items. The engine (items 1 to 8, and item 9
 inside `combine`) came first; see "After proposal 7" in
 [`security-review-post-quantum.md`](security-review-post-quantum.md#after-proposal-7).
@@ -422,8 +468,15 @@ copies. The declared minimums were never built, and some are known bad.
 
 Add the two minimal-versions checks from
 [`security-review-post-quantum.md`](security-review-post-quantum.md) to the
-grid's CI for this crate. After that, the re-sync diff of `Cargo.toml` is
-again only `version` and `[workspace]`.
+grid's CI for this crate. After that, the grid's manifest and this
+repo's differ only in `version`, `rust-version` and `[workspace]`.
+
+**Status: done in this repo.** zid 0.5.0's manifest has changed since:
+`shamir-vault` and the `rand` 0.8.6 floor went with proposal 7, the
+`keccak` floor with proposal 10, and a rand 0.9.5 dev-dependency floor was
+added for proptest. So the floor-only dependencies are `num-traits` and
+`zeroize_derive`. For the-grid, take zid 0.5.0's `[dependencies]` as they
+are when it takes proposals 7 and 10, and the list above otherwise.
 
 ## 10. Move to `hkdf` 0.13 and `sha2` 0.11
 
@@ -844,7 +897,7 @@ messages (every check runs; `InsufficientEntropy` holds a `&'static str`),
 `&[u8; 32]` parameters and the in-place `SharedSecret`. Decided: keys
 recovered from shares are not entropy-checked, since refusing a properly
 generated key at recovery would lock its owner out. `ShamirShare::to_hex`
-is left to proposal 7.
+was left to proposal 7, and done there.
 
 ## 17. Guard the hidden and hazmat calls
 
@@ -890,7 +943,8 @@ worse (a panic on a failing generator, or no context parameter):
 hidden signing path against `ml-dsa`'s public verifier. Point 3: both
 requests are written, ready to file, under code L7 in
 [`security-review-post-quantum.md`](security-review-post-quantum.md);
-filing them needs a GitHub account.
+filing them needs a GitHub account, so it is left to the user. Until
+then the hidden and hazmat calls stay, behind exact pins.
 
 ## 18. Evaluate SLH-DSA for the identity key
 
@@ -967,6 +1021,13 @@ acceptable to the user at all.
 **Breaks.** Nothing unless adopted. If adopted as B: a second DID per
 identity, new wire types, additive API.
 
+**Status: kept as a record; option A stands.** zid 0.5.0 signs with
+ML-DSA-87 only. What changed is the cost of a later choice: since
+proposal 11, an identifier names its algorithms, so a second signature
+scheme would be a new algorithm id and a separate key with its own DID,
+not a new format. The questions above are open, for the-grid and the
+user; nothing is planned in zid.
+
 ## 19. Forward secrecy belongs to the grid's messaging protocol
 
 Review finding: code L1. A proposal for the-grid's protocols, not a change
@@ -1006,6 +1067,12 @@ session protocol.
 
 **Breaks.** Nothing in zid.
 
+**Status: kept as a record for the-grid.** Nothing to change in zid.
+zid 0.5.0 provides what requirement 2 needs: machine keys certified under
+the identity (`MachineCertificate`, proposal 11), signing contexts
+(proposal 13), and `SharedSecret::derive_key` (proposal 14) for keys taken
+from a KEM secret.
+
 ## 20. Key wrapping in the-grid: AES-256 and a KDF from the profile
 
 Review note (REV72), raised to a proposal by decision. A proposal for the
@@ -1044,3 +1111,8 @@ about a break.
 
 **Breaks.** Nothing in zid. The grid's stored envelopes and vault files
 need a format version and a migration.
+
+**Status: kept as a record for the-grid.** Nothing to change in zid; the
+key derivation zid offers for this, `SharedSecret::derive_key`
+(HKDF-SHA-512, proposal 14), is inside the profile. The password KDF
+choice is the user's.
