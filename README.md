@@ -6,8 +6,10 @@ signing keys and ML-KEM-1024 encapsulation keys with HKDF-SHA-512.
 0.4.0 was the ZID of [the-grid](https://github.com/cypher-asi/the-grid)
 (`crates/zid`, grid commit `ce78353`). The next release, 0.5.0, diverges
 from it: the security review's proposals land here as code, starting with
-signing contexts, a bound KDF for shared secrets, enforced capabilities
-and zid's own Shamir engine.
+signing contexts, a bound KDF for shared secrets, enforced capabilities,
+zid's own Shamir engine, and version 3 DIDs with identity-signed machine
+certificates. Keys do not change; DIDs and the machine public key encoding
+do.
 See [Tracking the-grid](#tracking-the-grid).
 
 0.4.0 is not compatible with 0.3 or earlier. Ed25519 and X25519 are gone, and
@@ -22,13 +24,20 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
   pair, one per `IdentityId`.
 - **MachineKeyPair / MachinePublicKey**: an ML-DSA-87 signing key and an
   ML-KEM-1024 (FIPS 203) decapsulation key, one per (identity, machine,
-  epoch), with capability flags.
+  epoch). The key pair knows the capability flags it was derived with; the
+  public key holds only the two public keys.
+- **MachineCertificate**: the identity key's signed statement that a
+  machine key, named by its fingerprint, belongs to the identity with the
+  given identity id, machine id, epoch and capabilities. Issued by
+  `MachineCertificate::issue` and checked by `verify` against the identity
+  key and the machine key. Others learn a machine's capabilities and epoch
+  only from a verified certificate.
 - **Epoch**: a rotation counter. A new epoch derives a fresh machine key set
   from the same NeuralKey.
 - **MachineKeyCapabilities**: bit flags (`SIGN`, `ENCRYPT`, `STORE`,
   `FETCH`, ...) that say what a machine key may do. `MachineKeyPair::sign`
   needs `SIGN` and `decapsulate` needs `ENCRYPT`; the other flags are for
-  the application.
+  the application. A verifier reads them from the machine's certificate.
 - **Signature**: a pure ML-DSA-87 signature, hedged (randomized with OS
   randomness), tagged with its algorithm.
 - **SigningContext**: the role and purpose a signature is made for,
@@ -41,9 +50,14 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
   public key. It is anonymous: the bundle does not identify or authenticate
   the sender. `SharedSecret::derive_key` turns the secret into a key bound
   to a purpose, the recipient's public keys and the bundle.
-- **Fingerprint / DID**: `SHA3-256("zid:fingerprint:v2" || alg_id || vk)` of
-  an ML-DSA-87 verifying key, written as `did:zid:` + base58. Fingerprints
-  compare in constant time.
+- **Fingerprint / DID**: a version 3 fingerprint is 49 bytes, `0x03`
+  followed by SHA-384 over the key's role (identity or machine) and its
+  public keys with their algorithm ids, written as `did:zid:` + base58. A
+  machine DID covers both of the machine's public keys and never equals an
+  identity DID. Version 2 DIDs (32 bytes, SHA3-256 of the ML-DSA key alone,
+  from zid 0.4.0) still parse, and keys compute them with
+  `fingerprint_v2()`, for migration until 0.6.0. Fingerprints compare in
+  constant time, and a v2 and a v3 fingerprint are never equal.
 - **ShamirShare**: a t-of-n share of the NeuralKey (`shamir` feature).
 
 ## Key derivation
@@ -64,31 +78,60 @@ NeuralKey (32 B)
 Every decoder is strict: an unknown tag or version, a wrong length, a
 non-canonical key or DID, or an unknown capability bit is an error.
 
+In the new formats an algorithm or version byte comes before each key, a
+field whose length depends on an algorithm or version is written as
+`lp(x)` (`x` behind its length as u32 big-endian), and fixed-width ids and
+integers have no prefix and are big-endian.
+
 | Type | Layout | Bytes |
 |------|--------|-------|
 | `Signature` | `alg_id (1) ‖ ML-DSA-87 signature (4627)` | 4628 |
 | `EncapBundle` | `alg_id (1) ‖ ML-KEM-1024 ciphertext (1568)` | 1569 |
 | `IdentityVerifyingKey` | `alg_id (1) ‖ ML-DSA-87 vk (2592)` | 2593 |
-| `MachinePublicKey` | `version (1) ‖ ML-DSA-87 vk (2592) ‖ ML-KEM-1024 ek (1568) ‖ caps (u32 LE) ‖ epoch (u64 LE)` | 4173 |
+| `Fingerprint` | `version (1) = 3 ‖ SHA-384(input) (48)` | 49 |
+| `Fingerprint` from 0.4.0 | `SHA3-256("zid:fingerprint:v2" ‖ alg_id ‖ vk)`, still read | 32 |
+| `MachinePublicKey` | `version (1) = 2 ‖ sig_alg (1) ‖ lp(ML-DSA-87 vk (2592)) ‖ kem_alg (1) ‖ lp(ML-KEM-1024 ek (1568))` | 4171 |
+| `MachinePublicKeyV1` (0.4.0, read only) | `version (1) = 1 ‖ ML-DSA-87 vk (2592) ‖ ML-KEM-1024 ek (1568) ‖ caps (u32 LE) ‖ epoch (u64 LE)` | 4173 |
+| `MachineCertificate` | `version (1) = 1 ‖ lp(identity fingerprint (49)) ‖ identity_id (16) ‖ machine_id (16) ‖ epoch (u64 BE) ‖ caps (u32 BE) ‖ lp(machine fingerprint (49)) ‖ lp(signature (4628))` | 4783 |
 | `ShamirShare` | `0x01 ‖ x (1, non-zero) ‖ y (32) ‖ checksum (4)` (or hex), written by `shamir_split` | 38 |
 | `ShamirShare` from 0.4.0 | `index (1, non-zero) ‖ y (32) ‖ x (1, non-zero)` (or hex), still read | 34 |
 
 `alg_id` is 1 for ML-DSA-87 (`SignatureAlgorithm`) and 1 for ML-KEM-1024
-(`KemAlgorithm`). A share's checksum is the first 4 bytes of
+(`KemAlgorithm`); both enums are `#[non_exhaustive]`. A share's checksum
+is the first 4 bytes of
 SHA-512(`"zid:shamir-share:v1" ‖ 0x01 ‖ x ‖ y`); it catches typing and
 storage errors, not tampering. Shares of any other length, or with x = 0,
 are refused. A new share's index is its x-coordinate; a 0.4.0 share's
-index is a label that recovery ignores. `MACHINE_PUBLIC_KEY_VERSION` is 1. With the `serde`
-feature a `Signature` serializes as its tagged bytes and is decoded strictly.
+index is a label that recovery ignores. With the `serde` feature a
+`Signature` serializes as its tagged bytes and is decoded strictly.
+
+The input of a v3 fingerprint is a list of `lp` fields, with role 1 for an
+identity and 2 for a machine:
+
+```text
+identity: lp("zid:fingerprint:v3") ‖ lp([1]) ‖ lp([sig_alg]) ‖ lp(vk)
+machine:  lp("zid:fingerprint:v3") ‖ lp([2]) ‖ lp([sig_alg]) ‖ lp(vk) ‖ lp([kem_alg]) ‖ lp(ek)
+```
+
+A DID is `did:zid:` + base58 of the 49 bytes (or of the 32 bytes of a v2
+fingerprint). `Fingerprint::from_did` reads both versions; `version()`
+tells them apart. `did()` and `matches_did()` on keys are v3 only.
+
+`MACHINE_PUBLIC_KEY_VERSION` is 2, and `MachinePublicKey::from_bytes`
+reads only version 2. `MachinePublicKeyV1` reads the 0.4.0 encoding, whose
+capabilities and epoch are unauthenticated claims; zid no longer writes
+it. A `MachineCertificate` is signed by the identity key under the signing
+context `zid:v3:identity:machine-cert`, over every byte before
+`lp(signature)`, and holds only v3 fingerprints.
 
 A `Signature` does not record its signing context: the verifier names the
 context it expects. A signing context is at most 255 bytes; its purpose is
 non-empty and uses only `a-z`, `0-9`, `-`, `.`, `_` and `:`. A DID suffix
-longer than 44 characters is refused before it is decoded.
+longer than 67 characters (the longest 49-byte value) is refused before it
+is decoded.
 
 `SharedSecret::derive_key::<N>` (N from 16 to 64) is HKDF-SHA-512 with no
-salt, the shared secret as input key material, and this info, where
-`lp(x)` is `x` behind its length as u32 big-endian:
+salt, the shared secret as input key material, and this info:
 
 ```text
 lp("zid:v3:kem-derive-key") ‖ lp(purpose)
@@ -116,7 +159,10 @@ Change an example and its test together.
 ### Identity keys and DIDs
 
 ```rust
-use zid::{derive_identity_signing_key, Fingerprint, IdentityId, NeuralKey, SigningContext};
+use zid::{
+    derive_identity_signing_key, Fingerprint, FingerprintVersion, IdentityId, NeuralKey,
+    SigningContext,
+};
 
 let nk = NeuralKey::generate()?;
 let sk = derive_identity_signing_key(&nk, IdentityId::new([1; 16]))?;
@@ -131,29 +177,55 @@ let did = vk.did();
 assert!(did.starts_with("did:zid:"));
 vk.matches_did(&did)?;
 assert!(Fingerprint::from_did(&did)? == vk.fingerprint());
+
+// A DID stored by zid 0.4.0 is version 2. Read it for migration only.
+let stored = vk.fingerprint_v2().to_did();
+let old = Fingerprint::from_did(&stored)?;
+assert_eq!(old.version(), FingerprintVersion::V2);
+assert!(old == vk.fingerprint_v2());
 # Ok::<(), zid::CryptoError>(())
 ```
 
-### Machine keys and encapsulation
+### Machine keys, certificates and encapsulation
 
 ```rust
 use zid::{
-    derive_machine_keypair, EncapBundle, IdentityId, MachineId, MachineKeyCapabilities,
-    MachinePublicKey, NeuralKey, SigningContext,
+    derive_identity_signing_key, derive_machine_keypair, EncapBundle, IdentityId,
+    MachineCertificate, MachineId, MachineKeyCapabilities, MachinePublicKey, NeuralKey,
+    SigningContext,
 };
 
 let nk = NeuralKey::generate()?;
+let identity_id = IdentityId::new([1; 16]);
+let machine_id = MachineId::new([2; 16]);
+let identity = derive_identity_signing_key(&nk, identity_id)?;
 let machine = derive_machine_keypair(
     &nk,
-    IdentityId::new([1; 16]),
-    MachineId::new([2; 16]),
+    identity_id,
+    machine_id,
     0,
     MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT,
 )?;
 
-// Publish the public key; anyone can encapsulate to it. Get keys from the
-// secret with derive_key, bound to a purpose, the recipient and the bundle.
+// The identity certifies the machine key, its epoch and its capabilities.
+let cert = MachineCertificate::issue(
+    &identity,
+    identity_id,
+    &machine.public_key(),
+    machine_id,
+    machine.epoch(),
+    machine.capabilities(),
+)?;
+
+// Publish the public key and the certificate. Check the certificate with
+// the identity key you trust before using the machine key.
 let public = MachinePublicKey::from_bytes(&machine.public_key().to_bytes())?;
+let cert = MachineCertificate::from_bytes(&cert.to_bytes())?;
+cert.verify(&identity.verifying_key(), &public)?;
+assert!(cert.capabilities().contains(MachineKeyCapabilities::ENCRYPT));
+
+// Anyone can encapsulate to the public key. Get keys from the secret with
+// derive_key, bound to a purpose, the recipient and the bundle.
 let (sender_secret, bundle) = public.encapsulate()?;
 let sender_key = sender_secret.derive_key::<32>("example-envelope", &public, &bundle)?;
 
@@ -196,9 +268,10 @@ coefficients.
 ## Security
 
 zid is post-quantum only. It uses the CNSA 2.0 algorithms for signatures
-and key establishment (ML-DSA-87 and ML-KEM-1024), with two caveats: the
-fingerprint hash is SHA3-256, which CNSA 2.0 does not approve as a
-general-purpose hash, and the implementations (the pre-1.0 `ml-dsa` and
+and key establishment (ML-DSA-87 and ML-KEM-1024), with two caveats: new
+(version 3) DIDs use SHA-384, but the version 2 DIDs that zid still reads
+for migration are SHA3-256, which CNSA 2.0 does not approve as a
+general-purpose hash; and the implementations (the pre-1.0 `ml-dsa` and
 `ml-kem` crates) are neither audited nor validated. zid does not claim to
 comply with CNSA 2.0.
 
@@ -207,10 +280,11 @@ leaves the checks below to the caller. Each one is a finding of the
 review, with its fix in
 [`docs/upstream-proposals.md`](docs/upstream-proposals.md):
 
-- **Authenticate the whole `MachinePublicKey` before encapsulating to it.**
-  Its DID and fingerprint cover only the ML-DSA key. The ML-KEM key, the
-  capabilities and the epoch can be replaced without changing the DID, so
-  get the encoded key over an authenticated channel or have it signed.
+- **Check a machine's certificate before using its key.** Since 0.5.0 a
+  machine DID covers both public keys, so a swapped KEM key changes it.
+  The DID still does not say which identity the machine belongs to or what
+  it may do: verify its `MachineCertificate` with the identity key you
+  trust before you encapsulate to the machine or accept its signatures.
 - **Compare the identity recovered from shares with the DID you expect.**
   A wrong, altered or missing share gives a different key and no error.
   Call `verify_shares` and check its `did` before `sign_with_shares` or
@@ -229,9 +303,15 @@ review, with its fix in
   sender who must be known signs the bundle under a signing context.
 - **Capabilities guard the holder, not the verifier.** `sign` refuses
   without `SIGN` and `decapsulate` without `ENCRYPT`, which stops mistakes
-  by whoever holds the key. The flags in a `MachinePublicKey` you were
-  handed are only a claim; trust capabilities only from a statement the
-  identity signed.
+  by whoever holds the key. Trust a machine's capabilities and epoch only
+  from a `MachineCertificate` that verified. `MachinePublicKey` no longer
+  carries them, and the ones `MachinePublicKeyV1` reads from 0.4.0 bytes
+  are unauthenticated claims.
+- **Accept version 2 DIDs only for migration.** `did()` and
+  `matches_did()` are v3. A DID stored by 0.4.0 parses with
+  `Fingerprint::from_did` (check `version()`) and compares with
+  `fingerprint_v2()`; a machine's v2 DID covers only its ML-DSA key. v2
+  DIDs and `MachinePublicKeyV1` are removed in 0.6.0.
 - **There is no forward secrecy, and zid is not a session protocol.** Every
   machine KEM key of every epoch derives from the root secret, so whoever
   gets the root secret or enough shares can decrypt everything recorded.

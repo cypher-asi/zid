@@ -6,8 +6,8 @@ matches, what is this repo's own, what stays in the-grid, how to re-sync,
 and problems found in the-grid that should be fixed there first.
 
 **After 0.4.0 zid diverges from the-grid** (the user's decision): the
-security review's proposals are implemented here for 0.5.0, starting with
-proposals 3 and 13 to 17 (see `CHANGELOG.md`). The matched commit below
+security review's proposals are implemented here for 0.5.0: so far
+proposals 3, 7, 11 and 13 to 17 (see `CHANGELOG.md`). The matched commit below
 describes 0.4.0; `src/` and `tests/it/` are no longer byte-identical to the
 grid's, and a change taken from the grid is merged by hand and must pass
 `tests/known_answers.rs` unchanged.
@@ -152,7 +152,8 @@ sync again.
   repo's different hybrid 0.3.0.
 - **`CryptoError` is not `#[non_exhaustive]`.** Every new error variant is a
   breaking change.
-- **`MachinePublicKey::signing_key()`** returns a verifying key.
+- **`MachinePublicKey::signing_key()`** returns a verifying key. Removed
+  here in 0.5.0, with no replacement.
 - **The grid's README example is not compiled.** This repo's README
   examples are now compiled and run by `tests/readme.rs`; the grid's are not.
 - **Two `rand_core` versions.** Shamir pulls in rand 0.8 / rand_core 0.6
@@ -185,7 +186,10 @@ breaks):
   and epoch can be swapped, and nothing ties a machine to its identity.
   With **SHA3-256 fingerprints**, which CNSA 2.0 does not approve as a
   general-purpose hash, this becomes one DID and wire-format version bump
-  designed so that algorithms can be replaced (proposal 11).
+  designed so that algorithms can be replaced (proposal 11). Fixed here in
+  0.5.0: v3 DIDs (SHA-384, with role ids, covering both machine keys),
+  `MachinePublicKey` version 2 and an identity-signed `MachineCertificate`;
+  the grid still has v2 DIDs.
 - **Recovery from shares never checks the identity** (proposal 12).
 - **No signing contexts** (proposal 13), **an unbound shared secret**
   (14), **unenforced capabilities** (15), smaller hardening including a

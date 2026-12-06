@@ -132,7 +132,10 @@ breaking release. Update the callers in `src/keys/machine.rs` and
 
 **Status.** In zid 0.5.0 `signing_key()` was removed outright, with no
 replacement, as part of proposal 13 (the user's decision), so there is
-nothing left to rename here.
+nothing left to rename here. Proposal 11 adds nothing either: a machine
+key verifies through `MachinePublicKey::verify` and gives its bytes
+through `ml_dsa_bytes()`, and handing it out as an `IdentityVerifyingKey`
+would be the role confusion of code M2.
 
 ## 5. Compile the README example
 
@@ -537,6 +540,39 @@ epoch fails verification.
 (`Fingerprint` is no longer 32 bytes; machine capabilities and epoch are
 read from a verified certificate).
 
+**Status.** Done in zid 0.5.0, with these choices (the full list is in
+[Fixed in zid 0.5.0](security-review-post-quantum.md#fixed-in-zid-050-proposals-3-11-and-13-to-17)):
+
+- Items 1 and 2 as suggested: 49 bytes, `0x03 ‖ SHA-384(input)`, every
+  input field behind a u32 big-endian length, role 1 for an identity and 2
+  for a machine.
+- Item 4 with length prefixes: an algorithm or version byte before each
+  key, a u32 big-endian length before any field whose length depends on an
+  algorithm or version, and no prefix on fixed-width ids and big-endian
+  integers. So `MachinePublicKey` version 2 is 4171 bytes, not 4163.
+- Item 3 as a separate function, `MachineCertificate::issue`, not returned
+  with the key pair (the user's decision): derivation keeps its return
+  type. Certificate version 1, signing context
+  `zid:v3:identity:machine-cert`, big-endian epoch (settles review note
+  N1), v3 fingerprints only. zid does not check that the certified key was
+  derived with the stated epoch and capabilities; the identity vouches for
+  what it signs.
+- Item 5 in part: both algorithm enums are `#[non_exhaustive]`, but key
+  types still hold ML-DSA-87 and ML-KEM-1024 values (their fields are
+  private, so an enum later breaks nothing), and the derivation labels are
+  unchanged. A second algorithm gets its own labels when it is added.
+- Old identifiers are read only through explicit names until 0.6.0:
+  `fingerprint_v2()`, `MachinePublicKeyV1` (with `claimed_capabilities()`
+  and `claimed_epoch()`), and `Fingerprint::from_did` with `version()`.
+  `did()`, `matches_did()` and `MachinePublicKey::from_bytes` are v3 and
+  version 2 only. No key changed, and every 0.4.0 known answer passes
+  unchanged; v3 values have new vectors.
+- `machine_did_covers_kem_key` and
+  `machine_did_differs_from_identity_did_of_same_key` are no longer
+  ignored, and a certificate test checks that a changed capability or
+  epoch fails verification.
+- Open: no certificate can be issued from shares yet (with proposal 12).
+
 ## 12. Require the expected identity when recovering from shares
 
 Review finding: code H2.
@@ -642,8 +678,10 @@ API: yes, `sign` and `verify` gain a parameter.
 `verify_legacy` for 0.4.0 signatures, and a role check in each key (a
 machine context on an identity key, or the reverse, is
 `InvalidSigningContext`). `MachinePublicKey::signing_key()` is removed with
-no replacement. The DID part waits for proposal 11, so
-`machine_did_differs_from_identity_did_of_same_key` stays ignored.
+no replacement. The DID part is done by proposal 11 in 0.5.0: the role
+id in the v3 fingerprint gives an identity and a machine different DIDs
+for the same key, and `machine_did_differs_from_identity_did_of_same_key`
+is no longer ignored.
 
 ## 14. A KDF helper bound to recipient and purpose
 
@@ -670,8 +708,10 @@ meant for this key, and that a sender who must be known signs the bundle
 
 **Status.** Done in zid 0.5.0, with one change to the suggestion: the
 recipient is named by its two public keys, each behind its algorithm id,
-not by its fingerprint, because today's fingerprint covers only the ML-DSA
-key (code H1) and proposal 11 changes it. The info string is a list of
+not by its fingerprint, because the 0.4.0 fingerprint covered only the
+ML-DSA key (code H1) and proposal 11 changed it. Since proposal 11 the
+derived value is pinned by a known answer, so the recipient stays named by
+its keys. The info string is a list of
 u32 big-endian length-prefixed fields: label `zid:v3:kem-derive-key`,
 purpose, recipient keys, tagged bundle, then the output length. Output
 lengths are 16 to 64 bytes.
@@ -745,7 +785,8 @@ real build is not known; the changes remove the copies in the source.
 **Breaks.** DIDs: no. Wire: no. API: the parameter type of
 `NeuralKey::from_bytes` and the `testkit` functions.
 
-**Status.** Done in zid 0.5.0: the 44-character cap, fixed entropy
+**Status.** Done in zid 0.5.0: the 44-character cap (raised to 67 with
+the v3 fingerprints of proposal 11), fixed entropy
 messages (every check runs; `InsufficientEntropy` holds a `&'static str`),
 `&[u8; 32]` parameters and the in-place `SharedSecret`. Decided: keys
 recovered from shares are not entropy-checked, since refusing a properly

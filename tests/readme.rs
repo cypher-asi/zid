@@ -19,7 +19,10 @@ const README_RUST_BLOCKS: usize = 3;
 
 #[test]
 fn readme_identity_keys_and_dids() -> Result<(), zid::CryptoError> {
-    use zid::{derive_identity_signing_key, Fingerprint, IdentityId, NeuralKey, SigningContext};
+    use zid::{
+        derive_identity_signing_key, Fingerprint, FingerprintVersion, IdentityId, NeuralKey,
+        SigningContext,
+    };
 
     let nk = NeuralKey::generate()?;
     let sk = derive_identity_signing_key(&nk, IdentityId::new([1; 16]))?;
@@ -34,28 +37,54 @@ fn readme_identity_keys_and_dids() -> Result<(), zid::CryptoError> {
     assert!(did.starts_with("did:zid:"));
     vk.matches_did(&did)?;
     assert!(Fingerprint::from_did(&did)? == vk.fingerprint());
+
+    // A DID stored by zid 0.4.0 is version 2. Read it for migration only.
+    let stored = vk.fingerprint_v2().to_did();
+    let old = Fingerprint::from_did(&stored)?;
+    assert_eq!(old.version(), FingerprintVersion::V2);
+    assert!(old == vk.fingerprint_v2());
     Ok(())
 }
 
 #[test]
-fn readme_machine_keys_and_encapsulation() -> Result<(), zid::CryptoError> {
+fn readme_machine_keys_certificates_and_encapsulation() -> Result<(), zid::CryptoError> {
     use zid::{
-        derive_machine_keypair, EncapBundle, IdentityId, MachineId, MachineKeyCapabilities,
-        MachinePublicKey, NeuralKey, SigningContext,
+        derive_identity_signing_key, derive_machine_keypair, EncapBundle, IdentityId,
+        MachineCertificate, MachineId, MachineKeyCapabilities, MachinePublicKey, NeuralKey,
+        SigningContext,
     };
 
     let nk = NeuralKey::generate()?;
+    let identity_id = IdentityId::new([1; 16]);
+    let machine_id = MachineId::new([2; 16]);
+    let identity = derive_identity_signing_key(&nk, identity_id)?;
     let machine = derive_machine_keypair(
         &nk,
-        IdentityId::new([1; 16]),
-        MachineId::new([2; 16]),
+        identity_id,
+        machine_id,
         0,
         MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT,
     )?;
 
-    // Publish the public key; anyone can encapsulate to it. Get keys from the
-    // secret with derive_key, bound to a purpose, the recipient and the bundle.
+    // The identity certifies the machine key, its epoch and its capabilities.
+    let cert = MachineCertificate::issue(
+        &identity,
+        identity_id,
+        &machine.public_key(),
+        machine_id,
+        machine.epoch(),
+        machine.capabilities(),
+    )?;
+
+    // Publish the public key and the certificate. Check the certificate with
+    // the identity key you trust before using the machine key.
     let public = MachinePublicKey::from_bytes(&machine.public_key().to_bytes())?;
+    let cert = MachineCertificate::from_bytes(&cert.to_bytes())?;
+    cert.verify(&identity.verifying_key(), &public)?;
+    assert!(cert.capabilities().contains(MachineKeyCapabilities::ENCRYPT));
+
+    // Anyone can encapsulate to the public key. Get keys from the secret with
+    // derive_key, bound to a purpose, the recipient and the bundle.
     let (sender_secret, bundle) = public.encapsulate()?;
     let sender_key = sender_secret.derive_key::<32>("example-envelope", &public, &bundle)?;
 

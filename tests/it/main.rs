@@ -1,5 +1,6 @@
 //! Integration tests for the public zid API.
 
+mod certificates;
 mod derivation;
 mod dids;
 mod encapsulation;

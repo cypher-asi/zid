@@ -25,8 +25,12 @@ pub const ML_KEM_1024_CIPHERTEXT_LEN: usize = 1_568;
 pub const ML_KEM_1024_ENCAPSULATION_KEY_LEN: usize = 1_568;
 
 /// Key encapsulation algorithm identifier carried in every bundle.
+///
+/// Non-exhaustive: a later algorithm is added as a new variant with its own
+/// id and keys (proposal 11), so a `match` needs a wildcard arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
+#[non_exhaustive]
 pub enum KemAlgorithm {
     /// ML-KEM-1024 (FIPS 203).
     MlKem1024 = 1,
@@ -50,6 +54,13 @@ impl KemAlgorithm {
     pub const fn ciphertext_len(self) -> usize {
         match self {
             Self::MlKem1024 => ML_KEM_1024_CIPHERTEXT_LEN,
+        }
+    }
+
+    /// Encapsulation key length of this algorithm (without the tag byte).
+    pub const fn encapsulation_key_len(self) -> usize {
+        match self {
+            Self::MlKem1024 => ML_KEM_1024_ENCAPSULATION_KEY_LEN,
         }
     }
 }

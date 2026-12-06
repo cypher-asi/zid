@@ -11,17 +11,29 @@ per line. Whitespace is ignored.
 | File | Bytes | Content |
 | --- | --- | --- |
 | `identity_verifying_key.hex` | 2593 | Tagged identity verifying key |
-| `machine_public_key.hex` | 4173 | Versioned machine public key |
+| `machine_public_key.hex` | 4173 | Versioned machine public key, version 1 (zid 0.4.0, read only since 0.5.0) |
 | `encap_bundle.hex` | 1569 | Tagged ML-KEM-1024 ciphertext to the machine key |
 | `identity_signature.hex` | 4628 | Tagged signature by the identity key |
 | `machine_signature.hex` | 4628 | Tagged signature by the machine key |
 | `identity_signature_ctx.hex` | 4628 | Tagged signature by the identity key under `zid:v3:identity:known-answer` (added in 0.5.0) |
 | `machine_signature_ctx.hex` | 4628 | Tagged signature by the machine key under `zid:v3:machine:known-answer` (added in 0.5.0) |
+| `machine_public_key_v2.hex` | 4171 | Version 2 machine public key: both keys behind their algorithm ids and u32 big-endian lengths (added in 0.5.0) |
+| `machine_certificate.hex` | 4783 | Machine certificate issued by the identity key for the machine key, signed under `zid:v3:identity:machine-cert` (added in 0.5.0) |
 
 The two `_ctx` files were added for zid 0.5.0, which signs only under a
 signing context; they were recorded once from the 0.5.0 code with the same
 inputs. The 0.4.0 signatures (empty context) are kept unchanged and must
 keep verifying through `verify_legacy`. No earlier file was regenerated.
+
+`machine_public_key_v2.hex` and `machine_certificate.hex` were added for
+version 3 identifiers (proposal 11), recorded once from the 0.5.0 code with
+the same inputs by a throwaway test that was then deleted. zid 0.5.0 no
+longer writes the version 1 encoding of `machine_public_key.hex`; the
+known-answer tests read it through `MachinePublicKeyV1` and rebuild it from
+the derived keys, so it is still pinned byte for byte. Its keys are the
+same as in the version 2 file. The certificate is signed with hedged
+ML-DSA, like the signatures, so only its verification and layout are
+pinned.
 
 The keys and the encapsulation bundle are deterministic and can be
 reproduced from the inputs. The signatures are hedged (randomized), so they

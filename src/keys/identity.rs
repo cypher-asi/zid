@@ -48,12 +48,18 @@ impl IdentitySigningKey {
         IdentityVerifyingKey { key: vk.clone() }
     }
 
-    /// Fingerprint of the verifying key.
+    /// v3 fingerprint of the verifying key.
     pub fn fingerprint(&self) -> Fingerprint {
         self.verifying_key().fingerprint()
     }
 
-    /// `did:zid:` identifier of the verifying key.
+    /// v2 fingerprint (zid 0.4.0) of the verifying key. **Migration only**;
+    /// see [`IdentityVerifyingKey::fingerprint_v2`].
+    pub fn fingerprint_v2(&self) -> Fingerprint {
+        self.verifying_key().fingerprint_v2()
+    }
+
+    /// `did:zid:` identifier (v3) of the verifying key.
     pub fn did(&self) -> String {
         self.fingerprint().to_did()
     }
@@ -101,17 +107,30 @@ impl IdentityVerifyingKey {
         verify_ml_dsa87(&self.key, &[], msg, sig)
     }
 
-    /// Fingerprint of this key.
+    /// v3 fingerprint of this key, in the identity role.
     pub fn fingerprint(&self) -> Fingerprint {
-        Fingerprint::compute(SignatureAlgorithm::MlDsa87, &encode_ml_dsa87_vk(&self.key))
+        Fingerprint::identity(SignatureAlgorithm::MlDsa87, &encode_ml_dsa87_vk(&self.key))
     }
 
-    /// `did:zid:` identifier of this key.
+    /// v2 fingerprint of this key, as zid 0.4.0 computed it
+    /// (`SHA3-256("zid:fingerprint:v2" ‖ alg_id ‖ vk)`, no role).
+    ///
+    /// **Migration only, removed in 0.6.0.** Use it to recognise a `did:zid:`
+    /// stored before 0.5.0 (compare with
+    /// [`Fingerprint::from_did`]); zid never issues v2 DIDs, and
+    /// [`did`](Self::did) and [`matches_did`](Self::matches_did) are v3.
+    pub fn fingerprint_v2(&self) -> Fingerprint {
+        Fingerprint::v2(SignatureAlgorithm::MlDsa87, &encode_ml_dsa87_vk(&self.key))
+    }
+
+    /// `did:zid:` identifier (v3) of this key.
     pub fn did(&self) -> String {
         self.fingerprint().to_did()
     }
 
-    /// Check that `did` names this key.
+    /// Check that `did` is this key's v3 DID. A v2 DID of the same key is
+    /// a [`CryptoError::FingerprintMismatch`]; see
+    /// [`fingerprint_v2`](Self::fingerprint_v2).
     pub fn matches_did(&self, did: &str) -> Result<(), CryptoError> {
         self.fingerprint().matches_did(did)
     }
@@ -168,6 +187,11 @@ mod tests {
         assert_eq!(IdentityVerifyingKey::from_bytes(&bytes).unwrap(), vk);
         assert_eq!(sk.did(), vk.did());
         assert!(vk.matches_did(&sk.did()).is_ok());
+        assert_eq!(sk.fingerprint_v2(), vk.fingerprint_v2());
+        assert!(matches!(
+            vk.matches_did(&vk.fingerprint_v2().to_did()),
+            Err(CryptoError::FingerprintMismatch)
+        ));
     }
 
     #[test]
