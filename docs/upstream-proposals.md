@@ -13,6 +13,38 @@ with the next re-sync.
 
 Numbers are stable: a proposal keeps its number, and new ones are appended.
 
+## What each proposal breaks
+
+"DIDs" means an existing `did:zid:` string stops naming its key. "Wire"
+means bytes written by 0.4.0 stop decoding, or new bytes do not decode in
+0.4.0. "API" means code calling zid 0.4.0 has to change.
+
+| No. | Proposal | DIDs | Wire | API |
+| --- | --- | --- | --- | --- |
+| 1 | Known-answer vectors | no | no | no |
+| 2 | Version 0.4.0 | no | no | no (version number only) |
+| 3 | `#[non_exhaustive]` on `CryptoError` | no | no | yes, once |
+| 4 | Rename `signing_key()` | no | no | deprecation, then yes |
+| 5 | Compile the README example | no | no | no |
+| 6 | One RNG stack, rand 0.8.6 | no | no | the floor: no; the RNG change: see 8 |
+| 7 | Replace `shamir-vault` | no | old shares keep working; shares with x = 0 or a wrong length are refused; the checksummed share is a new encoding | small (`ShamirShare`) |
+| 8 | Shamir coefficients from the OS RNG | no | no | yes (`shamir_split`, `generate_identity`) |
+| 9 | Dependency floors | no | no | no |
+| 10 | `hkdf` 0.13, `sha2` 0.11 | no | no | no |
+| 11 | Version 3 identifiers | **yes, once** | yes (`MachinePublicKey`; new certificate) | yes |
+| 12 | Expected identity for shares | no | no | yes |
+| 13 | Signing contexts | no | signature bytes keep their layout, but an empty-context signature no longer verifies by default | yes |
+| 14 | KDF helper for the shared secret | no | no | additive, plus a deprecation |
+| 15 | Enforce capabilities | no | no | behaviour (`sign`, `decapsulate`), `from_seeds` |
+| 16 | Smaller hardening | no | no | small (`NeuralKey::from_bytes`, `to_hex`) |
+| 17 | Hidden and hazmat APIs | no | no | no |
+| 18 | Evaluate SLH-DSA | only if adopted: a second DID per identity | only if adopted | only if adopted |
+| 19 | Forward secrecy in the grid's protocol | no | no zid change | no zid change |
+| 20 | Key wrapping in the-grid | no | grid storage formats, not zid's | no zid change |
+
+Proposals 3, 8, 11, 12, 13 and 15 break the API. Ship them in one breaking
+release (0.5.0), so callers change once.
+
 ## 1. Add known-answer vectors
 
 **Problem.** No test in `crates/zid` compares an output with fixed bytes.
@@ -150,7 +182,8 @@ by the `shamir` feature, and `Cargo.lock` resolves 0.8.6. A
 
 ## 7. Replace `shamir-vault`
 
-Review findings H1, N1, N2, N3, and the x = 0 finding of the code review.
+Review findings: dependency H1, N1, N2 and N3; code H2 (the share format
+part), L5 (the `shamir-vault` and share-copy items) and L8.
 
 **Problem.** The root secret (the NeuralKey) is split and recombined by
 `shamir-vault`, called from `src/sharing/shamir.rs`. Read in the published
@@ -226,13 +259,44 @@ the same requirements:
    check of the multiplication against a simple reference for all 65,536
    products.
 
-Rejecting x = 0 does not make shares authenticated: with enough valid-looking
-shares a tampered one still changes the result. That is the code review's
-subject (an expected DID in the shares API) and gets its own proposal.
+7. **One number per share, and it is the x-coordinate** (code L8). Today
+   a share carries two: zid's index byte in front, which `split` sets to
+   1, 2, 3… and nothing ever reads, and the x-coordinate at the end, which
+   is what the mathematics uses. Executed against 0.4.0: in a 3-of-5 split
+   the shares had `(index, x)` = (1, 149), (2, 21), (3, 83), (4, 116),
+   (5, 227); changing a share's index from 1 to 200, and giving two shares
+   the same index, both recovered the right identity. So the number a user
+   sees ("share 3") identifies nothing and protects nothing. For new
+   shares, assign x = 1, 2, 3… in order and show that as the share number;
+   for old shares, keep decoding the index byte and ignore it, and say so
+   in the docs.
+8. **A checksum in a new share encoding.** Old shares are `index ‖ 32
+   bytes ‖ x` and stay decodable. New shares get a version byte and a
+   4-byte truncated SHA-512 over the rest, so a mistyped or damaged share
+   is refused when it is decoded, with an error that says which share.
+   This catches accidents only: whoever alters a share on purpose can
+   recompute the checksum. Deliberate tampering is caught by proposal 12.
+9. **Fewer copies of share data** (code L5). `combine` in
+   `src/sharing/shamir.rs:105-113` copies every share twice before the
+   call (one `Zeroizing` copy, one plain `Vec` that it then wipes by hand);
+   with in-tree arithmetic it can read the shares in place. `ShamirShare`
+   should not be `Clone` unless a caller needs it, and `to_hex` should
+   return `Zeroizing<String>`: today it returns a plain `String` holding a
+   share.
+
+Rejecting x = 0 does not make shares authenticated: a share altered in any
+other way still changes the result silently. That needs the expected
+identity, which is [proposal 12](#12-require-the-expected-identity-when-recovering-from-shares).
+
+**Breaks.** DIDs: no. Wire: 34-byte shares made by 0.4.0 keep working (this
+repo's stored-share known-answer test is the check); the checksummed share
+is a new encoding that 0.4.0 cannot read. API: `ShamirShare` loses `Clone`
+and `to_hex` changes its return type.
 
 ## 8. Draw the Shamir coefficients from the OS RNG
 
-Review finding H2.
+Review findings: dependency H2 and code M3, which are the same finding
+reached from both sides.
 
 **Problem.** The randomness that hides the root key inside the shares comes
 from the caller. `shamir::split` (`src/sharing/shamir.rs:68-73`, exported
@@ -242,6 +306,10 @@ counting one. `generate_identity` (`src/sharing/shares_api.rs:47-52`) does
 require `RngCore + CryptoRng`, and passes its RNG on to `split`. The
 NeuralKey itself is not affected: `NeuralKey::generate` draws it from
 `getrandom` with entropy checks.
+
+Executed against 0.4.0: `shamir_split` accepts an RNG that returns only
+zeros, and then every share's 32 data bytes are the secret itself (all
+coefficients are 0, so the polynomial is constant).
 
 `rand` 0.8 is compiled with no features in a normal zid build, so that RNG
 stack has no OS generator of its own: the caller has to bring one from
@@ -266,6 +334,9 @@ This is breaking for both functions, so it goes with the next breaking
 release, together with proposal 7. It also removes `rand_core` 0.6 from
 zid's public API, and with proposal 7 it removes `rand` 0.8, `rand_core`
 0.6 and `getrandom` 0.2 from the tree.
+
+**Breaks.** DIDs: no. Wire: no. API: yes, `shamir_split` and
+`generate_identity` lose a parameter.
 
 ## 9. Carry the dependency floors in the grid's manifest
 
@@ -334,3 +405,484 @@ and `sha2` 0.11). That leaves `cpufeatures`,
 HKDF-SHA-512 and SHA3-256 are fixed functions, and every vector in this
 repo's `tests/known_answers.rs` has to pass unchanged. Then drop the
 `keccak` floor-only dependency.
+
+## 11. Version 3 identifiers: one break, built for replacing algorithms
+
+Review findings: code H1 and M1 (dependency M1), and the requirement that
+the signature scheme, the KEM and the fingerprint hash can each be replaced
+later.
+
+**Problem.** Three things are wrong with what a `did:zid:` names today, and
+fixing any of them changes DIDs, so they are fixed together.
+
+- **A machine DID covers only the ML-DSA key** (H1).
+  `MachinePublicKey::fingerprint` (`src/keys/machine.rs:117-120`) hashes
+  the ML-DSA verifying key alone. The ML-KEM key, the capabilities and the
+  epoch in the encoding (`:152-161`) are covered by no hash and no
+  signature, and nothing ties a machine key to its identity key. The grid's
+  tests assert it (`tests/it/derivation.rs:52`, `tests/it/dids.rs:44`).
+  **Executed against 0.4.0:** in the 4173-byte encoding of a machine key
+  with `SIGN` only and epoch 7, the 1568 ML-KEM bytes were replaced with
+  another machine's, the capabilities set to `FULL_DEVICE` and the epoch to
+  99. The result decodes, `did()` is unchanged, the victim's signatures
+  still verify under it, and a secret encapsulated to it is read by the
+  other machine (the victim's `decapsulate` returns `Ok` with a different
+  secret).
+- **The hash is SHA3-256** (M1, `src/fingerprint.rs:25-31`). CNSA 2.0 does
+  not allow it: "No, neither SHA-3 nor SHAKE are approved for use in CNSA
+  2.0 as a general-purpose hash algorithm", and "Use SHA-384 or SHA-512
+  for all classification levels" (FAQ v2.2; sources in the review record).
+  A 256-bit digest also makes "two keys with one DID" the weakest link,
+  below ML-DSA-87 (the reviewer cites NIST IR 8547 Table 8: collision
+  resistance category 2).
+- **Nothing in a DID can change without breaking it again.** See the next
+  section.
+
+**How replaceable zid 0.4.0 is.** Partly for signatures and the KEM, not at
+all for the hash:
+
+| Part | Today | Replaceable? |
+| --- | --- | --- |
+| `Signature`, `IdentityVerifyingKey`, `EncapBundle` | one algorithm byte in front | The byte is there, but `SignatureAlgorithm` and `KemAlgorithm` are not `#[non_exhaustive]`, and the types hold ML-DSA-87 and ML-KEM-1024 values directly |
+| `MachinePublicKey` | one version byte, then both keys at fixed offsets | Only by a new version of the whole encoding; the keys carry no algorithm bytes |
+| Fingerprint | `[u8; 32]`; the label `zid:fingerprint:v2` and the key's algorithm byte are inside the hash | No. Neither the 32 bytes nor the DID string say which hash or version made them, and `from_did` accepts exactly 32 bytes |
+| `did:zid:` string | prefix + base58 of the 32 bytes | No version, no algorithm |
+| Derivation labels | `zid:v2:identity`, `zid:v2:machine:sign`, `zid:v2:machine:kem` | The labels name no algorithm, so a second algorithm would be derived from the same seed |
+| Root secret and shares | 32 bytes, independent of any algorithm | Yes: replacing an algorithm needs no new root secret and no new shares |
+
+**Suggested change.**
+
+1. **A fingerprint that says what it is.** A v3 fingerprint is 49 bytes:
+   `version (1) = 3 ‖ SHA-384(input) (48)`. The DID stays `did:zid:` +
+   base58 of those bytes. The version byte fixes the hash and the input
+   layout; a later hash is version 4, with no change to the format. SHA-384
+   or SHA-512 only: SHA3-384 and SHA3-512 are not an option under the
+   profile. v2 DIDs decode to 32 bytes and v3 to 49, so the two cannot be
+   confused.
+2. **Inputs that name role and algorithms**, each field length-prefixed:
+   - identity: `"zid:fingerprint:v3" ‖ role = identity ‖ sig_alg ‖ vk`;
+   - machine: `"zid:fingerprint:v3" ‖ role = machine ‖ sig_alg ‖ vk ‖
+     kem_alg ‖ ek`.
+
+   The machine fingerprint covers **both public keys with their algorithm
+   bytes**, so a swapped KEM key changes the DID. The role byte means an
+   identity DID and a machine DID can never be equal, which they can today
+   (see proposal 13).
+3. **A machine-key certificate for everything else.** Capabilities and
+   epoch stay out of the fingerprint, so changing them does not change the
+   machine's DID. They are authenticated by a certificate signed by the
+   identity key, with its own signing context (proposal 13):
+   `version ‖ identity fingerprint ‖ identity_id ‖ machine_id ‖ epoch ‖
+   capabilities ‖ machine fingerprint ‖ signature`. `derive_machine_keypair`
+   already has the root secret in hand, so it can derive the identity key
+   and return the certificate with the key pair. A verifier that trusts an
+   identity DID checks the certificate and then knows the machine's keys,
+   capabilities and epoch, and that the machine belongs to that identity.
+4. **`MachinePublicKey` version 2:** `version (1) = 2 ‖ sig_alg ‖ vk ‖
+   kem_alg ‖ ek`. Capabilities and epoch move to the certificate; an
+   unauthenticated copy in the key encoding is what H1 is.
+5. **Open enums and labels.** `SignatureAlgorithm` and `KemAlgorithm`
+   become `#[non_exhaustive]`; key and signature types hold an enum, not a
+   concrete ML-DSA or ML-KEM value. New derivation labels name the
+   algorithm (`zid:v3:identity:ml-dsa-87`), so two algorithms never share a
+   seed. The v2 labels stay as they are for ML-DSA-87 and ML-KEM-1024:
+   **no key changes**, only identifiers and encodings, and this repo's
+   known-answer vectors for seeds and keys must pass unchanged.
+
+**How old and new coexist.**
+
+- *This bump (v2 to v3 DIDs).* The keys are the same, so anyone holding a
+  verifying key can compute both its v2 and its v3 DID. Accept v2 DIDs for
+  reading and verification during a stated migration period, issue only
+  v3, then remove v2.
+- *A later algorithm change.* **Separate keys and separate credentials per
+  algorithm**, not one composite: an identity gets a second key under a
+  label naming the new algorithm, with its own DID and its own machine
+  certificates. The link between old and new is a pair of signed
+  statements (the old key names the new DID as its successor; the new key
+  names the old). A verifier supports the algorithms it chooses and
+  ignores the rest. This follows the profile's line that PKI "should not
+  use novel mechanisms to support multiple algorithms within a single
+  certificate" (FAQ v2.2). No strong reason for a composite DID was found:
+  it would make every identifier and signature as large as the sum of its
+  parts, and removing a broken algorithm would again change every DID.
+
+**Breaks.** DIDs: yes, once, for every identity and machine. Wire: yes
+(`MachinePublicKey` version 2 and the new certificate; `Signature`,
+`IdentityVerifyingKey` and `EncapBundle` keep their bytes). API: yes
+(`Fingerprint` is no longer 32 bytes; machine capabilities and epoch are
+read from a verified certificate).
+
+## 12. Require the expected identity when recovering from shares
+
+Review finding: code H2.
+
+**Problem.** Shares carry no integrity, and recovery never checks which
+identity it produced. `sign_with_shares` and
+`derive_machine_keypair_from_shares` (`src/sharing/shares_api.rs:83-105`)
+take shares and an `identity_id` and return a signature or a key pair for
+whatever root secret the shares happen to give.
+
+**Executed against 0.4.0**, on a 3-of-5 identity:
+
+| Input | Result |
+| --- | --- |
+| Three shares, one with a single flipped bit | `verify_shares` returns `Ok` with a different DID; `sign_with_shares` returns a signature that does not verify under the real key; `derive_machine_keypair_from_shares` returns a key pair |
+| Two of the five shares (below the threshold) | `verify_shares` returns `Ok` with a different DID |
+| One share | Error: `shamir-vault` needs at least two |
+| One honest share and one forged share with x = 0 | The forger's 32 bytes become the root secret (proposal 7) |
+| Shares of the wrong length | Error, late (proposal 7) |
+
+So the finding holds, with two corrections to how it was reported: "fewer
+than threshold" returns a wrong key only from two shares up, and a wrong
+length is rejected.
+
+**Why it matters.** A user who mistypes a share, brings too few, or is
+handed an altered one gets a working key for an identity that is not
+theirs: signatures nobody accepts, or machine keys nobody can reach, with
+no error anywhere.
+
+**Suggested change.** Every function that recovers from shares takes the
+expected identity fingerprint (or DID) and fails with
+`CryptoError::FingerprintMismatch` before doing anything else with the
+key:
+
+```rust
+pub fn sign_with_shares(
+    shares: &[ShamirShare],
+    identity_id: IdentityId,
+    expected: &Fingerprint,
+    msg: &[u8],
+) -> Result<Signature, CryptoError>;
+```
+
+The same for `derive_machine_keypair_from_shares`. `verify_shares` becomes
+the function that checks: it takes `expected` and returns `Ok` only on a
+match; a separate, plainly named function (`identity_from_shares`) returns
+the recovered identity for callers that have nothing to compare with yet.
+`IdentityBundle` already carries the DID to store next to the shares.
+
+**Breaks.** DIDs: no. Wire: no. API: yes, a new parameter on three
+functions.
+
+## 13. Signing contexts for role and purpose
+
+Review finding: code M2.
+
+**Problem.** Every signature is made and checked with an empty context
+(`src/ops/signing.rs:133-146`, `:158`), and the API has no context
+parameter. Identity and machine keys are the same type underneath and use
+the same fingerprint function (`src/keys/machine.rs:128`). **Executed
+against 0.4.0:** a machine key's signature verifies under the same key
+taken as an `IdentityVerifyingKey`, that key round-trips through the
+identity key encoding, and both views have the same DID. A DID does not
+say whether it names an identity or a machine.
+
+**Why it matters.** A signature is bound to its key and nothing else. One
+made for one purpose (a login challenge, a sector append, a key envelope)
+verifies as any other message with the same bytes, in any protocol that
+uses the key.
+
+**Suggested change.** Use the context parameter of **pure ML-DSA** (FIPS
+204 `ML-DSA.Sign`, up to 255 bytes), which `ml-dsa` exposes on the calls
+zid already makes. Not a pre-hash: HashML-DSA is not allowed by the
+profile ("Not at the present time", FAQ v2.2), and zid does not use it
+today (checked in the pinned source; see the review record).
+
+- A `SigningContext` type built from a role and a purpose, encoded as
+  `"zid:v3:" ‖ role ‖ ":" ‖ purpose`, for example
+  `zid:v3:identity:machine-cert` or `zid:v3:machine:sector-append`. Roles
+  are fixed by zid; purposes are constants defined by the protocol that
+  uses them.
+- `sign` and `verify` take a `&SigningContext`. There is no default.
+- Verifying an empty-context signature made by 0.4.0 stays possible
+  through a separately named function, for the migration only.
+- The role byte in the v3 fingerprint (proposal 11) makes the DID say
+  which role a key has.
+
+**Breaks.** DIDs: no. Wire: the signature layout is unchanged, but a
+signature made with a context does not verify in 0.4.0, and the reverse.
+API: yes, `sign` and `verify` gain a parameter.
+
+## 14. A KDF helper bound to recipient and purpose
+
+Review finding: code L2.
+
+**Problem.** `SharedSecret::as_bytes` (`src/ops/encapsulation.rs:52`)
+hands out the raw ML-KEM shared secret. It is bound to nothing: not to the
+recipient's DID, the bundle or a purpose. The sender is anonymous.
+`decapsulate` returns `Ok` for a ciphertext made for another key
+(**executed:** `Ok`, with a secret different from the sender's), which is
+ML-KEM's implicit rejection and correct, but easy to mistake for success.
+
+**Suggested change.** Add
+`SharedSecret::derive_key::<N>(purpose, recipient, bundle)`: HKDF-SHA-512
+over the shared secret with an info string of a label, the purpose, the
+recipient's machine fingerprint and the ciphertext. Document it as the way
+to get a key, and deprecate `as_bytes` in favour of a name that says what
+it is (`expose_raw`). Say in the docs of `decapsulate` that only an
+authenticated decryption with the derived key shows the ciphertext was
+meant for this key, and that a sender who must be known signs the bundle
+(with a context, proposal 13).
+
+**Breaks.** DIDs: no. Wire: no. API: additive, plus one deprecation.
+
+## 15. Enforce capabilities
+
+Review finding: code L3.
+
+**Problem.** `MachineKeyPair::sign` (`src/keys/machine.rs:56`) and
+`decapsulate` (`src/ops/encapsulation.rs:149`) do not look at the
+capability flags. **Executed:** a key pair with only `FETCH` signs and
+decapsulates. The public `MachineKeyPair::from_seeds` (`machine.rs:38`)
+builds a key pair with any capabilities and any epoch (executed with
+`FULL_DEVICE` and `u64::MAX`). Capabilities are not part of the key
+derivation either, so they are a label, not a property of the key.
+
+**Suggested change.** `sign` fails without `SIGN` and `decapsulate`
+without `ENCRYPT`, with a new `CryptoError::CapabilityDenied`. Move
+`from_seeds` behind the `testkit` feature: the grid's
+`tests/it/encapsulation.rs` and this repo's `tests/known_answers.rs` call
+it, and both already build with `testkit`.
+Say in the docs what this is: a guard against mistakes on the holder's
+side. What a *verifier* may rely on is the capabilities in the
+identity-signed certificate of proposal 11, never the flags in a key it
+was handed.
+
+**Breaks.** DIDs: no. Wire: no. API: behaviour of `sign` and `decapsulate`
+for keys without the flag; `from_seeds` needs `testkit`.
+
+## 16. Smaller hardening: DID input length, entropy errors, secret copies
+
+Review findings: code L6, L4 and L5 (the items not in proposal 7). Grouped
+because each is a few lines.
+
+**DID input length (L6).** `Fingerprint::from_did`
+(`src/fingerprint.rs:52-67`) base58-decodes its whole input before checking
+the length, and base58 decoding takes time quadratic in the input.
+**Executed against 0.4.0** (release build, one run each, 4-core AMD EPYC
+VM): a `did:zid:` followed by 10,000 `z` characters took 20 ms to reject,
+100,000 took 2.0 s, and 1,000,000 took 200 s. A real DID is 51 or 52
+characters. Any service that parses a DID from untrusted input can be
+stalled by one request, so this is worth fixing first, ahead of its "low"
+rating. Fix: reject a suffix longer than 44 characters (v2) before
+decoding; for v3 fingerprints (49 bytes) the bound is 67.
+
+**Entropy errors (L4).** `NeuralKey::validate_entropy`
+(`src/keys/neural.rs:56-87`) puts measurements of the candidate key into
+its error strings. Executed: "Shannon entropy 2.00 bits/byte (minimum
+3.5)" and "suspicious sequential pattern (run length 32)". The checks also
+return early on secret data. The values describe a key that is being
+rejected, so the leak is small, but error strings get logged. Fix: one
+fixed message per check, with no numbers. Say in the docs that this is a
+sanity check for a broken generator, not an SP 800-90B health test, and
+decide whether keys recovered from shares should pass it too (today they
+are never checked).
+
+**Secret copies (L5).**
+
+- `NeuralKey::from_bytes([u8; 32])` (`neural.rs:47`) and the two `testkit`
+  functions take the secret by value, which leaves the caller's copy and
+  any moved temporaries unwiped. Take `&[u8; 32]` or `Zeroizing<[u8; 32]>`.
+- `shared_secret` (`src/ops/encapsulation.rs:123-128`) fills a stack array
+  and moves it into `SharedSecret`; the moved-from bytes may stay on the
+  stack. Build the `SharedSecret` first and copy into it.
+
+Nobody inspected memory at run time, so how much of this survives in a
+real build is not known; the changes remove the copies in the source.
+
+**Breaks.** DIDs: no. Wire: no. API: the parameter type of
+`NeuralKey::from_bytes` and the `testkit` functions.
+
+## 17. Guard the hidden and hazmat calls
+
+Review findings: code L7 and dependency L2.
+
+**Problem.** zid depends on two parts of its dependencies that their
+authors do not treat as stable API:
+
+- Signing calls `SigningKey::expanded_key()` (`src/ops/signing.rs:139`),
+  which `ml-dsa` 0.1.2 marks `#[doc(hidden)]` (`src/signing.rs:123-125`).
+  zid needs it because hedged signing with a context
+  (`sign_randomized(msg, ctx, rng)`) exists only on `ExpandedSigningKey`.
+- Encapsulation turns on `ml-kem`'s `hazmat` feature and calls
+  `encapsulate_deterministic` with 32 bytes zid draws from `getrandom`
+  (`src/ops/encapsulation.rs:131-140`). The crate's own warning on that
+  function: "If you fail to use all uniform random bytes even once, you
+  can have catastrophic security failure." zid's use is correct (fresh OS
+  bytes for each call, wiped afterwards) and is exactly what the crate's
+  public `encapsulate_with_rng` does internally. zid goes through the
+  hazmat function so that a failing OS generator is an error
+  (`RandomnessUnavailable`): the public `Encapsulate::encapsulate` wraps
+  the generator in `UnwrapErr`, which panics instead.
+
+Both are correct today, with exact version pins. Either can change or
+disappear in a patch release.
+
+**Suggested change.** Not a rewrite, since the public alternatives are
+worse (a panic on a failing generator, or no context parameter):
+
+1. A comment at each call saying why the hidden or hazmat function is used
+   and what must hold (fresh, uniform, single-use `m`).
+2. Keep the exact pins, and move them only with the known-answer tests
+   passing unchanged (this repo's `tests/known_answers.rs` pins a
+   decapsulation and stored signatures).
+3. Ask RustCrypto for the two missing public functions: randomized signing
+   with a context on `SigningKey`, and a fallible encapsulation that
+   returns the generator's error. Drop `hazmat` and `expanded_key()` when
+   they exist.
+
+**Breaks.** DIDs: no. Wire: no. API: no.
+
+## 18. Evaluate SLH-DSA for the identity key
+
+Decision record: a second signature foundation is to be evaluated, not
+adopted.
+
+**First: SLH-DSA is outside CNSA 2.0.** It "is not part of CNSA and is not
+approved for any use in NSS", and "NSA does not currently plan to add
+future NIST post-quantum standards to CNSA" (FAQ v2.2). Using it for the
+identity key, alone or next to ML-DSA-87, would take zid out of the
+profile it targets. Inside the profile, the hedge against an advance on
+lattices is replaceability (proposal 11), not a second scheme today. This
+proposal is so that the-grid can decide with the costs in front of it.
+
+**Why consider it at all.** ML-DSA and ML-KEM both rest on module
+lattices. SLH-DSA (FIPS 205, final since 13 August 2024; a draft SP
+800-230 with additional parameter sets is dated 13 April 2026, both per
+NIST's CSRC pages as read for the review) rests only on hash functions.
+The identity key is the long-lived one: it signs rarely and its signatures
+must hold for years, which is the case SLH-DSA's costs fit least badly.
+
+**Costs, measured here** with the published `slh-dsa` 0.2.0 crate at the
+category 5 parameter sets, against zid's ML-DSA-87. Release build, one run
+each on a 4-core AMD EPYC VM: an indication, not a benchmark.
+
+| Scheme | Public key | Signature | Key generation | Sign | Verify |
+| --- | --- | --- | --- | --- | --- |
+| ML-DSA-87 (zid 0.4.0) | 2,592 B | 4,627 B | 1.6 ms | 2.5 ms | 0.19 ms |
+| SLH-DSA-SHA2-256s | 64 B | 29,792 B | 30 ms | 429 ms | 0.55 ms |
+| SLH-DSA-SHA2-256f | 64 B | 49,856 B | 1.9 ms | 41 ms | 1.2 ms |
+| SLH-DSA-SHAKE-256s | 64 B | 29,792 B | 115 ms | 1.41 s | 1.8 ms |
+| SLH-DSA-SHAKE-256f | 64 B | 49,856 B | 7.0 ms | 144 ms | 4.9 ms |
+
+The secret key is 128 bytes in all four. Signatures are 6 to 11 times the
+size of ML-DSA-87's, and signing is 16 to 560 times slower.
+
+**Effect on derivation and Shamir recovery.** None on Shamir: shares hold
+the root secret, not keys. Derivation needs a new label and 96 bytes of
+HKDF output (three 32-byte seeds). But `slh-dsa` 0.2.0 builds a key from
+chosen seeds only through `slh_keygen_internal`, which is `#[doc(hidden)]`
+and documented as "not intended for general use": the same kind of
+dependency proposal 17 is about. `sign_with_shares` would take as long as
+one signature plus recovery.
+
+**State of the Rust implementations.**
+
+- `slh-dsa` 0.2.0 (RustCrypto, released 2026-12-03, MSRV 1.87). Its README
+  says: "The implementation contained in this crate has never been
+  independently audited!" It supports contexts and hedged signing, and
+  needs `sha2` 0.11 and `digest` 0.11, so it fits only after proposal 10.
+  Its docs say it keeps signatures and intermediate values on the stack;
+  the measurements above ran on a thread with a 64 MB stack, and the
+  default stack was not tried.
+- `fips205` 0.5.0 (integritychain) is also published. It was not examined.
+
+**Options for the-grid.**
+
+- A. Stay with ML-DSA-87 only, inside the profile, with proposal 11 making
+  a later change cheap. This is the current decision.
+- B. A second, separate SLH-DSA identity key with its own DID (per
+  proposal 11's rule of separate keys per algorithm), used only for rare,
+  long-lived statements: machine-key certificates and successor
+  statements. Day-to-day signatures stay ML-DSA-87. Outside the profile
+  for whatever the SLH-DSA key signs.
+- C. Replace ML-DSA-87 for the identity key. Outside the profile, and
+  every identity signature grows to 30 or 50 kB.
+
+**Questions to answer before choosing B or C:** how often the identity key
+signs in the grid and whether 30 to 50 kB per signature fits its messages
+and storage; small or fast parameter set; SHA2 or SHAKE variants; whether
+an audit of `slh-dsa` is in reach; and whether leaving the profile is
+acceptable to the user at all.
+
+**Breaks.** Nothing unless adopted. If adopted as B: a second DID per
+identity, new wire types, additive API.
+
+## 19. Forward secrecy belongs to the grid's messaging protocol
+
+Review finding: code L1. A proposal for the-grid's protocols, not a change
+to `crates/zid`.
+
+**Problem.** zid's machine KEM keys are long-term keys. Every machine key
+of every epoch is a function of the 32-byte root secret
+(`src/ops/derivation.rs:40-70`). Whoever later obtains the root secret, or
+a threshold of shares, can derive every machine KEM key that ever existed
+and decrypt every ciphertext recorded against them. Rotating the epoch
+does not help: the new key comes from the same root. zid cannot fix this
+inside itself, because deterministic recovery from the root secret is what
+zid is for.
+
+**Requirements on the protocol that uses zid** (the grid's messaging and
+channel key distribution; that code was not read for this review):
+
+1. Session and message keys come from **ephemeral** ML-KEM-1024 key pairs
+   generated from the OS generator, never derived from the root secret,
+   and deleted after use.
+2. zid's machine keys **authenticate** the exchange: ML-DSA-87 signatures
+   with a signing context (proposal 13), by machine keys certified under
+   the identity (proposal 11). The long-term machine KEM key is used at
+   most for first contact, never as the only source of a message key.
+3. Keys move forward with a ratchet, so that a key compromised today
+   decrypts neither earlier nor, after the next exchange, later messages.
+4. The protocol states what a compromise of the root secret reveals
+   (after this: identities can be impersonated from then on; recorded
+   traffic stays closed), and what it reveals for data at rest, where
+   forward secrecy in this sense is not available (sector key envelopes
+   addressed to a long-term key).
+5. Everything stays inside the algorithm profile: ML-KEM-1024, ML-DSA-87,
+   SHA-384 or SHA-512, AES-256.
+
+This repo's README now says that zid has no forward secrecy and is not a
+session protocol.
+
+**Breaks.** Nothing in zid.
+
+## 20. Key wrapping in the-grid: AES-256 and a KDF from the profile
+
+Review note (REV72), raised to a proposal by decision. A proposal for the
+grid's application code, not for `crates/zid`.
+
+**Problem.** The grid wraps keys with XChaCha20-Poly1305 and stretches
+passwords with Argon2id. Found by search in the-grid at `2d93f7f` (the
+files were not read through): XChaCha20-Poly1305 in `crates/grid-crypto`
+(`wrap.rs`, `sector_key.rs`, `encrypt.rs`), `crates/z2z/src/crypto.rs`,
+`crates/grid-sdk/src/sector.rs` and `crates/zode-bin/src/vault/`; Argon2id
+in `crates/zode-bin/src/vault/format.rs:218`; no match for AES-GCM.
+
+Neither is in the profile zid targets. From the CNSA 2.0 FAQ v2.2: AES,
+"Use 256-bit keys for all classification levels", is the only symmetric
+cipher listed; and for KDFs, "these higher-level primitives should be
+composed of CNSA 2.0 hashes or block ciphers". Argon2id is built on
+BLAKE2b. So a system can use ML-KEM-1024 and ML-DSA-87 from zid and still
+be outside the profile at the step that protects the root secret at rest.
+Neither algorithm is known to be weak; this is about the profile, not
+about a break.
+
+**Suggested change.**
+
+- Envelopes and sector keys: an AES-256 authenticated mode. Which modes
+  the profile names was not in the lines quoted for this review, so check
+  that first. The switch is not mechanical: XChaCha20's 192-bit nonce
+  allows random nonces freely, AES-GCM's 96-bit nonce does not. Use a
+  fresh key per envelope (derived with HKDF-SHA-512 from the KEM secret,
+  proposal 14) or a counter nonce.
+- The vault's password KDF: this is a real trade-off for the user to
+  decide. A KDF built from the profile's hashes (PBKDF2-HMAC-SHA-512)
+  fits the profile but is not memory-hard, so it resists GPU guessing
+  less well than Argon2id at the same cost to the user. Record the choice
+  and the reason either way.
+- Version the stored formats so both can be read during the migration.
+
+**Breaks.** Nothing in zid. The grid's stored envelopes and vault files
+need a format version and a migration.

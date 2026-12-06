@@ -28,12 +28,40 @@ record are this repo's own.
 
 ### Security
 
+- **README Security section.** What a caller must do with zid 0.4.0 today,
+  one point each: authenticate the whole `MachinePublicKey` before
+  encapsulating (its DID covers only the ML-DSA key); compare the identity
+  recovered from shares with the expected DID (a bad or missing share gives
+  a wrong key silently); put role and purpose in signed messages (no
+  signing context); give `shamir_split` a cryptographic RNG; derive keys
+  from a `SharedSecret` with a KDF bound to recipient and purpose
+  (`decapsulate` succeeds on a wrong-key ciphertext); capabilities are not
+  enforced; no forward secrecy, and zid is not a session protocol; the
+  final binary chooses the `getrandom` backend. The CNSA 2.0 sentence is
+  now: zid "uses the CNSA 2.0 algorithms for signatures and key
+  establishment", with both caveats (SHA3-256 fingerprints; implementations
+  not validated).
+- **Post-quantum security review, code and design part.** Part 2 of
+  `docs/security-review-post-quantum.md`: REV72's findings, each executed
+  against zid 0.4.0 where it could be run, with severity and status;
+  whether identity authentication is post-quantum end to end; algorithm
+  foundations and replaceability; the CNSA 2.0 documents read, with their
+  URLs, and what stayed unread. Corrections to the review: a wrong share
+  length is refused, only late; a single share is refused, while two below
+  the threshold give a wrong key; `Fingerprint::from_did` takes time
+  quadratic in its input (a one-million-character DID took 200 s), which
+  is worse than reported. Nothing in `src/` changed. The findings
+  that need code are proposed to the-grid as proposals 11 to 20 in
+  `docs/upstream-proposals.md` (M3 joins proposal 8, and M4, validation,
+  is documented with an open question instead), and proposal 7 now also
+  covers the share index, a share checksum and extra share copies. A table there says
+  which proposals break DIDs, wire formats or the API; proposals 3, 8, 11,
+  12, 13 and 15 should ship together in one breaking release.
 - **Post-quantum security review, dependency part.** Recorded in
   `docs/security-review-post-quantum.md`: no classical public-key
   cryptography anywhere in the tree; each finding with its status; what was
-  checked, by whom, and what nobody verified. The part on zid's own code
-  and design is still to come. **Two findings are open in the shipped
-  crate**, because they are in code copied from the-grid: `shamir-vault`
+  checked, by whom, and what nobody verified. **Two findings are open in
+  the shipped crate**, because they are in code copied from the-grid: `shamir-vault`
   handles the root key in variable time, zeroizes nothing and accepts a
   forged share with x = 0 that chooses the recovered key (proposal 7), and
   `shamir_split` accepts a non-cryptographic RNG (proposal 8). Until they
@@ -48,8 +76,8 @@ record are this repo's own.
   unaudited and pre-1.0, and have shipped security fixes without RustSec
   advisories. The pins do not change (they are the newest); the comments on
   them now name the real safe floors (`ml-dsa` 0.1.2, `ml-kem` 0.3.3 and
-  0.3.4). zid says it "uses CNSA 2.0 algorithms", not that it meets CNSA
-  2.0.
+  0.3.4). zid says it uses the CNSA 2.0 algorithms, not that it complies
+  with CNSA 2.0 (see the README for the exact wording).
 
 ### Dependencies
 
