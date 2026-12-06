@@ -190,6 +190,13 @@ by the `shamir` feature, and `Cargo.lock` resolves 0.8.6. A
 
 ## 7. Replace `shamir-vault`
 
+**Status: landed in this repo** (the user decided that zid diverges from
+the-grid for this), without the API items: items 1 to 8 are done, item 9
+is done inside `combine`, and `ShamirShare` keeping `Clone` and `to_hex`
+returning `String` wait for the breaking release. See "After proposal 7"
+in [`security-review-post-quantum.md`](security-review-post-quantum.md#after-proposal-7).
+Still a proposal for the-grid.
+
 Review findings: dependency H1, N1, N2 and N3; code H2 (the share format
 part), L5 (the `shamir-vault` and share-copy items) and L8.
 

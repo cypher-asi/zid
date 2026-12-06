@@ -6,7 +6,8 @@ Part of the 0.5.0 API break (the version number moves when the release is
 cut). zid now diverges from the-grid: `src/` and `tests/it/` are no longer
 the grid's copy, and the security review's proposals land here as code.
 No key, DID or encoding of 0.4.0 changes: every known-answer value and
-vector is unchanged.
+vector is unchanged, and 0.4.0 Shamir shares still decode. New shares from
+`shamir_split` use a new, checksummed encoding (proposal 7, below).
 
 ### Breaking changes
 
@@ -107,6 +108,36 @@ vector is unchanged.
 
 ### Security
 
+- **zid's own Shamir engine replaces `shamir-vault`** (proposal 7;
+  dependency H1 and N1 to N3, code L8 and the share-format part of code
+  H2 and L5). `src/sharing/gf256.rs` does GF(256) arithmetic in constant
+  time (shift-and-xor with masks, inversion by a fixed exponent chain, no
+  tables, no branches on secrets), in the same field, so existing shares
+  keep working. Coefficients and the rebuilt secret are zeroized, and
+  `combine` reads shares in place. Behaviour changes:
+  - **A share with x-coordinate 0 is refused** when it is decoded and in
+    `shamir_combine`. Before, one such forged share chose the recovered
+    root key.
+  - **Wrong lengths are refused early.** `ShamirShare::from_bytes` and
+    `from_hex` accept exactly 34 bytes (a zid 0.4.0 share) or 38 bytes (a
+    new share); before, any length from 2 bytes was accepted and refused
+    only at recovery. `shamir_combine` also refuses more than 255 shares.
+  - **New shares carry a version byte and a checksum.** `shamir_split`
+    writes `0x01 ‖ x ‖ 32 bytes ‖ 4-byte SHA-512 checksum` (38 bytes, 76
+    hex characters), so a mistyped or damaged share is refused when it is
+    decoded. This catches accidents, not tampering (compare the DID, see
+    proposal 12). zid 0.4.0 cannot read these shares; 0.4.0 shares still
+    decode, and the stored-share known-answer test passes unchanged.
+  - **The share number is the x-coordinate.** `shamir_split` numbers
+    shares 1, 2, 3… and `index()` is the x-coordinate the mathematics
+    uses. A 0.4.0 share keeps its old index, which recovery ignores.
+  - Error messages for splitting and recovery changed; the error variants
+    did not.
+
+  `ShamirShare` keeps `Clone`, `to_hex` still returns `String`, and the
+  RNG parameter stays (proposal 8): those wait for the breaking release.
+  `share_with_x_zero_is_refused` and
+  `corrupted_share_never_recovers_other_secret` now pass with `--ignored`.
 - **`Fingerprint::from_did` refuses a suffix over 44 characters before
   decoding it (proposal 16, code L6).** Base58 decoding is quadratic, and a
   one-million-character DID used to take 200 s to reject; it is now
@@ -181,6 +212,15 @@ vector is unchanged.
 
 ### Dependencies
 
+- **`shamir-vault` and rand 0.8 removed from the shipped build.** With
+  zid's own Shamir engine, `shamir-vault` and the floor-only `rand`
+  dependency are gone from `Cargo.toml`, so no feature set builds rand 0.8
+  or `getrandom` 0.2 any more. `rand_core` 0.6 stays: it is the RNG type of
+  `shamir_split` and `generate_identity` until proposal 8. rand 0.8 remains
+  a dev-dependency for the tests. `BSD-2-Clause` left the `deny.toml` allow
+  list, since no crate in the tree needs it now. A dev-dependency floor on
+  rand 0.9.5 (proptest's rand) keeps the minimal-versions resolution off
+  rand 0.9.0 (RUSTSEC-2026-0097, tests only).
 - **Version floors.** A project that depends on zid resolves against
   `Cargo.toml`, not zid's lock file, and the old minimums (`sha3 = "0.10"`,
   `zeroize = "1"`, `serde = "1"`) allowed releases with RustSec advisories:

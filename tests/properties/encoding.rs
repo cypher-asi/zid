@@ -205,13 +205,17 @@ proptest! {
         prop_assert!(is_unknown_algorithm(&Signature::from_bytes(&sig)));
     }
 
+    /// A zid 0.4.0 share, `index ‖ 32 bytes ‖ x` with index and x non-zero,
+    /// decodes and re-encodes unchanged.
     #[test]
     fn shamir_share_round_trips(
         index in 1u8..=u8::MAX,
-        data in vec(any::<u8>(), 1..64),
+        data in any::<[u8; 32]>(),
+        x in 1u8..=u8::MAX,
     ) {
         let mut raw = vec![index];
         raw.extend_from_slice(&data);
+        raw.push(x);
         let share = ShamirShare::from_bytes(&raw).map_err(fail)?;
         prop_assert_eq!(share.index(), index);
         prop_assert_eq!(share.to_bytes().to_vec(), raw.clone());
@@ -224,15 +228,21 @@ proptest! {
         prop_assert_eq!(from_hex.to_bytes().to_vec(), raw);
     }
 
+    /// Only 34 bytes (zid 0.4.0, index and x non-zero) and 38 bytes
+    /// (version 1, whose checksum the unit tests cover) can decode.
     #[test]
-    fn shamir_share_rejects_zero_index_or_no_data(
+    fn shamir_share_rejects_wrong_length_zero_index_or_zero_x(
         index in any::<u8>(),
         data in vec(any::<u8>(), 0..64),
     ) {
         let mut raw = vec![index];
         raw.extend_from_slice(&data);
         let accepted = ShamirShare::from_bytes(&raw).is_ok();
-        prop_assert_eq!(accepted, index != 0 && !data.is_empty());
+        match raw.len() {
+            34 => prop_assert_eq!(accepted, index != 0 && raw.last() != Some(&0)),
+            38 => prop_assert!(!accepted || index == 1),
+            _ => prop_assert!(!accepted, "{} bytes accepted", raw.len()),
+        }
         prop_assert!(ShamirShare::from_bytes(&[]).is_err());
     }
 

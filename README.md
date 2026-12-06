@@ -6,7 +6,8 @@ signing keys and ML-KEM-1024 encapsulation keys with HKDF-SHA-512.
 0.4.0 was the ZID of [the-grid](https://github.com/cypher-asi/the-grid)
 (`crates/zid`, grid commit `ce78353`). The next release, 0.5.0, diverges
 from it: the security review's proposals land here as code, starting with
-signing contexts, a bound KDF for shared secrets and enforced capabilities.
+signing contexts, a bound KDF for shared secrets, enforced capabilities
+and zid's own Shamir engine.
 See [Tracking the-grid](#tracking-the-grid).
 
 0.4.0 is not compatible with 0.3 or earlier. Ed25519 and X25519 are gone, and
@@ -69,10 +70,15 @@ non-canonical key or DID, or an unknown capability bit is an error.
 | `EncapBundle` | `alg_id (1) ‖ ML-KEM-1024 ciphertext (1568)` | 1569 |
 | `IdentityVerifyingKey` | `alg_id (1) ‖ ML-DSA-87 vk (2592)` | 2593 |
 | `MachinePublicKey` | `version (1) ‖ ML-DSA-87 vk (2592) ‖ ML-KEM-1024 ek (1568) ‖ caps (u32 LE) ‖ epoch (u64 LE)` | 4173 |
-| `ShamirShare` | `index (1, non-zero) ‖ data (non-empty)` (or hex) | variable |
+| `ShamirShare` | `0x01 ‖ x (1, non-zero) ‖ y (32) ‖ checksum (4)` (or hex), written by `shamir_split` | 38 |
+| `ShamirShare` from 0.4.0 | `index (1, non-zero) ‖ y (32) ‖ x (1, non-zero)` (or hex), still read | 34 |
 
 `alg_id` is 1 for ML-DSA-87 (`SignatureAlgorithm`) and 1 for ML-KEM-1024
-(`KemAlgorithm`). `MACHINE_PUBLIC_KEY_VERSION` is 1. With the `serde`
+(`KemAlgorithm`). A share's checksum is the first 4 bytes of
+SHA-512(`"zid:shamir-share:v1" ‖ 0x01 ‖ x ‖ y`); it catches typing and
+storage errors, not tampering. Shares of any other length, or with x = 0,
+are refused. A new share's index is its x-coordinate; a 0.4.0 share's
+index is a label that recovery ignores. `MACHINE_PUBLIC_KEY_VERSION` is 1. With the `serde`
 feature a `Signature` serializes as its tagged bytes and is decoded strictly.
 
 A `Signature` does not record its signing context: the verifier names the
