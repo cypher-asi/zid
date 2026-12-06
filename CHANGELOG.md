@@ -3,7 +3,8 @@
 ## Unreleased
 
 No API or output changes. `src/` and `tests/it/` are still the grid's at
-`ce78353`; the new tests are this repo's own.
+`ce78353`; the new tests, the dependency policy and the security review
+record are this repo's own.
 
 ### Tests
 
@@ -25,15 +26,66 @@ No API or output changes. `src/` and `tests/it/` are still the grid's at
   on purpose and keep the old one. Never regenerate the vectors to make the
   tests pass.
 
+### Security
+
+- **Post-quantum security review, dependency part.** Recorded in
+  `docs/security-review-post-quantum.md`: no classical public-key
+  cryptography anywhere in the tree; each finding with its status; what was
+  checked, by whom, and what nobody verified. The part on zid's own code
+  and design is still to come. **Two findings are open in the shipped
+  crate**, because they are in code copied from the-grid: `shamir-vault`
+  handles the root key in variable time, zeroizes nothing and accepts a
+  forged share with x = 0 that chooses the recovered key (proposal 7), and
+  `shamir_split` accepts a non-cryptographic RNG (proposal 8). Until they
+  are fixed upstream, pass only an OS-seeded cryptographic RNG, and compare
+  the DID from `verify_shares` with one you already trust.
+- **Classical public-key crates are banned.** `deny.toml` denies 52 crates
+  by name: elliptic curves, RSA, DSA and their big-integer crates,
+  libraries and TLS stacks that bundle them, classical hybrids, and the
+  round-3 Kyber and Dilithium drafts. None is in the tree; the ban keeps
+  one from arriving unnoticed.
+- **`ml-dsa` and `ml-kem` are an accepted, stated risk.** Both are
+  unaudited and pre-1.0, and have shipped security fixes without RustSec
+  advisories. The pins do not change (they are the newest); the comments on
+  them now name the real safe floors (`ml-dsa` 0.1.2, `ml-kem` 0.3.3 and
+  0.3.4). zid says it "uses CNSA 2.0 algorithms", not that it meets CNSA
+  2.0.
+
 ### Dependencies
 
-- **rand 0.8.6 (RUSTSEC-2026-0097).** `Cargo.lock` now resolves rand 0.8.6
+- **Version floors.** A project that depends on zid resolves against
+  `Cargo.toml`, not zid's lock file, and the old minimums (`sha3 = "0.10"`,
+  `zeroize = "1"`, `serde = "1"`) allowed releases with RustSec advisories:
+  a minimal-versions resolution contained rand 0.8.5 (RUSTSEC-2026-0097),
+  keccak 0.1.0 (RUSTSEC-2026-0012) and anyhow 1.0.72 (RUSTSEC-2026-0190),
+  and did not build. Now:
+  - every direct dependency names the version in `Cargo.lock`. Those are
+    the only versions this repo builds and tests, all bumps stay inside the
+    same semver range, and one rule ("the floor is the locked version") is
+    easier to keep than a floor argued per crate. It also puts `serde` past
+    1.0.172 to 1.0.183, whose `serde_derive` shipped a precompiled binary;
+  - four crates that only zid's dependencies name get a floor-only
+    dependency, declared but not used by zid's code: `rand` 0.8.6
+    (optional, with `shamir`) and `keccak` 0.1.6 for the advisories,
+    `num-traits` 0.2.19 because `ml-dsa` does not compile with 0.2.0, and
+    `zeroize_derive` 1.4.3 because 1.3 fails builds that deny warnings. A
+    floor-only dependency is the only way a manifest can raise a transitive
+    minimum without patching `src/`; none adds a crate or a feature to any
+    build.
+
+  Both `-Z minimal-versions` and `-Z direct-minimal-versions` resolutions
+  now have no RustSec advisory and pass the tests on stable and 1.87.0. The
+  check is in `docs/security-review-post-quantum.md`. If you depend on zid,
+  `cargo update` may raise some versions in your lock file; no version in
+  zid's own lock file changed except the next item.
+- **shamir-vault 1.3.1.** It differs from 1.3.0 only in moving to
+  `thiserror` 2 (the published sources were compared), which removes the
+  duplicate `thiserror` and `thiserror-impl`. Shares and outputs are
+  unchanged; the known-answer tests pass as they are.
+- **rand 0.8.6 (RUSTSEC-2026-0097).** `Cargo.lock` resolves rand 0.8.6
   instead of 0.8.5, which is affected by RUSTSEC-2026-0097. rand reaches zid
   through `shamir-vault` (the default `shamir` feature) and the `rand`
-  dev-dependency. Only the lock file changed (`cargo update -p rand@0.8.5
-  --precise 0.8.6`): `Cargo.toml` still sets no floor, so projects that
-  depend on zid must bump rand in their own lock files. See proposal 6 in
-  `docs/upstream-proposals.md`.
+  dev-dependency. `Cargo.toml` now sets the floor too (see above).
 - **Dependency policy.** New `deny.toml` for `cargo deny --all-features
   check`: permissive licenses only (MIT, Apache-2.0, BSD-2/3-Clause,
   Unicode-3.0), crates.io as the only source, no wildcard versions on

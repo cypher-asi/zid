@@ -32,15 +32,14 @@ ignore = false
 
 [bans]
 # Duplicate versions are reported but do not fail CI. They are expected:
-# - RustCrypto is mid-migration. ml-dsa and ml-kem (pinned exactly in
-#   Cargo.toml) use rand_core 0.10, digest 0.11 and sha3 0.12. hkdf, sha2 and
-#   sha3 0.10 still use rand_core 0.6 and digest 0.10. That pulls in two of
-#   each of rand_core, getrandom, digest, crypto-common, cpufeatures, keccak
-#   and sha3.
-# - shamir-vault needs rand 0.8 (rand_core 0.6) and thiserror 1 (and so
-#   thiserror-impl 1).
-# zid cannot unify these from its own manifest. A skip list would churn with
-# every RustCrypto release, so this stays a warning instead.
+# RustCrypto is mid-migration. ml-dsa and ml-kem (pinned exactly in
+# Cargo.toml) use rand_core 0.10, digest 0.11 and sha3 0.12. hkdf, sha2 and
+# sha3 0.10 still use digest 0.10, and shamir-vault needs rand 0.8
+# (rand_core 0.6). That pulls in two of each of rand_core, getrandom, digest,
+# crypto-common, cpufeatures, keccak and sha3.
+# zid cannot unify these from its own manifest (see proposals 8 and 10 in
+# docs/upstream-proposals.md). A skip list would churn with every RustCrypto
+# release, so this stays a warning instead.
 multiple-versions = "warn"
 wildcards = "deny"
 # The `zid = { path = "." }` dev-dependency (it turns on `testkit` for tests)
@@ -48,6 +47,73 @@ wildcards = "deny"
 # registry, so they are allowed; registry dependencies still need a version.
 allow-wildcard-paths = true
 highlight = "all"
+
+# zid is post-quantum only: no classical public-key cryptography (elliptic
+# curves, RSA, DSA, finite-field Diffie-Hellman) may enter the dependency
+# tree, through any feature or target. The list is by name, so it is a
+# tripwire, not a proof: a new dependency still needs reading. Removing an
+# entry needs a security review, recorded in
+# docs/security-review-post-quantum.md.
+deny = [
+    # Elliptic curves, and signatures and key agreement built on them.
+    { crate = "curve25519-dalek", reason = "classical elliptic-curve cryptography" },
+    { crate = "curve25519-dalek-ng", reason = "classical elliptic-curve cryptography" },
+    { crate = "ed25519", reason = "classical elliptic-curve cryptography" },
+    { crate = "ed25519-dalek", reason = "classical elliptic-curve cryptography" },
+    { crate = "ed25519-zebra", reason = "classical elliptic-curve cryptography" },
+    { crate = "x25519-dalek", reason = "classical elliptic-curve cryptography" },
+    { crate = "ed448-goldilocks", reason = "classical elliptic-curve cryptography" },
+    { crate = "x448", reason = "classical elliptic-curve cryptography" },
+    { crate = "k256", reason = "classical elliptic-curve cryptography" },
+    { crate = "p224", reason = "classical elliptic-curve cryptography" },
+    { crate = "p256", reason = "classical elliptic-curve cryptography" },
+    { crate = "p384", reason = "classical elliptic-curve cryptography" },
+    { crate = "p521", reason = "classical elliptic-curve cryptography" },
+    { crate = "bp256", reason = "classical elliptic-curve cryptography" },
+    { crate = "bp384", reason = "classical elliptic-curve cryptography" },
+    { crate = "sm2", reason = "classical elliptic-curve cryptography" },
+    { crate = "ecdsa", reason = "classical elliptic-curve cryptography" },
+    { crate = "elliptic-curve", reason = "classical elliptic-curve cryptography" },
+    { crate = "primeorder", reason = "classical elliptic-curve cryptography" },
+    { crate = "sec1", reason = "classical elliptic-curve cryptography" },
+    { crate = "secp256k1", reason = "classical elliptic-curve cryptography" },
+    { crate = "libsecp256k1", reason = "classical elliptic-curve cryptography" },
+    { crate = "schnorrkel", reason = "classical elliptic-curve cryptography" },
+    { crate = "bls12_381", reason = "classical elliptic-curve cryptography" },
+    { crate = "blst", reason = "classical elliptic-curve cryptography" },
+    { crate = "ark-ec", reason = "classical elliptic-curve cryptography" },
+    { crate = "pairing", reason = "classical elliptic-curve cryptography" },
+    # RSA, DSA, and the big-integer crates they are built on.
+    { crate = "rsa", reason = "classical RSA or DSA, or big-integer arithmetic for them" },
+    { crate = "dsa", reason = "classical RSA or DSA, or big-integer arithmetic for them" },
+    { crate = "crypto-bigint", reason = "classical RSA or DSA, or big-integer arithmetic for them" },
+    { crate = "num-bigint-dig", reason = "classical RSA or DSA, or big-integer arithmetic for them" },
+    # Libraries that bundle classical public-key algorithms, and TLS stacks.
+    { crate = "ring", reason = "bundles classical public-key cryptography" },
+    { crate = "aws-lc-rs", reason = "bundles classical public-key cryptography" },
+    { crate = "aws-lc-sys", reason = "bundles classical public-key cryptography" },
+    { crate = "openssl", reason = "bundles classical public-key cryptography" },
+    { crate = "openssl-sys", reason = "bundles classical public-key cryptography" },
+    { crate = "boring", reason = "bundles classical public-key cryptography" },
+    { crate = "boring-sys", reason = "bundles classical public-key cryptography" },
+    { crate = "mbedtls", reason = "bundles classical public-key cryptography" },
+    { crate = "native-tls", reason = "bundles classical public-key cryptography" },
+    { crate = "rustls", reason = "bundles classical public-key cryptography" },
+    { crate = "rustls-webpki", reason = "bundles classical public-key cryptography" },
+    { crate = "webpki", reason = "bundles classical public-key cryptography" },
+    { crate = "sodiumoxide", reason = "bundles classical public-key cryptography" },
+    { crate = "libsodium-sys", reason = "bundles classical public-key cryptography" },
+    { crate = "crypto_box", reason = "bundles classical public-key cryptography" },
+    { crate = "hpke", reason = "bundles classical public-key cryptography" },
+    # Hybrids of a classical and a post-quantum algorithm.
+    { crate = "x-wing", reason = "hybrid with a classical algorithm; zid is post-quantum only" },
+    # Round-3 drafts (Kyber, Dilithium). They are not FIPS 203 or FIPS 204 and
+# do not interoperate with ML-KEM or ML-DSA.
+    { crate = "pqc_kyber", reason = "pre-standard draft, not FIPS 203/204" },
+    { crate = "pqcrypto-kyber", reason = "pre-standard draft, not FIPS 203/204" },
+    { crate = "pqc_dilithium", reason = "pre-standard draft, not FIPS 203/204" },
+    { crate = "pqcrypto-dilithium", reason = "pre-standard draft, not FIPS 203/204" },
+]
 
 [sources]
 unknown-registry = "deny"

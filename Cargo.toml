@@ -15,36 +15,69 @@ name = "zid"
 [features]
 default = ["serde", "shamir"]
 serde = ["dep:serde", "dep:serde_bytes"]
-shamir = ["dep:shamir-vault", "dep:hex", "dep:rand_core"]
+shamir = ["dep:shamir-vault", "dep:hex", "dep:rand_core", "dep:rand"]
 # Deterministic key derivation from raw seeds. Enable only from
 # `[dev-dependencies]`, never in a shipped build.
 testkit = []
 
+# Version floors. Every requirement below names the version in Cargo.lock,
+# the only one this repo builds and tests, so a downstream lock file cannot
+# resolve to an older, untested or flagged release. Check with the
+# minimal-versions commands in docs/security-review-post-quantum.md. Raise a
+# floor together with Cargo.lock; never lower one.
 [dependencies]
-# Pinned exactly: >= 0.1.0-rc.3 contains the RUSTSEC-2025-0144 fix.
+# Pinned exactly. 0.1.2 is the oldest safe ml-dsa: it carries "Fixed constant
+# time issues" (RustCrypto/signatures#1386), which has no RustSec advisory,
+# as well as the RUSTSEC-2025-0144 fix from 0.1.0-rc.3. A green `cargo audit`
+# does not show fixes like that: read the ml-dsa changelog and the GitHub
+# advisories of RustCrypto/signatures before moving this pin.
 ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+# Pinned exactly. 0.3.3 "Eliminate secret-dependent CBD table lookups"
+# (RustCrypto/KEMs#386) and 0.3.4 hardened reduction, equality and
+# zeroization; none of these has a RustSec advisory. Same rule as ml-dsa.
 ml-kem = { version = "=0.3.4", default-features = false, features = ["alloc", "hazmat", "zeroize"] }
 # OS randomness in the rand_core 0.10 API that ml-dsa and ml-kem expect.
-getrandom = { version = "0.4", features = ["sys_rng"] }
-hkdf = "0.12"
-sha2 = "0.10"
-sha3 = "0.10"
-subtle = "2.6"
-zeroize = { version = "1", features = ["derive"] }
-bitflags = "2"
-thiserror = "2"
-bs58 = "0.5"
+getrandom = { version = "0.4.3", features = ["sys_rng"] }
+hkdf = "0.12.4"
+sha2 = "0.10.9"
+sha3 = "0.10.9"
+subtle = "2.6.1"
+zeroize = { version = "1.8.2", features = ["derive"] }
+bitflags = "2.11.0"
+thiserror = "2.0.18"
+bs58 = "0.5.1"
 
 # Optional deps gated by features
-hex = { version = "0.4", optional = true }
-serde = { version = "1", features = ["derive"], optional = true }
-serde_bytes = { version = "0.11", optional = true }
-shamir-vault = { version = "1.3", optional = true }
+hex = { version = "0.4.3", optional = true }
+serde = { version = "1.0.228", features = ["derive"], optional = true }
+serde_bytes = { version = "0.11.19", optional = true }
+shamir-vault = { version = "1.3.1", optional = true }
 # shamir-vault takes a rand 0.8 (rand_core 0.6) RNG.
-rand_core = { version = "0.6", optional = true }
+rand_core = { version = "0.6.4", optional = true }
+
+# Floor-only dependencies: zid's code does not use these crates. They are
+# already in the build through the crate named in each comment, which asks
+# for a version old enough to carry a RustSec advisory or to break the
+# build. Listing them here only raises the minimum. Remove one when the crate that pulls it in sets
+# the floor itself.
+#
+# rand below 0.8.6: RUSTSEC-2026-0097. Pulled in by shamir-vault
+# (`rand = "0.8.5"`), so it follows the `shamir` feature.
+rand = { version = "0.8.6", default-features = false, optional = true }
+# keccak below 0.1.6: RUSTSEC-2026-0012. Pulled in by sha3 0.10
+# (`keccak = "0.1.4"`).
+keccak = { version = "0.1.6", default-features = false }
+# Not an advisory, a build failure: module-lattice 0.2.4 (under ml-dsa and
+# ml-kem) asks for `num-traits = "0.2"`, but ml-dsa does not compile with
+# num-traits 0.2.0 (`u128: PrimInt` is missing).
+num-traits = { version = "0.2.19", default-features = false }
+# Not an advisory, a warning: zeroize 1.8 asks for `zeroize_derive = "1.3"`,
+# and the code zeroize_derive 1.3 generates trips rustc's
+# `non_local_definitions` lint, which fails builds that deny warnings.
+zeroize_derive = "1.4.3"
 
 [dev-dependencies]
-rand = "0.8"
+rand = "0.8.6"
 zid = { path = ".", features = ["testkit"] }
 
 # zid is a standalone crate, not part of any enclosing workspace.
