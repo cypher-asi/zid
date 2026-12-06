@@ -2,9 +2,65 @@
 
 ## Unreleased
 
-No API or output changes. `src/` and `tests/it/` are still the grid's at
-`ce78353`; the new tests, the dependency policy and the security review
-record are this repo's own.
+Part of the 0.5.0 API break (the version number moves when the release is
+cut). zid now diverges from the-grid: `src/` and `tests/it/` are no longer
+the grid's copy, and the security review's proposals land here as code.
+No key, DID or encoding of 0.4.0 changes: every known-answer value and
+vector is unchanged.
+
+### Breaking changes
+
+- **Signing contexts (proposal 13, code M2).** Every signature is made and
+  checked under a `SigningContext`, encoded `zid:v3:<role>:<purpose>` and
+  passed as the FIPS 204 context string of pure ML-DSA-87. Roles are
+  `identity` and `machine` (`SigningRole`); a purpose is non-empty and uses
+  `a-z 0-9 - . _ :`; the context is at most 255 bytes.
+  `IdentitySigningKey::sign`, `MachineKeyPair::sign` and `sign_with_shares`
+  take `&SigningContext`, and `IdentityVerifyingKey::verify` and
+  `MachinePublicKey::verify` take it first. A key accepts only contexts of
+  its own role, so a machine signature no longer verifies through the same
+  ML-DSA key taken as an identity key. 0.4.0 signatures (empty context)
+  verify only through the new `verify_legacy`, for migration. The
+  signature byte layout is unchanged, but signatures made by 0.5.0 do not
+  verify in 0.4.0.
+- **`MachinePublicKey::signing_key()` is removed**, with no replacement.
+- **Capabilities are enforced (proposal 15, code L3).**
+  `MachineKeyPair::sign` fails without `SIGN` and `decapsulate` without
+  `ENCRYPT`, with the new `CryptoError::CapabilityDenied`. This guards the
+  key's holder against mistakes; a verifier must not rely on the flags in
+  a key it was handed. `MachineKeyPair::from_seeds` needs the `testkit`
+  feature.
+- **`CryptoError` is `#[non_exhaustive]` (proposal 3).** New variants:
+  `InvalidSigningContext`, `InvalidKeyDerivation`, `CapabilityDenied`.
+  `InsufficientEntropy` holds a `&'static str` instead of a `String`.
+- **Secrets by reference (proposal 16, code L5).** `NeuralKey::from_bytes`
+  and `testkit::derive_identity_signing_key_from_seed` /
+  `derive_machine_keypair_from_seed` take `&[u8; 32]`.
+- **`SharedSecret::as_bytes` is deprecated** in favour of `derive_key` or,
+  for the raw KEM output, `expose_raw`.
+
+### Added
+
+- **`SharedSecret::derive_key::<N>(purpose, recipient, bundle)` (proposal
+  14, code L2).** HKDF-SHA-512 of the shared secret, with an info string of
+  u32 big-endian length-prefixed fields: `zid:v3:kem-derive-key`, the
+  purpose, the recipient's tagged ML-DSA-87 and ML-KEM-1024 public keys,
+  the tagged bundle, then N (16 to 64). The recipient is named by its keys,
+  not by its fingerprint, which covers only the ML-DSA key and changes with
+  v3 DIDs. The docs of `decapsulate` now say that `Ok` does not mean the
+  bundle was meant for this key.
+- New public items: `SigningContext`, `SigningRole`,
+  `SIGNING_CONTEXT_PREFIX`, `MAX_SIGNING_CONTEXT_LEN`,
+  `KEM_DERIVE_KEY_LABEL`, `MIN_DERIVED_KEY_LEN`, `MAX_DERIVED_KEY_LEN`,
+  `MAX_DERIVE_KEY_PURPOSE_LEN`, `SharedSecret::expose_raw`,
+  `IdentityVerifyingKey::verify_legacy`, `MachinePublicKey::verify_legacy`.
+- **Known-answer vectors for 0.5.0**, added next to the 0.4.0 ones, which
+  are unchanged: signatures under `zid:v3:identity:known-answer` and
+  `zid:v3:machine:known-answer` (`tests/vectors/*_signature_ctx.hex`, also
+  checked with `ml-dsa` directly and the literal context bytes) and a
+  `derive_key` value for the fixed ciphertext, also recomputed from the
+  documented layout. The 0.4.0 signatures are checked with `verify_legacy`
+  and with `ml-dsa` and an empty context.
 
 ### Tests
 
@@ -51,6 +107,27 @@ record are this repo's own.
 
 ### Security
 
+- **`Fingerprint::from_did` refuses a suffix over 44 characters before
+  decoding it (proposal 16, code L6).** Base58 decoding is quadratic, and a
+  one-million-character DID used to take 200 s to reject; it is now
+  rejected at once.
+- **The entropy check reports no measurements (proposal 16, code L4).**
+  Every check runs on every candidate, and the error is a fixed message
+  per check. It is documented as a sanity check for a broken generator,
+  not an SP 800-90B health test. Keys recovered from shares are still not
+  checked, on purpose.
+- **No stack copy of the shared secret (proposal 16, code L5).** The
+  `SharedSecret` is built first and filled in place.
+- **Hidden and hazmat calls are isolated (proposal 17, code L7 and
+  dependency L2).** `ml-dsa`'s hidden `expanded_key()` and `ml-kem`'s
+  hazmat `encapsulate_deterministic` each sit in one function with a
+  comment on why and what must hold; a unit test checks the hidden signing
+  path against `ml-dsa`'s public verifier. The two RustCrypto requests that
+  would remove them are written, ready to file, in the review record.
+- **Review record and README updated.** The status of code M2, L2 to L7
+  and dependency L2 in `docs/security-review-post-quantum.md`, a status
+  line on proposals 3, 4 and 13 to 17 in `docs/upstream-proposals.md`, and
+  the README Security duties for contexts, `derive_key` and capabilities.
 - **README Security section.** What a caller must do with zid 0.4.0 today,
   one point each: authenticate the whole `MachinePublicKey` before
   encapsulating (its DID covers only the ML-DSA key); compare the identity

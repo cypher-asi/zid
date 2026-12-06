@@ -13,6 +13,10 @@ use crate::ops::signing::SignatureAlgorithm;
 /// Prefix of every zid DID.
 pub const DID_PREFIX: &str = "did:zid:";
 
+/// Longest DID suffix [`Fingerprint::from_did`] decodes: 32 bytes are at
+/// most 44 base58 characters.
+const MAX_DID_SUFFIX_LEN: usize = 44;
+
 /// Domain separation label for fingerprints.
 const FINGERPRINT_LABEL: &[u8] = b"zid:fingerprint:v2";
 
@@ -49,10 +53,20 @@ impl Fingerprint {
     ///
     /// The suffix must decode to exactly 32 bytes and re-encode to the same
     /// string, so every fingerprint has exactly one accepted DID.
+    ///
+    /// A suffix longer than 44 characters is rejected before it is decoded:
+    /// base58 decoding takes time quadratic in its input, so an unbounded
+    /// string from outside could tie up a thread for minutes (review finding
+    /// code L6).
     pub fn from_did(did: &str) -> Result<Self, CryptoError> {
         let encoded = did
             .strip_prefix(DID_PREFIX)
             .ok_or_else(|| CryptoError::InvalidDid(format!("must start with '{DID_PREFIX}'")))?;
+        if encoded.len() > MAX_DID_SUFFIX_LEN {
+            return Err(CryptoError::InvalidDid(format!(
+                "suffix longer than {MAX_DID_SUFFIX_LEN} characters"
+            )));
+        }
         let decoded = bs58::decode(encoded)
             .into_vec()
             .map_err(|e| CryptoError::InvalidDid(format!("base58 decode failed: {e}")))?;
@@ -147,6 +161,21 @@ mod tests {
         let did = fp.to_did();
         let padded = did.replacen(DID_PREFIX, "did:zid:1", 1);
         assert!(Fingerprint::from_did(&padded).is_err());
+    }
+
+    #[test]
+    fn from_did_rejects_long_suffix_before_decoding() {
+        // 45 characters that would decode (to more than 32 bytes).
+        let long = format!("{DID_PREFIX}{}", "z".repeat(MAX_DID_SUFFIX_LEN + 1));
+        assert!(matches!(
+            Fingerprint::from_did(&long),
+            Err(CryptoError::InvalidDid(msg)) if msg.contains("longer than 44")
+        ));
+        // The longest valid DID still parses.
+        let max = Fingerprint::from_bytes([0xFF; 32]);
+        let did = max.to_did();
+        assert_eq!(did.len(), DID_PREFIX.len() + MAX_DID_SUFFIX_LEN);
+        assert_eq!(Fingerprint::from_did(&did).unwrap(), max);
     }
 
     #[test]

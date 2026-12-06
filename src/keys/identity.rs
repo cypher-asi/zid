@@ -7,6 +7,7 @@ use zeroize::Zeroize;
 
 use crate::error::CryptoError;
 use crate::fingerprint::Fingerprint;
+use crate::ops::context::{SigningContext, SigningRole};
 use crate::ops::signing::{
     decode_ml_dsa87_vk, encode_ml_dsa87_vk, sign_ml_dsa87, verify_ml_dsa87, Signature,
     SignatureAlgorithm, ML_DSA_87_VERIFYING_KEY_LEN,
@@ -33,9 +34,12 @@ impl IdentitySigningKey {
         }
     }
 
-    /// Sign `msg` (hedged ML-DSA-87, OS randomness).
-    pub fn sign(&self, msg: &[u8]) -> Result<Signature, CryptoError> {
-        sign_ml_dsa87(&self.signing, msg)
+    /// Sign `msg` under `ctx` (pure, hedged ML-DSA-87 with OS randomness).
+    ///
+    /// `ctx` must be an [`identity`](SigningRole::Identity) context;
+    /// another role is [`CryptoError::InvalidSigningContext`].
+    pub fn sign(&self, ctx: &SigningContext, msg: &[u8]) -> Result<Signature, CryptoError> {
+        sign_ml_dsa87(&self.signing, ctx.bytes_for(SigningRole::Identity)?, msg)
     }
 
     /// The corresponding verifying key.
@@ -73,13 +77,28 @@ impl IdentityVerifyingKey {
     /// Encoded length: tag byte plus the ML-DSA-87 verifying key.
     pub const ENCODED_LEN: usize = 1 + ML_DSA_87_VERIFYING_KEY_LEN;
 
-    pub(crate) fn from_ml_dsa(key: ml_dsa::VerifyingKey<MlDsa87>) -> Self {
-        Self { key }
+    /// Verify a signature over `msg` made under `ctx`.
+    ///
+    /// `ctx` must be an [`identity`](SigningRole::Identity) context;
+    /// another role is [`CryptoError::InvalidSigningContext`], so a machine
+    /// signature never verifies through an identity key.
+    pub fn verify(
+        &self,
+        ctx: &SigningContext,
+        msg: &[u8],
+        sig: &Signature,
+    ) -> Result<(), CryptoError> {
+        verify_ml_dsa87(&self.key, ctx.bytes_for(SigningRole::Identity)?, msg, sig)
     }
 
-    /// Verify a signature over `msg`.
-    pub fn verify(&self, msg: &[u8], sig: &Signature) -> Result<(), CryptoError> {
-        verify_ml_dsa87(&self.key, msg, sig)
+    /// Verify a signature made by zid 0.4.0, with an empty context.
+    ///
+    /// **Migration only.** An empty-context signature is bound to no role
+    /// or purpose, so it verifies in any protocol that uses this key. Use it
+    /// to read signatures stored before 0.5.0, never for new ones: zid no
+    /// longer makes them.
+    pub fn verify_legacy(&self, msg: &[u8], sig: &Signature) -> Result<(), CryptoError> {
+        verify_ml_dsa87(&self.key, &[], msg, sig)
     }
 
     /// Fingerprint of this key.
@@ -139,14 +158,33 @@ mod tests {
     fn sign_verify_and_encoding() {
         let sk = IdentitySigningKey::from_seed(&[3u8; 32]);
         let vk = sk.verifying_key();
-        let sig = sk.sign(b"msg").unwrap();
-        assert!(vk.verify(b"msg", &sig).is_ok());
-        assert!(vk.verify(b"other", &sig).is_err());
+        let ctx = SigningContext::identity("test").unwrap();
+        let sig = sk.sign(&ctx, b"msg").unwrap();
+        assert!(vk.verify(&ctx, b"msg", &sig).is_ok());
+        assert!(vk.verify(&ctx, b"other", &sig).is_err());
+        assert!(vk.verify_legacy(b"msg", &sig).is_err());
         let bytes = vk.to_bytes();
         assert_eq!(bytes.len(), IdentityVerifyingKey::ENCODED_LEN);
         assert_eq!(IdentityVerifyingKey::from_bytes(&bytes).unwrap(), vk);
         assert_eq!(sk.did(), vk.did());
         assert!(vk.matches_did(&sk.did()).is_ok());
+    }
+
+    #[test]
+    fn machine_contexts_are_refused() {
+        let sk = IdentitySigningKey::from_seed(&[3u8; 32]);
+        let ctx = SigningContext::machine("test").unwrap();
+        assert!(matches!(
+            sk.sign(&ctx, b"msg"),
+            Err(CryptoError::InvalidSigningContext(_))
+        ));
+        let sig = sk
+            .sign(&SigningContext::identity("test").unwrap(), b"msg")
+            .unwrap();
+        assert!(matches!(
+            sk.verifying_key().verify(&ctx, b"msg", &sig),
+            Err(CryptoError::InvalidSigningContext(_))
+        ));
     }
 
     #[test]

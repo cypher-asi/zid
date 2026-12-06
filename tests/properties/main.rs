@@ -1,7 +1,8 @@
 //! Property tests for zid's invariants.
 //!
-//! This target belongs to this repo, not to the-grid: `src/` and `tests/it/`
-//! are copied from the grid's `crates/zid` and are not edited here.
+//! This target belongs to this repo, not to the-grid. (In 0.4.0, `src/` and
+//! `tests/it/` were copies of the grid's `crates/zid`; from 0.5.0 they
+//! diverge and the review's fixes land here.)
 //!
 //! - `derivation`: distinct root keys, identity ids, machine ids, epochs and
 //!   roles give distinct keys and DIDs; capabilities never change key
@@ -28,9 +29,10 @@
 //! derive ML-DSA-87 or ML-KEM-1024 keys run few, and properties that also
 //! sign run fewer.
 //!
-//! **DID length.** Strings parsed as DIDs are kept short, because
-//! `Fingerprint::from_did` takes time quadratic in its input (code L6,
-//! proposal 16).
+//! **DID length.** Most strings parsed as DIDs are short. `from_did`
+//! refuses a suffix over 44 characters before decoding it (code L6,
+//! proposal 16), so long ones are cheap too; `from_did_refuses_long_suffixes`
+//! checks that.
 
 mod derivation;
 mod encoding;
