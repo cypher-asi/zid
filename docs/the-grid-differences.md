@@ -164,6 +164,25 @@ added these, as proposals 7 to 10:
 - **Seven crates compiled twice**, because zid's hashing is on the older
   RustCrypto generation.
 
+Its code and design part added proposals 11 to 20 (see the table at the
+top of [`upstream-proposals.md`](upstream-proposals.md) for what each
+breaks):
+
+- **A machine DID covers only the ML-DSA key**; the KEM key, capabilities
+  and epoch can be swapped, and nothing ties a machine to its identity.
+  With **SHA3-256 fingerprints**, which CNSA 2.0 does not approve as a
+  general-purpose hash, this becomes one DID and wire-format version bump
+  designed so that algorithms can be replaced (proposal 11).
+- **Recovery from shares never checks the identity** (proposal 12).
+- **No signing contexts** (proposal 13), **an unbound shared secret**
+  (14), **unenforced capabilities** (15), smaller hardening including a
+  quadratic-time `from_did` on long input (16), and calls to hidden and
+  hazmat APIs (17).
+- An evaluation of **SLH-DSA** for the identity key (18), **forward
+  secrecy** as requirements on the grid's messaging protocol (19), and the
+  grid's **XChaCha20-Poly1305 and Argon2id key wrapping**, which is outside
+  zid (20).
+
 ## Decisions
 
 - zid follows the grid's PQ-only fork. The hybrid crate and zero-id

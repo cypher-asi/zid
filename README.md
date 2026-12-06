@@ -153,17 +153,53 @@ bundle.verifying_key.verify(b"hello", &sig)?;
 The Shamir API takes a `rand` 0.8 (`rand_core` 0.6) RNG for the polynomial
 coefficients.
 
-## Security review
+## Security
 
-A post-quantum security review of zid 0.4.0 is recorded in
-[`docs/security-review-post-quantum.md`](docs/security-review-post-quantum.md):
-the dependency tree so far, with zid's own code and design to follow. The
-tree contains no classical public-key cryptography, and `deny.toml` keeps
-it that way. zid uses the CNSA 2.0 algorithms ML-DSA-87 and ML-KEM-1024
-through the unaudited, pre-1.0 `ml-dsa` and `ml-kem` crates; it does not
-claim to meet or be validated for CNSA 2.0. Two findings about Shamir
-sharing are open and proposed to the-grid
-([proposals 7 and 8](docs/upstream-proposals.md)).
+zid is post-quantum only. It uses the CNSA 2.0 algorithms for signatures
+and key establishment (ML-DSA-87 and ML-KEM-1024), with two caveats: the
+fingerprint hash is SHA3-256, which CNSA 2.0 does not approve as a
+general-purpose hash, and the implementations (the pre-1.0 `ml-dsa` and
+`ml-kem` crates) are neither audited nor validated. zid does not claim to
+comply with CNSA 2.0.
+
+zid 0.4.0 gives you keys, signatures and a KEM. It is not a protocol, and
+it leaves these checks to the caller. Each one is an open finding of the
+review, proposed to the-grid in
+[`docs/upstream-proposals.md`](docs/upstream-proposals.md):
+
+- **Authenticate the whole `MachinePublicKey` before encapsulating to it.**
+  Its DID and fingerprint cover only the ML-DSA key. The ML-KEM key, the
+  capabilities and the epoch can be replaced without changing the DID, so
+  get the encoded key over an authenticated channel or have it signed.
+- **Compare the identity recovered from shares with the DID you expect.**
+  A wrong, altered or missing share gives a different key and no error.
+  Call `verify_shares` and check its `did` before `sign_with_shares` or
+  `derive_machine_keypair_from_shares`.
+- **Put the role and purpose in every message you sign.** Signatures have
+  no context, and identity and machine keys are the same kind of key, so a
+  signature made for one purpose verifies for any other.
+- **Give `shamir_split` a cryptographic, OS-seeded RNG.** It accepts any
+  RNG; with a predictable one a single share reveals the root secret.
+- **Do not use a `SharedSecret` as a key directly.** Derive keys from it
+  with a KDF that also takes the recipient's key and the purpose.
+  `decapsulate` returns `Ok` with an unrelated secret for a ciphertext made
+  for another key, so only an authenticated decryption shows it was right.
+- **Capabilities are not enforced.** `sign` and `decapsulate` work whatever
+  the flags say. Check them yourself, on a key you have authenticated.
+- **There is no forward secrecy, and zid is not a session protocol.** Every
+  machine KEM key of every epoch derives from the root secret, so whoever
+  gets the root secret or enough shares can decrypt everything recorded.
+  Messaging needs ephemeral keys and a ratchet on top of zid.
+- **The final binary chooses the randomness source.** `getrandom` picks its
+  backend from build flags (`--cfg getrandom_backend`); a custom backend
+  replaces the entropy behind every key. zid relies on the operating
+  system's generator and makes no claim about it.
+
+The full post-quantum review of zid 0.4.0, dependencies and code, with
+what was checked and what was not, is in
+[`docs/security-review-post-quantum.md`](docs/security-review-post-quantum.md).
+The dependency tree contains no classical public-key cryptography, and
+`deny.toml` keeps it that way.
 
 ## Minimum supported Rust version
 

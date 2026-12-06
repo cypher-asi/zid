@@ -5,10 +5,11 @@ One record for the whole review. It has two parts, by two reviewers:
 | Part | Subject | Reviewer | State |
 | --- | --- | --- | --- |
 | 1 | The dependency tree | REV71 | Written below; findings acted on |
-| 2 | zid's own code and design | REV72 | **Not written yet** (see [Part 2](#part-2-code-and-design)) |
+| 2 | zid's own code and design | REV72 | Written below; findings acted on |
 
 Reviewed: zid 0.4.0 at commit `b6d1803` (`src/` and `tests/it/` equal to
-the-grid `ce78353`), December 2026. The findings were acted on by RUS600;
+the-grid `ce78353`), December 2026. Neither part changed `src/` or
+`tests/it/`. The findings were acted on by RUS600;
 "re-checked here" below means re-run for this record on the same commit and
 on the tree after the changes.
 
@@ -33,11 +34,12 @@ has its own ids; where both parts use the same id, say "dependency M1" or
    risk (H3). It limits what zid may claim: see
    [the wording](#h3-ml-dsa-and-ml-kem-are-unaudited-and-pre-10).
 5. Part 1 states nothing about CNSA 2.0 as verified: its reviewer could
-   not read the NSA documents, so those statements are from memory, as
-   marked under [Not verified](#not-verified-by-anyone). Checking them
-   against the documents is left to Part 2.
+   not read the NSA documents. Part 2 checked the statements that matter
+   against the documents listed under [Sources](#sources), as read by ENG37.
+   Part 1's text is left as written, with corrections pointed to from
+   Part 2.
 
-Part 2 adds its own decisions to this list.
+Decisions 6 to 21 come from Part 2 and are [listed there](#part-2-decisions).
 
 # Part 1: Dependencies
 
@@ -62,13 +64,13 @@ crate**. The rest was fixed here or is recorded as an accepted risk.
 | H1 | `shamir-vault` handles the root key in variable time and zeroizes nothing | Proposed upstream: proposal 7. Open |
 | H2 | Shamir coefficients come from a caller RNG with no `CryptoRng` bound on `shamir_split` | Proposed upstream: proposal 8. Open |
 | H3 | `ml-dsa` and `ml-kem` are unaudited and pre-1.0; fixes ship without RustSec advisories | Accepted risk, with a watch list |
-| M1 | Fingerprints and DIDs use SHA3-256 | Referred to Part 2 |
+| M1 | Fingerprints and DIDs use SHA3-256 | Same as code M1: proposal 11. Open |
 | M2 | `deny.toml` banned no classical crate | Fixed here |
 | M3 | Minimum versions in `Cargo.toml` allowed flagged releases | Fixed here; for the grid's manifest, proposal 9 |
 | L1 | The `ml-dsa` pin comment understated the safe floor | Fixed here; proposal 9 |
-| L2 | `ml-kem` `hazmat` is on and zid calls `encapsulate_deterministic` | Referred to Part 2 |
+| L2 | `ml-kem` `hazmat` is on and zid calls `encapsulate_deterministic` | Same as code L7: proposal 17. Open |
 | L3 | Nine crates were compiled twice | Two removed here (`shamir-vault` 1.3.1); the rest proposals 7, 8 and 10 |
-| L4 | The `getrandom` backend is chosen by build flags | Nothing to fix; note for integrators |
+| L4 | The `getrandom` backend is chosen by build flags | Nothing to fix; documented in the README |
 | L5 | Nothing enforces `deny.toml` until CI runs | Open, waiting on the user |
 | N1 | `shamir-vault` ships no licence file | Evidence in proposal 7 |
 | N2 | `shamir-vault` shuffles x-coordinates with a biased modulo | Evidence in proposal 7 |
@@ -138,17 +140,21 @@ What to watch, at least before each release and whenever a pin moves:
 A pin moves only together with `Cargo.lock`, and only if
 `tests/known_answers.rs` passes unchanged.
 
-Wording zid may use: **"uses CNSA 2.0 algorithms (ML-DSA-87, ML-KEM-1024)"**.
-Not "meets", "complies with" or "is validated for" CNSA 2.0, and no FIPS
-validation claim: the implementations are unaudited and unvalidated, zid's
-fingerprint hash is below the profile (M1), and the reviewer could not read
-the profile itself.
+Wording zid may use (decision 9): zid **"uses the CNSA 2.0 algorithms for
+signatures and key establishment"** (ML-DSA-87, ML-KEM-1024), always with
+both caveats next to it: the fingerprint hash is SHA3-256, which CNSA 2.0
+does not approve as a general-purpose hash, and the implementations are
+not validated. Never "CNSA 2.0 compliant", "meets" or "is validated for"
+CNSA 2.0, and no FIPS validation claim. Part 2 checked this against the
+documents (see [M4](#m4-algorithms-are-not-compliance)).
 
 ### M1: SHA3-256 fingerprints
 
 Fingerprints and DIDs use SHA3-256 (`src/fingerprint.rs:26`); the reviewer
 recalls CNSA 2.0 as asking for SHA-384 or SHA-512. This is a design
-question about zid's own code. Status: referred to Part 2.
+question about zid's own code. Status: confirmed against CNSA 2.0 FAQ
+v2.2 in Part 2 as [code M1](#m1-sha3-256-fingerprints-and-dids); proposal
+11.
 
 ### M2: No classical crate was banned
 
@@ -214,7 +220,8 @@ the changelogs and GitHub advisories before moving a pin.
 
 zid enables `ml-kem`'s `hazmat` feature and calls
 `encapsulate_deterministic` with its own `getrandom` bytes
-(`src/ops/encapsulation.rs:131-140`). Status: referred to Part 2.
+(`src/ops/encapsulation.rs:131-140`). Status: the same as
+[code L7](#l7-hidden-and-hazmat-api-calls); proposal 17.
 
 ### L3: Duplicate crates
 
@@ -245,8 +252,8 @@ of `getrandom` 0.4.3). Whoever builds the final binary owns this: do not
 set a `getrandom_backend` unless the platform needs one, and treat a custom
 source as part of the key-generation code.
 
-Status: nothing to fix here. Whether the README should say so is left to
-Part 2's follow-up.
+Status: nothing to fix here. Documented in the README's Security section
+(decision 10).
 
 ### L5: Nothing enforces the policy yet
 
@@ -383,20 +390,518 @@ advisory ignore to make it pass.
 
 # Part 2: Code and design
 
-> **Not written yet.** REV72's review of zid's own code and design is
-> added here by a later task. Nothing in Part 1 covers it, and nothing
-> above should be read as a statement about zid's own code beyond the
-> findings it names.
+Reviewer: REV72, by reading `src/` and `tests/it/` at `b6d1803`, where all
+101 tests passed. REV72 changed nothing. RUS600 then ran every High and
+Medium finding and most Low ones against zid 0.4.0 in a scratch test that
+was not committed (decision 21); "executed" below means that run, with the
+inputs given. Where the run differs from REV72's statement, the section
+says so.
 
-Waiting here from Part 1:
+## Part 2 decisions
 
-- dependency M1: SHA3-256 fingerprints and DIDs;
-- dependency L2: `ml-kem` `hazmat` and `encapsulate_deterministic`;
-- L4: whether the README should carry the `getrandom` backend note;
-- the share-integrity finding behind proposal 7 (x = 0), which Part 2
-  should list under its own id.
+6. **zid stays post-quantum only.** No classical or hybrid mode is
+   proposed. The CNSA 2.0 profile is not hybrid, and NSA "will not require
+   NSS developers to use hybrid certified products for security purposes"
+   (FAQ v2.2). A hedge against advances on lattices would be a second
+   post-quantum foundation, never a classical one.
+7. **The CNSA 2.0 profile stays the target.** The tension with other advice
+   is recorded under [Algorithm foundations and
+   replaceability](#algorithm-foundations-and-replaceability); zid follows
+   the profile, and its hedge is replaceability.
+8. **Algorithm replaceability is a requirement.** The one DID and
+   wire-format bump (proposal 11) must let the signature scheme, the KEM
+   and the fingerprint hash each be replaced later without another break of
+   the same kind.
+9. **CNSA 2.0 wording** everywhere in this repo: zid "uses the CNSA 2.0
+   algorithms for signatures and key establishment" (ML-DSA-87,
+   ML-KEM-1024), with both caveats next to it (SHA3-256 fingerprints;
+   implementations not validated). Never "CNSA 2.0 compliant" or "meets
+   CNSA 2.0". README, CHANGELOG and `docs/` were searched; the only
+   stronger-sounding text was this record's own H3 wording, now aligned.
+10. **The README carries a Security section** with what a caller must do
+    today, one or two lines per point (the eight duties), because every
+    finding below stays open in the shipped crate until the-grid fixes it.
+11. **H1 and M1 are one break (proposal 11).** The machine fingerprint
+    covers both public keys with their algorithm ids, and an
+    identity-signed machine-key certificate carries capabilities, epoch,
+    identity id and machine id. Reason: capabilities and epoch are policy
+    that changes over a key's life; inside the fingerprint, changing them
+    would change the DID, and anyone holding the DID would have to be told
+    again. The certificate authenticates them and also ties the machine to
+    its identity, which nothing does today.
+12. **Migration uses separate keys and credentials per algorithm**, not
+    one composite DID or credential, in line with FAQ v2.2 ("should not use
+    novel mechanisms to support multiple algorithms within a single
+    certificate"). No strong reason for a composite was found.
+13. **Shamir findings are merged** into proposals 7 and 8 rather than
+    written twice: code H2 (format part), L5 (`shamir-vault` and copies) and
+    L8 into 7; code M3 into 8. The identity check of code H2 is proposal 12.
+14. **L4, L5 and L6 share proposal 16.** Reason: each is a small hardening
+    of zid's own code, none breaks DIDs or wire formats, and they can land
+    together in one change without a design discussion.
+15. **M4 gets no proposal.** Reason: validation (NIAP, FIPS) is a property
+    of a tested product, not something a change to the grid's crate can
+    deliver. It is documented, and its seeds part is an open question.
+16. **SLH-DSA is evaluated, not proposed for adoption** (proposal 18). The
+    proposal opens with the fact that SLH-DSA is outside CNSA 2.0.
+17. **The KEM has one foundation**, and no standardized alternative exists
+    today. Recorded as a fact with its source, not as a proposal.
+18. **Forward secrecy is the-grid's to solve above zid** (proposal 19,
+    written as requirements on the grid's messaging protocol). zid's
+    machine KEM keys are long-term keys.
+19. **The grid's key wrapping** (XChaCha20-Poly1305, Argon2id) becomes
+    proposal 20 for the-grid: AES-256 is the profile's only symmetric
+    cipher.
+20. **Pure ML-DSA, and SHA-2 for the next fingerprint.** Verified: zid
+    signs with pure ML-DSA, not HashML-DSA, and uses SHA-3 in its own code
+    only in the fingerprint. The signing-context proposal (13) uses pure
+    ML-DSA's context parameter, not a pre-hash, and the v3 fingerprint
+    (11) names SHA-384 or SHA-512 only.
+21. **No test pins weak behaviour.** The reproductions are described in the
+    proposals and here; none is committed, because a test that asserts a
+    forgery works would have to be deleted by the fix.
 
-Part 2 follows the same layout: verdict, findings table with status, one
-section per finding, what was checked and how, what was not verified. Its
-proposals continue from 11 in `upstream-proposals.md`, and its decisions
-are appended to [Decisions](#decisions).
+## Part 2 verdict
+
+**Signatures and key establishment are post-quantum, and only
+post-quantum:** ML-DSA-87 and ML-KEM-1024, no classical public-key
+primitive in `src/`, `tests/`, the features or `Cargo.lock`, and no hybrid
+mode. Key derivation (HKDF-SHA-512 from a 256-bit OS-random root),
+signing (hedged, pure ML-DSA) and decoding are careful.
+
+**What zid's identifiers authenticate is too little.** A machine DID covers
+only the ML-DSA key (H1), recovery from shares never checks which identity
+it produced (H2), and a signature says nothing about role or purpose (M2).
+All three were executed and hold. Each is open in the shipped crate and
+proposed to the-grid; until then the README tells callers what to check.
+
+## Part 2 findings
+
+| Id | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| H1 | High | A machine DID authenticates only the ML-DSA key | Proposed upstream: 11. Documented in README. Open |
+| H2 | High | Shares have no integrity; recovery never checks the identity | Proposed upstream: 7 and 12. Documented in README. Open |
+| M1 | Medium | Fingerprints and DIDs use SHA3-256 | Proposed upstream: 11. Stated with the CNSA 2.0 wording. Open |
+| M2 | Medium | No signing context; roles share one key type | Proposed upstream: 13. Documented in README. Open |
+| M3 | Medium | `shamir_split` accepts a non-cryptographic RNG | Same as dependency H2: proposal 8. Documented in README. Open |
+| M4 | Medium | Algorithm choice is not CNSA 2.0 compliance | Documented (decisions 9 and 15). Seeds: open question |
+| L1 | Low | No forward secrecy | Proposed to the grid's protocol: 19. Documented in README |
+| L2 | Low | The shared secret is unbound; wrong-key decapsulation succeeds | Proposed upstream: 14. Documented in README. Open |
+| L3 | Low | Capabilities are advisory; `from_seeds` is public | Proposed upstream: 15. Documented in README. Open |
+| L4 | Low | Entropy check leaks statistics and is not a health test | Proposed upstream: 16. Open |
+| L5 | Low | Zeroization gaps | Proposed upstream: 16 and 7. Open |
+| L6 | Low | `from_did` decodes input of any length | Proposed upstream: 16. Open; worse than reported |
+| L7 | Low | Hidden and hazmat API calls | Proposed upstream: 17. Open |
+| L8 | Low | The share index byte is not the x-coordinate and is never checked | Proposed upstream: 7. Open |
+| N1 | Note | Epoch is big-endian in the KDF, little-endian on the wire | Recorded; harmless |
+| N2 | Note | The grid wraps keys with XChaCha20-Poly1305 and Argon2id | A matter for the-grid: proposal 20 |
+| N3 | Note | No property tests | Separate todo, outside this review |
+
+Nothing in Part 2 is fixed here: every finding is in code this repo copies
+(decision 1).
+
+### H1: A machine DID authenticates only the ML-DSA key
+
+`MachinePublicKey::fingerprint` (`src/keys/machine.rs:117-120`) fingerprints
+the ML-DSA key alone; the 4173-byte encoding (`:152-161`) also carries the
+ML-KEM key, capabilities and epoch, which no hash or signature covers.
+Nothing certifies a machine key under its identity key. The grid's own
+tests assert the DID's scope (`tests/it/dids.rs:44`) and that capabilities
+do not change key material (`tests/it/derivation.rs:52`).
+
+**Executed** (machine key with `SIGN`, epoch 7): in its encoding, replace
+the ML-KEM key with another machine's, set capabilities to `FULL_DEVICE`
+and epoch to 99. The result decodes, `did()` is unchanged, a secret
+encapsulated to it is recovered by the attacker's key pair, the victim's
+`decapsulate` returns `Ok` with a different secret, and a signature by the
+victim still verifies under the forged key. Confirmed as stated.
+
+Status: proposal 11; README duty 1.
+
+### H2: Shares have no integrity, and recovery never checks the identity
+
+`ShamirShare::from_bytes` (`src/sharing/shamir.rs:36-46`) checks only a
+non-zero first byte; `combine` (`:99-125`) and `shamir-vault` accept any
+consistent set; `sign_with_shares` and `derive_machine_keypair_from_shares`
+(`src/sharing/shares_api.rs:83-117`) take no expected DID.
+
+**Executed**, on a 2-of-3 and a 3-of-5 identity:
+
+- a share with x = 0 and 32 chosen bytes, plus one honest share: the
+  "recovered" root key is the chosen bytes, and `verify_shares` returns
+  that key's DID;
+- one bit flipped in one of three shares of a 3-of-5: no error;
+  `verify_shares` returns a different DID, `sign_with_shares` signs with
+  the wrong key (the signature does not verify under the real key), and
+  `derive_machine_keypair_from_shares` succeeds;
+- two shares of a 3-of-5: no error, a different DID.
+
+**Corrections to REV72's statement:**
+
+- "Share length is not enforced": not at decode, but a wrong length is
+  refused later. Executed: two 20-byte shares fail with "expected 32 bytes,
+  got 18"; mixed lengths fail with "all shares must have the same length".
+  Proposal 7 still requires exactly 34 bytes at decode.
+- "Fewer than threshold shares return a wrong key": true for two or more
+  shares below the threshold (run with 2 of a 3-of-5). A single share is
+  refused by `shamir-vault` ("shares must be between 2 and 255").
+
+Status: proposals 7 (format) and 12 (expected identity); README duty 2.
+
+### M1: SHA3-256 fingerprints and DIDs
+
+`Fingerprint::compute` (`src/fingerprint.rs:25-31`) is
+`SHA3-256("zid:fingerprint:v2" ‖ alg_id ‖ vk)`. CNSA 2.0 FAQ v2.2: "No,
+neither SHA-3 nor SHAKE are approved for use in CNSA 2.0 as a
+general-purpose hash algorithm", "Use SHA-384 or SHA-512 for all
+classification levels", with the only carve-out "SHA3-384 or SHA3-512
+allowed for internal hardware functionality only (e.g., boot-up integrity
+checks)" and "there are no current plans to allow SHA-3/SHAKE on a wider
+scale". REV72 measured against FAQ v2.1; v2.2 confirms the finding.
+REV72's security-category argument (SHA3-256 collision resistance as the
+weakest link, from NIST IR 8547 Table 8) is REV72's reading and was not
+re-checked here.
+
+Status: proposal 11 (v3 fingerprint, SHA-384 or SHA-512 only, 48 bytes);
+the CNSA 2.0 wording states the caveat.
+
+### M2: No signing context, and roles share one key type
+
+`sign_ml_dsa87` and `verify_ml_dsa87` (`src/ops/signing.rs:133-163`) always
+pass an empty context, and the API offers none. Identity and machine keys
+share one verifying-key type and fingerprint function
+(`src/keys/machine.rs:128`). **Executed:** a machine key's signature
+verifies through `MachinePublicKey::signing_key()` as an
+`IdentityVerifyingKey`, both give the same DID, and the encoding
+round-trips as an identity key. Confirmed.
+
+Status: proposal 13 (contexts through pure ML-DSA's context parameter);
+README duty 3.
+
+### M3: `shamir_split` accepts any RNG
+
+Same finding as dependency H2. **Executed:** with an RNG that returns only
+zeros, `shamir_split` succeeds and every share's 32 data bytes equal the
+secret. `generate_identity` does require `RngCore + CryptoRng`
+(`src/sharing/shares_api.rs:51`). Status: proposal 8; README duty 4.
+
+### M4: Algorithms are not compliance
+
+FAQ v2.2: "NSS is only considered compliant and quantum resistant when
+using CNSA 2.0 algorithms in an NSA-approved manner, such as when validated
+against an appropriate NIAP Protection Profile", and "NIAP and FIPS
+validation are required in most circumstances". `ml-dsa` and `ml-kem` are
+not validated, and zid is not.
+
+**Open question, not a finding of fact:** zid generates ML-DSA and ML-KEM
+keys from HKDF-SHA-512 seeds derived from one root, not from a fresh
+approved random bit generator output per key. Whether that is within FIPS
+203/204 key generation was not settled: REV72 believes it may be outside,
+but is not certain and worked from memory of the FIPS text, and the NSA
+documents read for this review were searched and say nothing about seeds
+(the word does not appear in FAQ v2.2). On randomness, FAQ v2.2 says "all
+commercial RNGs used in NSS must generally at least satisfy NIST SP 800-90
+A, B, and C"; zid relies on the operating system's generator through
+`getrandom` and cannot itself claim that.
+
+Status: documented (decisions 9 and 15); no proposal.
+
+### L1: No forward secrecy
+
+Every machine KEM key for every epoch derives from the 32-byte root
+(`src/ops/derivation.rs:47-63`), so a later compromise of the root or of a
+threshold of shares decrypts every recorded ciphertext; epoch rotation
+does not help. Confirmed by reading. zid is a key library, not a session
+protocol. Status: proposal 19 (requirements on the grid's protocol); README
+duty 7.
+
+### L2: The shared secret is unbound
+
+`SharedSecret::as_bytes` (`src/ops/encapsulation.rs:52`) is the raw KEM
+output, bound to no recipient, bundle or purpose; the sender is anonymous.
+**Executed:** `decapsulate` with the wrong key pair returns `Ok` with a
+different secret (implicit rejection, as documented at `:147-148`).
+Status: proposal 14; README duty 5.
+
+### L3: Capabilities are advisory
+
+`MachineKeyPair::sign` and `decapsulate` (`src/keys/machine.rs:56`,
+`src/ops/encapsulation.rs:149`) do not check `SIGN` or `ENCRYPT`.
+**Executed:** a key pair with only `FETCH` signs and decapsulates, and the
+public `MachineKeyPair::from_seeds` builds a key pair with `FULL_DEVICE`
+and epoch `u64::MAX` from arbitrary seeds. Status: proposal 15; README
+duty 6.
+
+### L4: The entropy check
+
+`NeuralKey::validate_entropy` (`src/keys/neural.rs:56-87`) returns early on
+secret data and puts statistics of the rejected candidate in its error.
+**Executed:** messages such as "Shannon entropy 2.00 bits/byte (minimum
+3.5)" and "suspicious sequential pattern (run length 32)". It is a sanity
+check, not an SP 800-90B health test, and a key recovered from shares is
+never checked (`with_neural_key`, `src/sharing/shares_api.rs`, uses
+`NeuralKey::from_bytes`). The candidate is discarded after a failure, so
+the leak concerns a rejected value. Status: proposal 16.
+
+### L5: Zeroization gaps
+
+Confirmed by reading: `NeuralKey::from_bytes([u8; 32])` and the `testkit`
+functions take secrets by value; `shared_secret`
+(`src/ops/encapsulation.rs:123-128`) builds the secret in a stack array
+before moving it; `combine` copies share data twice
+(`src/sharing/shamir.rs:105-113`); `ShamirShare` is `Clone` and `to_hex`
+returns a plain `String`; `shamir-vault` wipes nothing. Runtime memory was
+not inspected. Status: proposal 16 (zid's own copies) and 7 (shares and
+`shamir-vault`).
+
+### L6: `from_did` decodes input of any length
+
+`Fingerprint::from_did` (`src/fingerprint.rs:52-67`) base58-decodes the
+whole suffix before checking that it is 32 bytes. **Executed** (release
+build, one run each, 4-core AMD EPYC VM), suffix of repeated `z`: 10,000
+characters 20 ms, 100,000 characters 2.0 s, 1,000,000 characters 200 s.
+Decoding time grows with the square of the input, so one long string ties
+up a thread for minutes. **Worse than reported:** REV72 listed it as an
+input cap; it is a denial of service on any service that parses DIDs from
+outside. A suffix of `1` characters decodes fast (100,000 in 0.2 ms), so
+the cost depends on the content. The DID measured was 51 characters (43 after
+`did:zid:`); a 32-byte value is at most 44 base58 characters, so a valid
+DID is at most 52. Status:
+proposal 16 (reject a suffix over 44 characters before decoding).
+
+### L7: Hidden and hazmat API calls
+
+Confirmed by reading `ml-dsa` 0.1.2 and `ml-kem` 0.3.4: `SigningKey::
+expanded_key()` is `#[doc(hidden)]` (`ml-dsa` `src/signing.rs:123-125`),
+called at `src/ops/signing.rs:139`; `encapsulate_deterministic` is hidden
+unless `hazmat` is on (`ml-kem` `src/encapsulation_key.rs:43-45`) and is
+called with zid's own `getrandom` bytes (`src/ops/encapsulation.rs:131-140`).
+Both are correct today with exact pins and can change without notice in a
+patch release. `tests/known_answers.rs` also uses
+`encapsulate_deterministic`, on purpose, to pin a ciphertext. Status:
+proposal 17 (dependency L2 is the same finding).
+
+### L8: The share index is not the x-coordinate
+
+A share is `index ‖ 32 data bytes ‖ x`. **Executed** on a 3-of-5:
+`(index, x)` were (1, 149), (2, 21), (3, 83), (4, 116), (5, 227); changing
+a share's index to 200, and giving two shares the same index, both still
+recovered the right identity. The index is never read. Status: proposal 7.
+
+### N1: Epoch byte order
+
+The epoch is big-endian in the HKDF info (`src/ops/derivation.rs:47`) and
+little-endian in the `MachinePublicKey` encoding (`src/keys/machine.rs:159`).
+Harmless: each is used consistently. The README states both. Any v3 format
+(proposal 11) should pick one.
+
+### N2: The grid's key wrapping
+
+Outside zid; see [A matter for the-grid](#a-matter-for-the-grid-key-wrapping).
+
+### N3: No property tests
+
+There are no property tests for decoders or Shamir. Tracked as a separate
+todo, not part of this review.
+
+## Is identity authentication post-quantum end to end in zid?
+
+**What is.** Every signature zid makes or checks is ML-DSA-87: identity
+keys, machine keys, and signing from shares. There is no classical
+signature anywhere in zid or its dependency tree, no hybrid mode and no
+fallback. Signing is hedged with 32 OS-random bytes per signature and is
+pure ML-DSA (verified, decision 20). Verification is strict on algorithm
+tag and length. A DID is a hash of an ML-DSA-87 verifying key, so a party
+that holds the right DID and checks a signature against it is relying on
+post-quantum cryptography only.
+
+**What is not yet.**
+
+- **Machine keys are not certified under the identity key (H1).** Nothing
+  cryptographic says that a machine key belongs to an identity, and a
+  machine DID does not cover its KEM key, capabilities or epoch. That link
+  is made today by whatever the application does, which may be classical
+  (a TLS channel, for example). Proposal 11.
+- **No signing contexts (M2).** A signature is bound to a key, not to a
+  role, purpose or protocol, so it can be replayed into another one.
+  Proposal 13.
+- **Recovery from shares does not check the identity (H2).** Authentication
+  starts from a root key that may not be the user's. Proposal 12.
+
+So: post-quantum in every primitive, but not yet end to end as a design,
+until proposals 11 to 13 land.
+
+## Algorithm foundations and replaceability
+
+**Signatures.** ML-DSA-87 only. SLH-DSA (FIPS 205) rests on hash functions
+alone and is final, but it "is not part of CNSA and is not approved for any
+use in NSS", and NSA "does not anticipate adding FN-DSA" (FAQ v2.2).
+Proposal 18 evaluates SLH-DSA for the identity key, with measured costs;
+it is not a recommendation to adopt.
+
+**KEM.** ML-KEM-1024 only, one mathematical foundation (module lattices),
+the same as ML-DSA's. No standardized alternative exists today: NIST
+lists HQC as "selected for standardization on March 11, 2025", with no
+FIPS published (NIST CSRC, as read for this review). NIST's publication
+search was not read, so a draft not shown on those pages cannot be ruled
+out.
+
+**The tension, stated plainly.** CIRG, on the recent public lattice
+research, advises to "choose the highest security level each application
+can support", encourages "hybrids that combine schemes based on different
+mathematical foundations", and recommends "designing agile systems so that
+individual schemes can be replaced quickly". NSA's profile approves no
+second foundation for signatures or key establishment and keeps SLH-DSA
+out of NSS. zid follows the profile (decision 7): it already uses the
+highest levels (ML-DSA-87, ML-KEM-1024), and its hedge is replaceability
+(decision 8), not a second scheme today.
+
+**On the lattice research itself**, only commentaries were read, not the
+papers. CIRG: the attack "requires vastly more computation than the best
+previously known attacks... the scale of the new attack is galactic"; even
+2^1000 quantum operations "would be far below its cost for the smallest
+parameter sets (ML-KEM-512 and ML-DSA-44)"; ML-KEM and ML-DSA keep "n=256
+fixed"; and "It is reasonable to expect that the attack will be improved".
+Cloudflare: "purely theoretical, and does not impact the security of
+deployed cryptosystems". Neither names ML-KEM-1024 or ML-DSA-87.
+
+**On other recent advances.** The OpenAI and Anthropic joint statement
+says "These findings do not affect NIST's post-quantum standards" and that
+they are "unrelated to Anthropic's recent papers on lattice cryptography";
+the methods are not published. The ONCD, NSA and CISA joint statement says
+"recent SI advances do not present an immediate and widespread threat to
+that cryptography." **No source names the classical algorithms affected.**
+NSA's December 2026 advisory lists for inventory "DSA, elliptic curves
+other than P-384 or P-521 for ECDH or ECDSA, EdDSA, deprecated
+Diffie-Hellman groups, pairing-based cryptography" as not approved, which
+is not the same as broken. For identity credentials the advisory asks to
+"Replace or reissue certificates that rely on deprecated algorithms" and
+"Do not leave non-PQC defaults in place". zid has none of those
+algorithms.
+
+**How replaceable zid is today.** Partly. Signatures, identity keys and
+KEM bundles carry an algorithm byte, and their decoders reject unknown
+ones. But the `MachinePublicKey` has one version byte and fixed offsets;
+the fingerprint is a bare 32 bytes that names neither its hash nor its
+version, and `from_did` accepts exactly 32 bytes; the `did:zid:` string
+carries no version; the derivation labels do not name an algorithm; and
+the algorithm enums and `CryptoError` are not `#[non_exhaustive]`, so a new
+algorithm is a breaking release. Proposal 11 gives the table and the v3
+design: each identifier names its algorithms, so a later signature scheme,
+KEM or hash is a new id, not a new format, and old and new keys coexist as
+separate keys with separate credentials (decision 12).
+
+## A matter for the-grid: key wrapping
+
+Outside zid, the-grid wraps keys with XChaCha20-Poly1305 (sector key
+envelopes in `crates/grid-crypto`, `crates/z2z`, and the vault in
+`crates/zode-bin`) and derives the vault key with Argon2id
+(`crates/zode-bin/src/vault/format.rs:218`); found by searching the grid at
+`2d93f7f`. In CNSA 2.0, AES "Use 256-bit keys for all classification
+levels" is the only symmetric cipher listed, and KDFs and DRBGs "should be
+composed of CNSA 2.0 hashes or block ciphers" (FAQ v2.2); Argon2id is built
+on BLAKE2b, and XChaCha20-Poly1305 is not listed. HKDF-SHA-512, which zid
+uses, fits. Status: proposal 20, for the-grid.
+
+## Part 2: what was checked, and how
+
+### Reported by REV72 as sound
+
+By reading, at `b6d1803`: no classical public-key primitive in `src/`,
+`tests/`, the features or `Cargo.lock`, and no hybrid mode; only `MlDsa87`
+and `MlKem1024`, with wire sizes 2592 (verifying key), 4627 (signature),
+1568 (encapsulation key) and 1568 (ciphertext); hedged signing with 32
+OS-random bytes per signature and no deterministic fallback; OS randomness
+for encapsulation and the FIPS 203 modulus check when an encapsulation key
+is decoded; HKDF-SHA-512 from a 256-bit OS-random root with four info
+strings of distinct lengths (31, 54, 35, 34 bytes); strict length-checked
+decoders with no panic reachable from untrusted bytes; redacted `Debug`, no
+serde on secret types, no logging; zeroize on drop for the root key,
+seeds, secret keys, shares and shared secrets; constant-time fingerprint
+comparison; `#![forbid(unsafe_code)]`.
+
+### Re-checked here
+
+- All the executed reproductions above (H1, H2, M2, M3, L2, L3, L4, L6,
+  L8), in a scratch copy of zid 0.4.0 at `18f6b9d`, never committed.
+- **`src/` and `tests/it/` are byte-identical to the-grid at `ce78353`**
+  (`diff -r` against a fresh clone; REV72 had not checked this). The grid's
+  master at `2d93f7f` has one later change to `crates/zid`: `Cargo.toml`
+  takes `rust-version` from the grid workspace (`1f5477e`). No source
+  change.
+- **Pure ML-DSA, not HashML-DSA:** `sign_randomized` and
+  `verify_with_context` in `ml-dsa` 0.1.2 build the message representative
+  as `tr ‖ 0 ‖ len(ctx) ‖ ctx ‖ M` (`src/lib.rs`, `MuBuilder::new`); the
+  `0` is FIPS 204's domain separator for pure ML-DSA. FAQ v2.2 says
+  HashML-DSA is "Not at the present time" allowed.
+- **SHA-3 and SHAKE in zid's own code appear only in `src/fingerprint.rs`**
+  (search of `src/`). Their use inside `ml-dsa` and `ml-kem` is part of
+  FIPS 203 and 204.
+- The four HKDF info lengths, from the labels and 16-byte ids
+  (15 + 16, 14 + 16 + 16 + 8, 19 + 16, 18 + 16).
+- The `MachinePublicKey` encoding is 4173 bytes (executed).
+- SLH-DSA costs for proposal 18: `slh-dsa` 0.2.0 (RustCrypto, unaudited by
+  its own README, MSRV 1.87, published 3 December 2026), measured once
+  each in a release build. The `fips205` 0.5.0 crate exists on crates.io
+  and was not built or measured.
+
+### Not checked by anyone
+
+- Correctness and side channels of the dependencies beyond zid's call
+  paths, and runtime memory behaviour (whether secrets really leave no
+  copies).
+- The grid's application code beyond the key-wrapping search.
+- The FIPS 203 and 204 text: REV72 worked from memory, so the M4 seeds
+  question stays open.
+- **CNSSP 15** (March 2025) itself: known only through the NSA documents
+  below.
+- **CNSA 2.0 FAQ v2.1**, which REV72 used: not compared with v2.2. All
+  statements here rest on v2.2.
+- **FAQ v2.2** beyond the quoted sections and a keyword search: not read
+  page by page.
+- **Anthropic's lattice papers**: only the commentaries were read.
+- The dates of the ONCD/NSA/CISA statement, the NSA advisory web page and
+  the OpenAI statement: capture or access dates are given instead.
+- NIST's publication search (see KEM above).
+- REV72's reading of NIST IR 8547 Table 8 (M1).
+- Timings beyond single runs on one machine.
+
+## Sources
+
+The NSA documents were read by ENG37 from Wayback Machine captures,
+because nsa.gov and media.defense.gov returned HTTP 403. The other sources
+were read by ENG37 at the addresses given, in December 2026. This record
+quotes only lines ENG37 confirmed. RUS600 did not read them directly.
+
+| Source | Version and date | Read from |
+| --- | --- | --- |
+| NSA, CNSA 2.0 and Quantum Computing FAQ (PP-26-3194) | Ver. 2.2, October 2026; replaces v2.1 as the reference | `web.archive.org/web/20261203224520/https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0__FAQ_v2.2.PDF` |
+| NSA, Announcing the CNSA Suite 2.0 (PP-22-1338) | Ver. 1.0, September 2022 | `web.archive.org/web/20261203232304/https://media.defense.gov/2025/May/30/2003728741/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS.PDF` |
+| NSA, CSA "Immediate Actions to Push Toward Post-Quantum" (PP-26-4956) | Ver. 1.0, December 2026 | `web.archive.org/web/20261204023737/https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF` |
+| ONCD, NSA and CISA joint statement | Wayback capture `20261205200443` | nsa.gov article 4662453, via that capture |
+| CIRG statement on lattice research | Read December 2026 | `cirg.org/statements/1/` |
+| Cloudflare, "PQ is still safe" | Read December 2026 | `blog.cloudflare.com/pq-is-still-safe/` |
+| OpenAI and Anthropic joint statement | Read December 2026 | `openai.com/index/joint-statement-recent-advances-cryptography/` |
+| NIST CSRC: FIPS 205 (final, 13 August 2024); draft SP 800-230 (13 April 2026); HQC selection; FN-DSA status | Read December 2026 | `csrc.nist.gov` (the FIPS 206 addresses returned 404) |
+| NIST IR 8547 | Final, October 2026 | Fetched by REV72 |
+| FIPS 203, FIPS 204 | August 2024 | From REV72's memory; not read |
+
+**What the profile says** (FAQ v2.2, and unchanged in the December 2026
+advisory's appendix, which adds no algorithms and no dates): AES "Use
+256-bit keys for all classification levels."; "ML-KEM-1024 for all
+classification levels."; "ML-DSA-87 for all classification levels."; "Use
+SHA-384 or SHA-512 for all classification levels."
+
+**Timeline** (FAQ v2.2; these replace the 2022 advisory's dates that
+REV71 and REV72 recalled): "by January 1, 2027, CNSA 2.0 algorithms will be
+required in all new acquisitions for NSS"; "By December 31, 2030, all NSS
+equipment and services that cannot support CNSA 2.0 must be phased out";
+"By December 31, 2031, CNSA 2.0 algorithms are mandated for use".
+
+**Hybrids** (NSA): optional, and in the advisory only for TLS ("If needing
+a hybrid key exchange, configure according to IETF RFC 10024"); FAQ v2.2:
+NSA "will not require NSS developers to use hybrid certified products for
+security purposes".
+
+Overall, as ENG37 summarized it: the December 2026 documents add urgency,
+not requirements; the one new input for zid is algorithm replaceability.
