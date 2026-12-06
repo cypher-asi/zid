@@ -1,0 +1,56 @@
+# cargo-deny policy for zid. Run locally with `cargo deny --all-features check`.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+db-path = "~/.cargo/advisory-db"
+db-urls = ["https://github.com/rustsec/advisory-db"]
+# Version 2 denies every vulnerability, unmaintained and unsound advisory.
+# Yanked crates are denied too. Any ignore below must name the RUSTSEC id and
+# say why it does not affect zid.
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+# Every license in the current dependency tree. All are permissive and
+# compatible with zid's MIT license. Add to this list only after review.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+]
+
+[licenses.private]
+ignore = false
+
+[bans]
+# Duplicate versions are reported but do not fail CI. They are expected:
+# - RustCrypto is mid-migration. ml-dsa and ml-kem (pinned exactly in
+#   Cargo.toml) use rand_core 0.10, digest 0.11 and sha3 0.12. hkdf, sha2 and
+#   sha3 0.10 still use rand_core 0.6 and digest 0.10. That pulls in two of
+#   each of rand_core, getrandom, digest, crypto-common, cpufeatures, keccak
+#   and sha3.
+# - shamir-vault needs rand 0.8 (rand_core 0.6) and thiserror 1 (and so
+#   thiserror-impl 1).
+# zid cannot unify these from its own manifest. A skip list would churn with
+# every RustCrypto release, so this stays a warning instead.
+multiple-versions = "warn"
+wildcards = "deny"
+# The `zid = { path = "." }` dev-dependency (it turns on `testkit` for tests)
+# has no version requirement. Path dependencies are not wildcards from the
+# registry, so they are allowed; registry dependencies still need a version.
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
