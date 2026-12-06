@@ -1,17 +1,21 @@
 //! Invariants that zid 0.4.0 breaks, written the way they should pass.
 //!
-//! Each test is `#[ignore]`d with the Part 2 finding of
+//! Each test names the Part 2 finding of
 //! `docs/security-review-post-quantum.md` that it checks and the proposal in
-//! `docs/upstream-proposals.md` that fixes it. All of them fail today; run
-//! them with `cargo test --test properties -- --ignored`. When a fix lands,
-//! remove the `#[ignore]` of its test. Never
-//! change a test so that it passes against the broken behaviour (review
-//! decision 21: no test pins weak behaviour).
+//! `docs/upstream-proposals.md` that fixes it. A test whose fix has not
+//! landed yet is `#[ignore]`d and fails today; run those with
+//! `cargo test --test properties -- --ignored`. When a fix lands, remove the
+//! `#[ignore]` of its test. Never change a test so that it passes against
+//! the broken behaviour (review decision 21: no test pins weak behaviour).
+//!
+//! On since zid 0.5.0 (proposal 11, version 3 identifiers):
+//! `machine_did_covers_kem_key` (the DID part of code H1),
+//! `machine_did_differs_from_identity_did_of_same_key` (the DID half of
+//! code M2) and `certificate_authenticates_capabilities_and_epoch` (the rest
+//! of code H1: capabilities and epoch stay out of the DID and are
+//! authenticated by the identity-signed machine certificate).
 //!
 //! Not covered yet:
-//! - The rest of code H1. Capabilities and epoch stay out of the DID under
-//!   proposal 11 and are authenticated by an identity-signed machine-key
-//!   certificate, an API that does not exist yet. Add its test with it.
 //! - Proposal 12 adds the expected identity to `verify_shares`,
 //!   `sign_with_shares` and `derive_machine_keypair_from_shares`. Switching
 //!   on `recovery_never_yields_other_identity` means passing it there.
@@ -23,9 +27,9 @@ use proptest::sample::Index;
 use proptest::test_runner::TestCaseError;
 use zid::{
     derive_identity_signing_key, derive_machine_keypair, derive_machine_keypair_from_shares,
-    shamir_combine, sign_with_shares, verify_shares, IdentityId, IdentitySigningKey, MachineId,
-    MachineKeyCapabilities, MachineKeyPair, MachinePublicKey, NeuralKey, ShamirShare,
-    SigningContext,
+    shamir_combine, sign_with_shares, verify_shares, IdentityId, IdentitySigningKey,
+    MachineCertificate, MachineId, MachineKeyCapabilities, MachineKeyPair, MachinePublicKey,
+    NeuralKey, ShamirShare, SigningContext,
 };
 
 use crate::shamir::{layout, split, Layout};
@@ -112,10 +116,9 @@ proptest! {
     /// A machine's DID must cover its ML-KEM key: put another machine's
     /// ML-KEM key into a machine's encoding, and the result either fails to
     /// decode or has a different DID. The key is found by searching for its
-    /// bytes, so the test keeps working when the encoding changes.
+    /// bytes, so the test keeps working when the encoding changes. Fixed by
+    /// proposal 11 (code H1).
     #[test]
-    #[ignore = "code H1 (docs/security-review-post-quantum.md, Part 2): a machine DID \
-                covers only the ML-DSA key; fixed by proposal 11 (docs/upstream-proposals.md)"]
     fn machine_did_covers_kem_key(
         sign_seed in any::<[u8; 32]>(),
         (kem_seed, other_kem_seed) in distinct_pair(any::<[u8; 64]>()),
@@ -185,11 +188,9 @@ proptest! {
     /// have two different DIDs: the role is part of what a DID names.
     ///
     /// The signature half of code M2 is fixed by proposal 13 (signing
-    /// contexts, `tests/it/signatures.rs`); the DID half waits for the v3
-    /// fingerprint of proposal 11.
+    /// contexts, `tests/it/signatures.rs`); the DID half by the role byte in
+    /// the v3 fingerprint of proposal 11.
     #[test]
-    #[ignore = "code M2 (docs/security-review-post-quantum.md, Part 2): identity and machine \
-                DIDs do not bind the role; fixed by proposal 11 (docs/upstream-proposals.md)"]
     fn machine_did_differs_from_identity_did_of_same_key(
         sign_seed in any::<[u8; 32]>(),
         kem_seed in any::<[u8; 64]>(),
@@ -201,6 +202,59 @@ proptest! {
         // Precondition: both hold the same ML-DSA-87 key.
         prop_assert_eq!(machine.ml_dsa_bytes(), identity.ml_dsa_bytes());
         prop_assert_ne!(machine.did(), identity.did());
+    }
+
+    /// Capabilities and epoch are not in the machine's DID; a certificate
+    /// signed by the identity key authenticates them. A certificate whose
+    /// encoded capabilities or epoch were changed never verifies, and one
+    /// for another machine key never verifies for this one.
+    #[test]
+    fn certificate_authenticates_capabilities_and_epoch(
+        identity_seed in any::<[u8; 32]>(),
+        (sign_seed, other_sign_seed) in distinct_pair(any::<[u8; 32]>()),
+        kem_seed in any::<[u8; 64]>(),
+        (caps, other_caps) in distinct_pair(capabilities()),
+        (epoch, other_epoch) in distinct_pair(epoch()),
+        (identity, machine) in (id_bytes(), id_bytes()),
+    ) {
+        let identity_key = IdentitySigningKey::from_seed(&identity_seed);
+        let vk = identity_key.verifying_key();
+        let pair = MachineKeyPair::from_seeds(&sign_seed, &kem_seed, caps, epoch);
+        let pk = pair.public_key();
+        let cert = MachineCertificate::issue(
+            &identity_key,
+            IdentityId::new(identity),
+            &pk,
+            MachineId::new(machine),
+            pair.epoch(),
+            pair.capabilities(),
+        )
+        .map_err(fail)?;
+        prop_assert!(cert.verify(&vk, &pk).is_ok());
+        let bytes = cert.to_bytes();
+        let decoded = MachineCertificate::from_bytes(&bytes).map_err(fail)?;
+        prop_assert!(decoded.verify(&vk, &pk).is_ok());
+        prop_assert_eq!(decoded.capabilities(), caps);
+        prop_assert_eq!(decoded.epoch(), epoch);
+
+        // Where the epoch and capabilities sit in the encoding: found by
+        // searching for the signed identity and machine ids before them.
+        let ids = [&identity[..], &machine[..]].concat();
+        let at = position(&bytes, &ids)
+            .ok_or_else(|| TestCaseError::fail("ids not found in the certificate"))?
+            + ids.len();
+        let mut changed_epoch = bytes.clone();
+        changed_epoch[at..at + 8].copy_from_slice(&other_epoch.to_be_bytes());
+        let mut changed_caps = bytes.clone();
+        changed_caps[at + 8..at + 12].copy_from_slice(&other_caps.bits().to_be_bytes());
+        for changed in [changed_epoch, changed_caps] {
+            if let Ok(forged) = MachineCertificate::from_bytes(&changed) {
+                prop_assert!(forged.verify(&vk, &pk).is_err(), "a changed certificate verified");
+            }
+        }
+
+        let other = MachineKeyPair::from_seeds(&other_sign_seed, &kem_seed, caps, epoch);
+        prop_assert!(cert.verify(&vk, &other.public_key()).is_err());
     }
 }
 

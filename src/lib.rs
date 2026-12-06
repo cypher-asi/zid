@@ -4,8 +4,17 @@
 //! an ML-DSA-87 [`IdentitySigningKey`] per [`IdentityId`] and an ML-DSA-87 +
 //! ML-KEM-1024 [`MachineKeyPair`] per machine and epoch. Every encoded
 //! signature, key and encapsulation bundle carries an algorithm tag or
-//! version byte and is decoded strictly. Keys are named by `did:zid:` DIDs
-//! built from a SHA3-256 [`Fingerprint`].
+//! version byte and is decoded strictly.
+//!
+//! Keys are named by `did:zid:` DIDs built from a version 3 [`Fingerprint`]:
+//! a version byte, then SHA-384 over the key's role (identity or machine)
+//! and its public keys with their algorithm ids. A machine's DID covers both
+//! of its public keys; its capabilities and epoch, and the fact that it
+//! belongs to an identity, are stated by a [`MachineCertificate`] that the
+//! identity key signs. Version 2 DIDs and machine keys of zid 0.4.0 can
+//! still be read ([`Fingerprint::from_did`],
+//! [`IdentityVerifyingKey::fingerprint_v2`], [`MachinePublicKeyV1`]) until
+//! 0.6.0.
 //!
 //! Every signature is made and checked under a [`SigningContext`]
 //! (`zid:v3:<role>:<purpose>`), so it is bound to the role of its key and
@@ -26,11 +35,16 @@ pub(crate) mod ops;
 #[cfg(feature = "shamir")]
 pub(crate) mod sharing;
 pub mod types;
+pub(crate) mod wire;
 
 pub use error::CryptoError;
-pub use fingerprint::{Fingerprint, DID_PREFIX};
+pub use fingerprint::{Fingerprint, FingerprintVersion, DID_PREFIX, FINGERPRINT_VERSION};
 pub use keys::capabilities::MachineKeyCapabilities;
+pub use keys::certificate::{
+    MachineCertificate, MACHINE_CERTIFICATE_PURPOSE, MACHINE_CERTIFICATE_VERSION,
+};
 pub use keys::identity::{IdentitySigningKey, IdentityVerifyingKey};
+pub use keys::legacy::MachinePublicKeyV1;
 pub use keys::machine::{MachineKeyPair, MachinePublicKey, MACHINE_PUBLIC_KEY_VERSION};
 pub use keys::neural::NeuralKey;
 pub use ops::context::{
