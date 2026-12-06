@@ -4,7 +4,6 @@ use thiserror::Error;
 
 /// Errors that can occur during cryptographic operations.
 #[derive(Debug, Error)]
-#[non_exhaustive]
 pub enum CryptoError {
     /// HKDF expand produced an invalid output length.
     #[error("HKDF expand failed: output length invalid")]
@@ -21,70 +20,47 @@ pub enum CryptoError {
     #[error("signing failed")]
     SigningFailed,
 
-    /// Ed25519 signature did not verify.
-    #[error("Ed25519 signature verification failed")]
-    Ed25519VerifyFailed,
+    /// A signature did not verify.
+    #[error("signature verification failed")]
+    SignatureVerifyFailed,
 
-    /// ML-DSA-65 signature did not verify.
-    #[error("ML-DSA-65 signature verification failed")]
-    MlDsaVerifyFailed,
+    /// An algorithm identifier is not known to this crate.
+    #[error("unknown {kind} algorithm id {id}")]
+    UnknownAlgorithm {
+        /// What kind of algorithm or format the id names.
+        kind: &'static str,
+        /// The id that was found.
+        id: u8,
+    },
 
-    /// One or both components of a hybrid signature failed verification.
-    #[error("hybrid signature verification failed: {0}")]
-    HybridVerifyFailed(
-        /// Reason for failure.
-        &'static str,
-    ),
-
-    /// ML-KEM-768 decapsulation failed. No longer produced: ML-KEM uses
-    /// implicit rejection. Kept so existing matches still compile.
-    #[error("ML-KEM-768 decapsulation failed")]
-    MlKemDecapFailed,
-
-    /// X25519 Diffie-Hellman produced a degenerate all-zero shared secret.
-    #[error("X25519 key agreement produced all-zero shared secret")]
-    X25519ZeroSharedSecret,
-
-    /// A DID string could not be parsed or did not match the expected format.
-    #[error("invalid DID key: {0}")]
-    InvalidDid(
-        /// Detail message.
-        String,
-    ),
-
-    /// A key or signature buffer had an unexpected length.
-    #[error("invalid key length: expected {expected}, got {got}")]
-    InvalidKeyLength {
+    /// A buffer had an unexpected length.
+    #[error("invalid {what} length: expected {expected}, got {got}")]
+    InvalidLength {
+        /// What the buffer holds.
+        what: &'static str,
         /// Expected byte count.
         expected: usize,
         /// Actual byte count.
         got: usize,
     },
 
-    /// A ciphertext buffer had an unexpected length.
-    #[error("invalid ciphertext length: expected {expected}, got {got}")]
-    InvalidCiphertextLength {
-        /// Expected byte count.
-        expected: usize,
-        /// Actual byte count.
-        got: usize,
-    },
-
-    /// A buffer has the right length but is not a valid or canonical encoding.
+    /// A buffer has the right length but is not a valid encoding.
     #[error("invalid encoding: {0}")]
     InvalidEncoding(
         /// What failed to decode.
         &'static str,
     ),
 
-    /// An encoding carries a version byte this crate does not know.
-    #[error("unknown {what} version {version}")]
-    UnknownVersion {
-        /// What kind of encoding the version belongs to.
-        what: &'static str,
-        /// The version byte that was found.
-        version: u8,
-    },
+    /// A DID string could not be parsed or is not canonical.
+    #[error("invalid DID: {0}")]
+    InvalidDid(
+        /// Detail message.
+        String,
+    ),
+
+    /// A key's fingerprint does not match the expected DID or fingerprint.
+    #[error("fingerprint mismatch")]
+    FingerprintMismatch,
 
     /// Shamir secret splitting failed.
     #[error("Shamir split failed: {0}")]
@@ -106,8 +82,4 @@ pub enum CryptoError {
         /// Detail message.
         String,
     ),
-
-    /// NeuralKey commitment mismatch after Shamir reconstruction.
-    #[error("Neural Key commitment mismatch: reconstructed key does not match stored commitment")]
-    CommitmentMismatch,
 }

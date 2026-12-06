@@ -25,20 +25,6 @@ impl From<[u8; 16]> for IdentityId {
     }
 }
 
-#[cfg(feature = "uuid")]
-impl From<uuid::Uuid> for IdentityId {
-    fn from(uuid: uuid::Uuid) -> Self {
-        Self(*uuid.as_bytes())
-    }
-}
-
-#[cfg(feature = "uuid")]
-impl From<IdentityId> for uuid::Uuid {
-    fn from(id: IdentityId) -> Self {
-        uuid::Uuid::from_bytes(id.0)
-    }
-}
-
 /// 128-bit machine/device identifier.
 ///
 /// Prevents accidental parameter swapping with [`IdentityId`].
@@ -64,16 +50,17 @@ impl From<[u8; 16]> for MachineId {
     }
 }
 
-#[cfg(feature = "uuid")]
-impl From<uuid::Uuid> for MachineId {
-    fn from(uuid: uuid::Uuid) -> Self {
-        Self(*uuid.as_bytes())
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[cfg(feature = "uuid")]
-impl From<MachineId> for uuid::Uuid {
-    fn from(id: MachineId) -> Self {
-        uuid::Uuid::from_bytes(id.0)
+    #[test]
+    fn ids_round_trip_bytes() {
+        let id = IdentityId::new([7u8; 16]);
+        assert_eq!(id.as_bytes(), &[7u8; 16]);
+        assert_eq!(IdentityId::from([7u8; 16]), id);
+        let mid = MachineId::new([9u8; 16]);
+        assert_eq!(mid.as_bytes(), &[9u8; 16]);
+        assert_eq!(MachineId::from([9u8; 16]), mid);
     }
 }

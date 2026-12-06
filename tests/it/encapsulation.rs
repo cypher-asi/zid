@@ -1,84 +1,83 @@
-use zid::testkit::derive_machine_keypair_from_seed;
 use zid::{
-    CryptoError, EncapBundle, IdentityId, MachineId, MachineKeyCapabilities, MachineKeyPair,
+    CryptoError, EncapBundle, KemAlgorithm, MachineKeyCapabilities, MachineKeyPair,
+    ML_KEM_1024_CIPHERTEXT_LEN, ML_KEM_1024_ENCAPSULATION_KEY_LEN,
 };
 
-fn machine(seed: u8, id: u8) -> MachineKeyPair {
-    derive_machine_keypair_from_seed(
-        [seed; 32],
-        IdentityId::new([id; 16]),
-        MachineId::new([id; 16]),
-        1,
-        MachineKeyCapabilities::all(),
-    )
-    .unwrap()
+use crate::{fixed_neural_key, machine_keypair};
+
+#[test]
+fn encapsulate_decapsulate_round_trip() {
+    let kp = machine_keypair(&fixed_neural_key(), 0);
+    let pk = kp.public_key();
+    assert_eq!(pk.ml_kem_bytes().len(), ML_KEM_1024_ENCAPSULATION_KEY_LEN);
+
+    let (sender_secret, bundle) = pk.encapsulate().unwrap();
+    assert_eq!(bundle.algorithm(), KemAlgorithm::MlKem1024);
+    assert_eq!(bundle.ciphertext().len(), ML_KEM_1024_CIPHERTEXT_LEN);
+
+    let receiver_secret = kp.decapsulate(&bundle).unwrap();
+    assert_eq!(sender_secret.as_bytes(), receiver_secret.as_bytes());
 }
 
 #[test]
-fn encap_decap_round_trip() {
-    let (sender, recipient) = (machine(0xAA, 1), machine(0xBB, 2));
-    let (ss_sender, bundle) = recipient.public_key().encapsulate(&sender).unwrap();
-    let ss_recipient = recipient
-        .decapsulate(&bundle, &sender.public_key())
-        .unwrap();
-    assert_eq!(ss_sender.as_bytes(), ss_recipient.as_bytes());
+fn round_trip_through_wire_encoding() {
+    let kp = machine_keypair(&fixed_neural_key(), 0);
+    let (sender_secret, bundle) = kp.public_key().encapsulate().unwrap();
+    let decoded = EncapBundle::from_bytes(&bundle.to_bytes()).unwrap();
+    assert_eq!(decoded, bundle);
+    let receiver_secret = kp.decapsulate(&decoded).unwrap();
+    assert_eq!(sender_secret.as_bytes(), receiver_secret.as_bytes());
 }
 
 #[test]
 fn encapsulation_is_randomized() {
-    let (sender, recipient) = (machine(0xAA, 1), machine(0xBB, 2));
-    let pk = recipient.public_key();
-    let (a, bundle_a) = pk.encapsulate(&sender).unwrap();
-    let (b, bundle_b) = pk.encapsulate(&sender).unwrap();
-    assert_ne!(a.as_bytes(), b.as_bytes());
-    assert_ne!(bundle_a.mlkem_ciphertext, bundle_b.mlkem_ciphertext);
+    let pk = machine_keypair(&fixed_neural_key(), 0).public_key();
+    let (s1, b1) = pk.encapsulate().unwrap();
+    let (s2, b2) = pk.encapsulate().unwrap();
+    assert_ne!(b1, b2);
+    assert_ne!(s1.as_bytes(), s2.as_bytes());
 }
 
 #[test]
-fn bundle_bytes_round_trip() {
-    let (sender, recipient) = (machine(0xAA, 1), machine(0xBB, 2));
-    let (ss, bundle) = recipient.public_key().encapsulate(&sender).unwrap();
+fn wrong_keypair_gives_different_secret() {
+    let intended = machine_keypair(&fixed_neural_key(), 0);
+    let other = machine_keypair(&fixed_neural_key(), 1);
+    let unrelated =
+        MachineKeyPair::from_seeds(&[5u8; 32], &[6u8; 64], MachineKeyCapabilities::ENCRYPT, 0);
+    let (secret, bundle) = intended.public_key().encapsulate().unwrap();
+    for kp in [&other, &unrelated] {
+        let wrong = kp.decapsulate(&bundle).unwrap();
+        assert_ne!(secret.as_bytes(), wrong.as_bytes());
+    }
+}
+
+#[test]
+fn encap_bundle_decoding_is_strict() {
+    let kp = machine_keypair(&fixed_neural_key(), 0);
+    let (_, bundle) = kp.public_key().encapsulate().unwrap();
     let bytes = bundle.to_bytes();
-    assert_eq!(bytes.len(), EncapBundle::ENCODED_LEN);
-    let decoded = EncapBundle::from_bytes(&bytes).unwrap();
-    assert_eq!(decoded, bundle);
-    let recovered = recipient
-        .decapsulate(&decoded, &sender.public_key())
-        .unwrap();
-    assert_eq!(recovered.as_bytes(), ss.as_bytes());
-}
+    assert_eq!(bytes.len(), 1 + ML_KEM_1024_CIPHERTEXT_LEN);
+    assert_eq!(bytes[0], KemAlgorithm::MlKem1024.id());
 
-#[test]
-fn wrong_sender_or_recipient_gives_different_secret() {
-    let (sender, recipient, other) = (machine(0xAA, 1), machine(0xBB, 2), machine(0xCC, 3));
-    let (ss, bundle) = recipient.public_key().encapsulate(&sender).unwrap();
-    let wrong_sender = recipient.decapsulate(&bundle, &other.public_key()).unwrap();
-    assert_ne!(wrong_sender.as_bytes(), ss.as_bytes());
-    let wrong_recipient = other.decapsulate(&bundle, &sender.public_key()).unwrap();
-    assert_ne!(wrong_recipient.as_bytes(), ss.as_bytes());
-}
-
-#[test]
-fn tampered_ciphertext_gives_different_secret() {
-    let (sender, recipient) = (machine(0xAA, 1), machine(0xBB, 2));
-    let (ss, mut bundle) = recipient.public_key().encapsulate(&sender).unwrap();
-    bundle.mlkem_ciphertext[0] ^= 0x01;
-    let recovered = recipient
-        .decapsulate(&bundle, &sender.public_key())
-        .unwrap();
-    assert_ne!(recovered.as_bytes(), ss.as_bytes());
-}
-
-#[test]
-fn malformed_bundles_rejected() {
-    let (sender, recipient) = (machine(0xAA, 1), machine(0xBB, 2));
-    assert!(EncapBundle::from_bytes(&[0u8; 31]).is_err());
-    let short = EncapBundle {
-        x25519_public: [1; 32],
-        mlkem_ciphertext: vec![0; 10],
-    };
+    let mut wrong_tag = bytes.clone();
+    wrong_tag[0] = 9;
     assert!(matches!(
-        recipient.decapsulate(&short, &sender.public_key()),
-        Err(CryptoError::InvalidCiphertextLength { .. })
+        EncapBundle::from_bytes(&wrong_tag),
+        Err(CryptoError::UnknownAlgorithm { id: 9, .. })
+    ));
+    assert!(matches!(
+        EncapBundle::from_bytes(&bytes[..bytes.len() - 1]),
+        Err(CryptoError::InvalidLength { .. })
+    ));
+    let mut long = bytes.clone();
+    long.push(0);
+    assert!(matches!(
+        EncapBundle::from_bytes(&long),
+        Err(CryptoError::InvalidLength { .. })
+    ));
+    assert!(EncapBundle::from_bytes(&[]).is_err());
+    assert!(matches!(
+        EncapBundle::new(KemAlgorithm::MlKem1024, vec![0u8; 32]),
+        Err(CryptoError::InvalidLength { .. })
     ));
 }

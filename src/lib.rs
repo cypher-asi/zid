@@ -1,30 +1,39 @@
-#![doc = include_str!("../README.md")]
+//! Post-quantum-only identity keys.
+//!
+//! A 256-bit [`NeuralKey`] root secret deterministically derives (HKDF-SHA-512)
+//! an ML-DSA-87 [`IdentitySigningKey`] per [`IdentityId`] and an ML-DSA-87 +
+//! ML-KEM-1024 [`MachineKeyPair`] per machine and epoch. Every encoded
+//! signature, key and encapsulation bundle carries an algorithm tag or
+//! version byte and is decoded strictly. Keys are named by `did:zid:` DIDs
+//! built from a SHA3-256 [`Fingerprint`].
+//!
+//! With the `shamir` feature (default) the root secret can be split into
+//! threshold shares and used ephemerally to sign or derive machine keys.
+
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
-#![deny(rustdoc::broken_intra_doc_links)]
 
-#[cfg(feature = "did")]
-pub mod did;
 pub mod error;
+pub mod fingerprint;
 pub mod keys;
 pub(crate) mod ops;
 #[cfg(feature = "shamir")]
 pub(crate) mod sharing;
 pub mod types;
 
-#[cfg(feature = "did")]
-pub use did::{did_key_to_ed25519, ed25519_to_did_key, verify_did_ed25519};
 pub use error::CryptoError;
+pub use fingerprint::{Fingerprint, DID_PREFIX};
 pub use keys::capabilities::MachineKeyCapabilities;
-pub use keys::identity::{
-    IdentitySigningKey, IdentityVerifyingKey, IDENTITY_VERIFYING_KEY_VERSION,
-};
-pub use keys::machine::{
-    MachineKeyPair, MachinePublicKey, MACHINE_PUBLIC_KEY_VERSION, ML_KEM_768_ENCAPSULATION_KEY_LEN,
-};
+pub use keys::identity::{IdentitySigningKey, IdentityVerifyingKey};
+pub use keys::machine::{MachineKeyPair, MachinePublicKey, MACHINE_PUBLIC_KEY_VERSION};
 pub use keys::neural::NeuralKey;
-pub use ops::encapsulation::{EncapBundle, SharedSecret};
-pub use ops::signing::{HybridSignature, ML_DSA_65_VERIFYING_KEY_LEN};
+pub use ops::encapsulation::{
+    EncapBundle, KemAlgorithm, SharedSecret, ML_KEM_1024_CIPHERTEXT_LEN,
+    ML_KEM_1024_ENCAPSULATION_KEY_LEN,
+};
+pub use ops::signing::{
+    Signature, SignatureAlgorithm, ML_DSA_87_SIGNATURE_LEN, ML_DSA_87_VERIFYING_KEY_LEN,
+};
 #[cfg(feature = "shamir")]
 pub use sharing::shamir::{combine as shamir_combine, split as shamir_split, ShamirShare};
 #[cfg(feature = "shamir")]
@@ -34,7 +43,7 @@ pub use sharing::shares_api::{
 };
 pub use types::{IdentityId, MachineId};
 
-/// Derive an [`IdentitySigningKey`] from a NeuralKey and identity ID.
+/// Derive an [`IdentitySigningKey`] (ML-DSA-87) from a NeuralKey and identity ID.
 pub fn derive_identity_signing_key(
     nk: &NeuralKey,
     identity_id: IdentityId,
@@ -42,8 +51,8 @@ pub fn derive_identity_signing_key(
     ops::derivation::derive_identity_signing_key(nk, identity_id)
 }
 
-/// Derive a [`MachineKeyPair`] from a NeuralKey, identity/machine IDs, epoch,
-/// and capabilities.
+/// Derive a [`MachineKeyPair`] (ML-DSA-87 + ML-KEM-1024) from a NeuralKey,
+/// identity/machine IDs, epoch and capabilities.
 pub fn derive_machine_keypair(
     nk: &NeuralKey,
     identity_id: IdentityId,
@@ -57,8 +66,7 @@ pub fn derive_machine_keypair(
 /// Test-only helpers for deterministic key derivation from raw seeds.
 ///
 /// External crates enable via `zid = { ..., features = ["testkit"] }` in
-/// `[dev-dependencies]`. Never enable it in a shipped build: it lets any
-/// caller derive keys from a chosen seed.
+/// `[dev-dependencies]`. Never enable in a shipped build.
 #[cfg(feature = "testkit")]
 pub mod testkit {
     use crate::error::CryptoError;
@@ -77,7 +85,7 @@ pub mod testkit {
         crate::ops::derivation::derive_identity_signing_key(&nk, identity_id)
     }
 
-    /// Derive a machine keypair from a raw 32-byte seed (deterministic).
+    /// Derive a machine key pair from a raw 32-byte seed (deterministic).
     pub fn derive_machine_keypair_from_seed(
         seed: [u8; 32],
         identity_id: IdentityId,

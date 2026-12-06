@@ -1,22 +1,49 @@
-//! Hybrid key encapsulation: X25519 + ML-KEM-768.
+//! ML-KEM-1024 key encapsulation.
 //!
-//! Both classical (X25519) and post-quantum (ML-KEM-768) shared secrets are
-//! combined via HKDF to produce the final [`SharedSecret`]. The X25519 half
-//! is a static-static DH, so the recipient also needs the sender's public key.
-//!
-//! Wire layout of an [`EncapBundle`]: `x25519_public (32) || mlkem_ciphertext (1088)`.
+//! Wire layout of an [`EncapBundle`]: `alg_id (1) || ciphertext (1568)`.
 
-use ml_kem::{Decapsulate as _, MlKem768};
+use ml_kem::{Decapsulate, MlKem1024};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::error::CryptoError;
 use crate::keys::machine::{MachineKeyPair, MachinePublicKey};
-use crate::ops::derivation::hkdf_derive_32;
 
-/// ML-KEM-768 ciphertext length in bytes.
-const ML_KEM_768_CT_LEN: usize = 1_088;
+/// ML-KEM-1024 ciphertext length in bytes (FIPS 203).
+pub const ML_KEM_1024_CIPHERTEXT_LEN: usize = 1_568;
+/// ML-KEM-1024 encapsulation key length in bytes (FIPS 203).
+pub const ML_KEM_1024_ENCAPSULATION_KEY_LEN: usize = 1_568;
 
-/// Combined shared secret from hybrid X25519 + ML-KEM-768 key agreement.
+/// Key encapsulation algorithm identifier carried in every bundle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum KemAlgorithm {
+    /// ML-KEM-1024 (FIPS 203).
+    MlKem1024 = 1,
+}
+
+impl KemAlgorithm {
+    /// The one-byte wire identifier.
+    pub const fn id(self) -> u8 {
+        self as u8
+    }
+
+    /// Look up an algorithm by its wire identifier.
+    pub fn from_id(id: u8) -> Result<Self, CryptoError> {
+        match id {
+            1 => Ok(Self::MlKem1024),
+            _ => Err(CryptoError::UnknownAlgorithm { kind: "kem", id }),
+        }
+    }
+
+    /// Ciphertext length of this algorithm (without the tag byte).
+    pub const fn ciphertext_len(self) -> usize {
+        match self {
+            Self::MlKem1024 => ML_KEM_1024_CIPHERTEXT_LEN,
+        }
+    }
+}
+
+/// A 32-byte shared secret from key encapsulation. Zeroized on drop.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct SharedSecret([u8; 32]);
 
@@ -33,118 +60,109 @@ impl core::fmt::Debug for SharedSecret {
     }
 }
 
-/// Bundle produced by hybrid encapsulation: sender's X25519 public key
-/// and the ML-KEM-768 ciphertext.
+/// Output of encapsulation: the algorithm and its ciphertext.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncapBundle {
-    /// Sender's X25519 public key.
-    pub x25519_public: [u8; 32],
-    /// ML-KEM-768 ciphertext (1 088 bytes).
-    pub mlkem_ciphertext: Vec<u8>,
+    alg: KemAlgorithm,
+    ciphertext: Vec<u8>,
 }
 
 impl EncapBundle {
-    /// Length of the encoded bundle.
-    pub const ENCODED_LEN: usize = 32 + ML_KEM_768_CT_LEN;
+    /// Build a bundle, checking the ciphertext length for the algorithm.
+    pub fn new(alg: KemAlgorithm, ciphertext: Vec<u8>) -> Result<Self, CryptoError> {
+        if ciphertext.len() != alg.ciphertext_len() {
+            return Err(CryptoError::InvalidLength {
+                what: "KEM ciphertext",
+                expected: alg.ciphertext_len(),
+                got: ciphertext.len(),
+            });
+        }
+        Ok(Self { alg, ciphertext })
+    }
 
-    /// Serialize to bytes: x25519\_public (32) || mlkem\_ciphertext (1088).
+    /// The KEM algorithm.
+    pub fn algorithm(&self) -> KemAlgorithm {
+        self.alg
+    }
+
+    /// The raw ciphertext, without the algorithm tag.
+    pub fn ciphertext(&self) -> &[u8] {
+        &self.ciphertext
+    }
+
+    /// Encode as `alg_id || ciphertext`.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(32 + self.mlkem_ciphertext.len());
-        out.extend_from_slice(&self.x25519_public);
-        out.extend_from_slice(&self.mlkem_ciphertext);
+        let mut out = Vec::with_capacity(1 + self.ciphertext.len());
+        out.push(self.alg.id());
+        out.extend_from_slice(&self.ciphertext);
         out
     }
 
-    /// Deserialize from bytes. Strict: the input must be exactly
-    /// [`ENCODED_LEN`](Self::ENCODED_LEN) bytes.
+    /// Decode `alg_id || ciphertext` strictly (known tag, exact length).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
-        if bytes.len() != Self::ENCODED_LEN {
-            return Err(CryptoError::InvalidCiphertextLength {
-                expected: Self::ENCODED_LEN,
+        let (&tag, rest) = bytes.split_first().ok_or(CryptoError::InvalidLength {
+            what: "encapsulation bundle",
+            expected: 1 + ML_KEM_1024_CIPHERTEXT_LEN,
+            got: 0,
+        })?;
+        let alg = KemAlgorithm::from_id(tag)?;
+        if rest.len() != alg.ciphertext_len() {
+            return Err(CryptoError::InvalidLength {
+                what: "encapsulation bundle",
+                expected: 1 + alg.ciphertext_len(),
                 got: bytes.len(),
             });
         }
-        let (x_part, ct_part) = bytes.split_at(32);
-        let mut x25519_public = [0u8; 32];
-        x25519_public.copy_from_slice(x_part);
         Ok(Self {
-            x25519_public,
-            mlkem_ciphertext: ct_part.to_vec(),
+            alg,
+            ciphertext: rest.to_vec(),
         })
     }
 }
 
-impl MachinePublicKey {
-    /// Hybrid encapsulate to this public key using sender's key pair.
-    ///
-    /// Combines X25519 static DH and ML-KEM-768 encapsulation (OS randomness),
-    /// then derives a shared secret via HKDF over both shared secrets.
-    pub fn encapsulate(
-        &self,
-        sender: &MachineKeyPair,
-    ) -> Result<(SharedSecret, EncapBundle), CryptoError> {
-        let x25519_ss = sender.x25519_secret.diffie_hellman(&self.x25519_public);
-        let x25519_bytes = nonzero(x25519_ss.as_bytes())?;
+fn shared_secret(key: &mut ml_kem::SharedKey) -> SharedSecret {
+    let mut out = [0u8; 32];
+    out.copy_from_slice(key.as_slice());
+    key.zeroize();
+    SharedSecret(out)
+}
 
+impl MachinePublicKey {
+    /// Encapsulate a fresh shared secret to this key with OS randomness.
+    pub fn encapsulate(&self) -> Result<(SharedSecret, EncapBundle), CryptoError> {
         let mut m = Zeroizing::new([0u8; 32]);
         getrandom::fill(m.as_mut())
             .map_err(|e| CryptoError::RandomnessUnavailable(e.to_string()))?;
         let mut m_arr = ml_kem::B32::from(*m);
-        let (ct, mut mlkem_ss) = self.ml_kem_encap.encapsulate_deterministic(&m_arr);
+        let (ct, mut key) = self.ml_kem.encapsulate_deterministic(&m_arr);
         m_arr.zeroize();
-
-        let combined = combine_shared_secrets(x25519_bytes, mlkem_ss.as_slice());
-        mlkem_ss.zeroize();
-
-        let bundle = EncapBundle {
-            x25519_public: x25519_dalek::PublicKey::from(&sender.x25519_secret).to_bytes(),
-            mlkem_ciphertext: ct.to_vec(),
-        };
-        Ok((combined?, bundle))
+        let bundle = EncapBundle::new(KemAlgorithm::MlKem1024, ct.to_vec())?;
+        Ok((shared_secret(&mut key), bundle))
     }
 }
 
 impl MachineKeyPair {
-    /// Hybrid decapsulate using this key pair (recipient) and the sender's public key.
+    /// Decapsulate a bundle addressed to this key pair.
     ///
-    /// ML-KEM uses implicit rejection: a tampered ciphertext yields an
-    /// unrelated secret rather than an error.
-    pub fn decapsulate(
-        &self,
-        bundle: &EncapBundle,
-        sender_public: &MachinePublicKey,
-    ) -> Result<SharedSecret, CryptoError> {
-        let ct = ml_kem::Ciphertext::<MlKem768>::try_from(bundle.mlkem_ciphertext.as_slice())
-            .map_err(|_| CryptoError::InvalidCiphertextLength {
-                expected: ML_KEM_768_CT_LEN,
-                got: bundle.mlkem_ciphertext.len(),
-            })?;
-
-        let x25519_ss = self
-            .x25519_secret
-            .diffie_hellman(&sender_public.x25519_public);
-        let x25519_bytes = nonzero(x25519_ss.as_bytes())?;
-
-        let mut mlkem_ss = self.ml_kem_decap.decapsulate(&ct);
-        let combined = combine_shared_secrets(x25519_bytes, mlkem_ss.as_slice());
-        mlkem_ss.zeroize();
-        combined
+    /// ML-KEM uses implicit rejection: a ciphertext made for another key
+    /// yields an unrelated secret rather than an error.
+    pub fn decapsulate(&self, bundle: &EncapBundle) -> Result<SharedSecret, CryptoError> {
+        if bundle.alg != KemAlgorithm::MlKem1024 {
+            return Err(CryptoError::UnknownAlgorithm {
+                kind: "kem",
+                id: bundle.alg.id(),
+            });
+        }
+        let ct = ml_kem::Ciphertext::<MlKem1024>::try_from(bundle.ciphertext.as_slice()).map_err(
+            |_| CryptoError::InvalidLength {
+                what: "KEM ciphertext",
+                expected: ML_KEM_1024_CIPHERTEXT_LEN,
+                got: bundle.ciphertext.len(),
+            },
+        )?;
+        let mut key = self.ml_kem_decap.decapsulate(&ct);
+        Ok(shared_secret(&mut key))
     }
-}
-
-fn nonzero(x25519_ss: &[u8; 32]) -> Result<&[u8; 32], CryptoError> {
-    if x25519_ss.iter().all(|&b| b == 0) {
-        return Err(CryptoError::X25519ZeroSharedSecret);
-    }
-    Ok(x25519_ss)
-}
-
-fn combine_shared_secrets(x25519_ss: &[u8], mlkem_ss: &[u8]) -> Result<SharedSecret, CryptoError> {
-    let mut ikm = Zeroizing::new(Vec::with_capacity(x25519_ss.len() + mlkem_ss.len()));
-    ikm.extend_from_slice(x25519_ss);
-    ikm.extend_from_slice(mlkem_ss);
-    let okm = hkdf_derive_32(&ikm, b"zid:encap:v1")?;
-    Ok(SharedSecret(*okm))
 }
 
 #[cfg(test)]
@@ -152,21 +170,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bundle_decoding_is_strict() {
-        let bundle = EncapBundle {
-            x25519_public: [1u8; 32],
-            mlkem_ciphertext: vec![2u8; ML_KEM_768_CT_LEN],
-        };
-        let bytes = bundle.to_bytes();
-        assert_eq!(bytes.len(), EncapBundle::ENCODED_LEN);
-        assert_eq!(EncapBundle::from_bytes(&bytes).unwrap(), bundle);
-        assert!(EncapBundle::from_bytes(&bytes[..bytes.len() - 1]).is_err());
-        let mut long = bytes;
-        long.push(0);
-        assert!(matches!(
-            EncapBundle::from_bytes(&long),
-            Err(CryptoError::InvalidCiphertextLength { .. })
-        ));
+    fn bundle_round_trip_and_strictness() {
+        let b = EncapBundle::new(KemAlgorithm::MlKem1024, vec![3u8; 1568]).unwrap();
+        let bytes = b.to_bytes();
+        assert_eq!(bytes.len(), 1569);
+        assert_eq!(bytes[0], 1);
+        assert_eq!(EncapBundle::from_bytes(&bytes).unwrap(), b);
+        assert!(EncapBundle::from_bytes(&bytes[..1568]).is_err());
+        assert!(EncapBundle::from_bytes(&[]).is_err());
+        let mut bad = bytes.clone();
+        bad[0] = 2;
+        assert!(EncapBundle::from_bytes(&bad).is_err());
+        assert!(EncapBundle::new(KemAlgorithm::MlKem1024, vec![0u8; 10]).is_err());
     }
 
     #[test]

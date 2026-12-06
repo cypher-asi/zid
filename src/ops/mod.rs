@@ -1,5 +1,5 @@
-//! Cryptographic operations: derivation, signing, and encapsulation.
+//! Cryptographic operations: derivation, signing and encapsulation.
 
-pub(crate) mod derivation;
+pub mod derivation;
 pub mod encapsulation;
 pub mod signing;

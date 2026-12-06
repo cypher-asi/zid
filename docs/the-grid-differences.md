@@ -1,75 +1,120 @@
 # zid and the-grid
 
-zid was extracted from the-grid on 2026-02-26 (grid commit `21a3f9c`). The
-grid then used this repo, first by sibling path and later as a git dependency
-pinned to `346a9f4` (grid `f158bc8`). In PQ hardening phase 3 (grid commits
-`e908e78`, `42336fa` and `98a0dee`, 2026-12-06) the grid vendored zid back in as
-`crates/zid`: a **post-quantum-only fork** that also calls itself zid 0.3.0.
-The grid's plan (`docs/security/pq-hardening-plan.md`, "Phase 3 decisions")
-records that upstream zid is left untouched on purpose, because other users
-depend on the hybrid crate.
+From 0.4.0 this crate **tracks the-grid's ZID**: the post-quantum-only fork
+in the-grid's `crates/zid`. This document records which grid commit it
+matches, what is this repo's own, what stays in the-grid, how to re-sync,
+and problems found in the-grid that should be fixed there first.
 
-The only grid branch with unlanded zid changes,
-`aura/pq-phase-3-identity-crypto-4b9c4426`, is an earlier draft of the same
-fork, and master replaced it.
+## History
 
-This document was written for zid 0.3.0 against the-grid master `2c7150f`.
+- 2026-02-26: zid was extracted from the-grid (grid commit `21a3f9c`) as a
+  hybrid crate (Ed25519 + ML-DSA-65, X25519 + ML-KEM-768, zero-id
+  derivation). The grid used it as a git dependency pinned to `346a9f4`.
+- 2026-12-06: in PQ hardening phase 3 (grid `e908e78`, `42336fa`,
+  `98a0dee`) the grid vendored zid back as `crates/zid`, a PQ-only fork that
+  also called itself 0.3.0. This repo then released its own hybrid 0.3.0
+  with only the algorithm-independent hardening, checked against grid
+  `2c7150f`.
+- 2026-12-06: the user decided zid should follow the grid's fork. 0.4.0
+  replaces the hybrid crate with it. Zero-id compatibility is dropped on
+  purpose (see `CHANGELOG.md`).
 
-## Differences
+## Matched commit
 
-| Area | the-grid `crates/zid` 0.3.0 | this crate 0.3.0 |
-| --- | --- | --- |
-| Signatures | ML-DSA-87 only | Ed25519 + ML-DSA-65, both must verify |
-| Key agreement | ML-KEM-1024 only, anonymous (`encapsulate()` takes no sender) | X25519 static DH + ML-KEM-768, HKDF-combined, sender-authenticated |
-| Derivation | HKDF-SHA-512, `zid:v2:*` labels, 64-byte ML-KEM seed | HKDF-SHA256, zero-id `cypher:*:v1` labels (unchanged since 0.2) |
-| Signature wire format | `alg_id ‖ sig` (4628 B) | `ed25519 ‖ ml_dsa` (3373 B) |
-| Public key encodings | identity `alg_id ‖ vk`; machine `version ‖ dsa ‖ kem ‖ caps ‖ epoch` | identity `version ‖ ed25519 ‖ dsa`; machine `version ‖ ed25519 ‖ x25519 ‖ dsa ‖ kem ‖ caps ‖ epoch` |
-| DIDs | `did:zid:` base58 SHA3-256 fingerprint (`Fingerprint`) | `did:key` Ed25519, plus `verify_did_ed25519` |
-| Features | `serde`, `shamir`, `testkit` | `serde`, `did`, `shamir`, `commitment`, `uuid`, `server`, `testkit` |
-| Extras | none | BLAKE3 NeuralKey commitment, `uuid` conversions, `MachineKeyPair::ed25519_signing_key` |
-| Shared hardening | ml-dsa `=0.1.2`, ml-kem `=0.3.4`, hedged signing, OS-RNG `NeuralKey::generate()`, zeroization, strict decoders, serde ids | same, ported in 0.3.0 |
-| MSRV | 1.87 | 1.87 |
-
-## Ported from the-grid
-
-- ml-dsa `=0.1.2` (RUSTSEC-2025-0144 fix) and ml-kem `=0.3.4`, with
-  `getrandom` 0.4 for OS randomness.
-- Hedged ML-DSA signing with an empty context; `sign` returns `Result`.
-- `NeuralKey::generate()` from the OS RNG with entropy validation and retry;
-  `to_bytes` returns `Zeroizing`.
-- Zeroization of the seeds, HKDF output, KEM secrets, Shamir shares and
-  recovered secret that zid holds (not `shamir-vault`'s internal buffers);
-  borrowed seeds in `from_seeds`.
-- Strict decoding: exact lengths, canonical keys, unknown capability bits
-  rejected, Shamir index 0 and empty data rejected.
-- Versioned `to_bytes`/`from_bytes` for verifying and machine public keys
-  (same approach as the grid, with hybrid layouts).
-- New error variants, serde for `IdentityId`/`MachineId`, `Hash` on
-  capabilities, table-driven `to_string_vec`, `Debug` on identity bundles,
-  the `testkit` warning.
-- Test layout: one integration test binary under `tests/it/`.
-
-## Left in the-grid (grid-specific)
-
-| Change | Why it stays there |
+| | |
 | --- | --- |
-| Removing Ed25519 and X25519; ML-DSA-87 and ML-KEM-1024 | The grid's PQ-only policy. This crate is hybrid by design. |
-| HKDF-SHA-512 and `zid:v2:*` labels | Changes every derived key and breaks zero-id compatibility. The grid chose a clean break; this crate must not. |
-| Tagged `Signature` / `EncapBundle` and anonymous KEM | Different wire format; would break existing users. |
-| `did:zid` and `Fingerprint` (SHA3-256); dropping `did:key`, `verify_did_ed25519` and `ed25519_signing_key` | Tied to the PQ-only identity model and grid ZID records. |
-| Dropping the `did`, `commitment`, `uuid` and `server` features | Used by zero-auth and other dependents. |
-| `grid-programs/zid`, `grid-crypto` key envelopes, `zode-bin` vault, workspace wiring | Grid application code that wraps zid. |
+| the-grid commit | `ce78353d4f9cfbd8571f411b6209154c270d4091` (master, 2026-12-06) |
+| Last change to `crates/zid` | `42336fa` (`crates/zid` is identical at `2c7150f` and `ce78353`) |
+| Unmerged ZID work | None: the grid remote has only `master`, all PRs (1 to 12) are merged, and the old draft branch `aura/pq-phase-3-identity-crypto-4b9c4426` is gone |
+
+`src/` and `tests/` here are byte-identical to `crates/zid/src` and
+`crates/zid/tests` at that commit.
+
+## What differs from the grid's crate
+
+| File | Here | the-grid |
+| --- | --- | --- |
+| `Cargo.toml` | Grid manifest with `version = "0.4.0"` and an empty `[workspace]` table | `version = "0.3.0"`, a member of the grid workspace |
+| `Cargo.lock` | This crate's own lock file | The grid workspace's lock file |
+| `README.md` | Full README with layouts, examples (checked to compile) and this tracking note | Short crate README |
+| `CHANGELOG.md`, `docs/`, `.gitignore`, `.cursor/` | This repo only | Not present |
+
+Why the version differs: this repo already released a hybrid 0.3.0, which
+is a different API with different keys. Publishing the grid's crate as
+0.3.0 again would give one version two meanings, so it is 0.4.0 here. If
+the grid's crate moves past 0.4.0, match its version on the next sync.
+
+## Left in the-grid
+
+These use zid but are grid application code, so they are not part of this
+crate:
+
+| Code in the-grid | What it is |
+| --- | --- |
+| `crates/grid-programs/zid` | ZID descriptors and messages (`ZidDescriptor`, `ZidMessage`) |
+| `crates/grid-crypto` key envelopes | ML-KEM-1024 + HKDF-SHA-512 + XChaCha20-Poly1305 sector key envelopes, signed with ML-DSA-87 |
+| `crates/zode-bin/src/vault/` | Vault v2: Argon2id-encrypted root key, Shamir shares only on export, keygen on large-stack threads |
+| `crates/grid-programs/interlink` channel keys, `zode-bin` `interlink_auth` | Channel key distribution and authentication built on `Fingerprint` and machine keys |
+| Sector writer signatures and channel modes (`grid-sdk`, `zode`) | Append authentication with ML-DSA-87 |
+| `docs/spec/v0.3.0/z2z.md` | z2z wire protocol spec; uses `did:zid` fingerprints |
+| `deny.toml`, workspace wiring | Grid build configuration |
+
+## How to re-sync
+
+```sh
+# the-grid, read-only
+git clone https://github.com/cypher-asi/the-grid.git /tmp/the-grid
+cd /tmp/the-grid && git log --oneline -- crates/zid   # anything after 42336fa?
+
+# copy the crate's sources over this repo's
+rm -rf src tests
+git -C /tmp/the-grid archive master crates/zid | tar -x -C /tmp
+cp -r /tmp/crates/zid/src /tmp/crates/zid/tests .
+diff /tmp/crates/zid/Cargo.toml Cargo.toml   # expect only version and [workspace]
+
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-features
+```
+
+Then update the matched commit here, the README and `CHANGELOG.md`, and
+check the grid's unmerged branches (`git ls-remote`) for newer ZID work.
+
+## Findings in the-grid
+
+These were found during the 0.4.0 sync. They are not fixed here, so that
+`src/` and `tests/` stay identical to the grid's. Fix them in the-grid's
+`crates/zid` and sync again.
+
+- **No known-answer vectors.** No test pins derived keys, fingerprints,
+  DIDs or encodings to fixed bytes. A change to a derivation label, the
+  HKDF hash or a seed length would pass every test while silently changing
+  every user's keys. Add vectors for a fixed NeuralKey (identity vk
+  fingerprint, machine public key hash, DID).
+- **Version clash.** The grid's crate is 0.3.0, the same number as this
+  repo's different hybrid 0.3.0. Bump it to 0.4.0.
+- **`CryptoError` is not `#[non_exhaustive]`.** Every new error variant is a
+  breaking change for downstream `match`es.
+- **`MachinePublicKey::signing_key()`** returns an `IdentityVerifyingKey`.
+  The name suggests a secret key. `verifying_key()` would be clearer.
+- **The crate README example is not compiled.** The crate has no doctests.
+  This repo's README examples were checked once by hand. Including the
+  README as crate docs (`#![doc = include_str!("../README.md")]`) would test
+  them.
+- **Two `rand_core` versions.** ml-dsa and ml-kem use rand_core 0.10, and the
+  Shamir API takes a rand 0.8 (rand_core 0.6) RNG because `shamir-vault`
+  needs it. Minor, but callers need both `rand` and `getrandom` stacks.
 
 ## Decisions
 
-- zid stays hybrid and zero-id compatible; the grid's fork is a separate
-  crate. Renaming the fork (for example `zid-pq`) would avoid two different
-  crates both being "zid 0.3.0".
-- Where the generic hardening changed the API, this crate took the grid's
-  option and released it as 0.3.0 (see `CHANGELOG.md`).
-- ml-kem moved to `=0.3.4` together with ml-dsa so the crate has one
-  RustCrypto stack and the grid's tested pins.
-- RUSTSEC-2026-0620 (curve25519-dalek, AVX-512 backend only) is documented,
-  not fixed: the fix needs curve25519-dalek 5.1 and a major ed25519-dalek
-  upgrade.
-- The empty `server` feature is kept so that dependents enabling it still build.
+- zid follows the grid's PQ-only fork. The hybrid crate and zero-id
+  compatibility end with 0.3.0. Users who need hybrid keys stay on 0.3.
+- `src/` and `tests/` are copied unchanged, including the crate-level docs,
+  so a later sync is a plain `diff -r`. This repo's additions live only in
+  the README, CHANGELOG, `docs/`, `Cargo.lock` and the two `Cargo.toml`
+  lines.
+- The version is 0.4.0, not the grid's 0.3.0 (see above).
+- The empty `[workspace]` table is kept so the crate builds when checked out
+  inside another Cargo workspace.
+- Problems in the grid's code are recorded above and fixed in the-grid
+  first, not patched here.

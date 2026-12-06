@@ -1,164 +1,187 @@
-//! Hybrid signature type and signing/verification helpers.
+//! Tagged ML-DSA-87 signatures and the signing / verification helpers.
 //!
-//! Every signature produced by this crate contains both an Ed25519 and an
-//! ML-DSA-65 component. Both must verify for the signature to be accepted.
-//!
-//! Wire layout of a [`HybridSignature`]: `ed25519 (64) || ml_dsa (3309)`.
+//! Wire layout of a [`Signature`]: `alg_id (1) || signature (4627)`.
 
-use ml_dsa::MlDsa65;
+use ml_dsa::MlDsa87;
 
 use crate::error::CryptoError;
 
-/// ML-DSA-65 encoded verifying key length in bytes (FIPS 204).
-pub const ML_DSA_65_VERIFYING_KEY_LEN: usize = 1_952;
+/// ML-DSA-87 signature length in bytes (FIPS 204).
+pub const ML_DSA_87_SIGNATURE_LEN: usize = 4_627;
+/// ML-DSA-87 encoded verifying key length in bytes (FIPS 204).
+pub const ML_DSA_87_VERIFYING_KEY_LEN: usize = 2_592;
 
-/// PQ-Hybrid signature: always contains both Ed25519 and ML-DSA-65 components.
-/// Both must verify for the signature to be considered valid.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct HybridSignature {
-    /// Ed25519 signature bytes.
-    #[cfg_attr(feature = "serde", serde(with = "serde_bytes"))]
-    pub ed25519: [u8; 64],
-    /// ML-DSA-65 signature bytes (fixed 3 309 bytes per FIPS 204).
-    #[cfg_attr(feature = "serde", serde(with = "serde_bytes"))]
-    pub ml_dsa: [u8; 3_309],
+/// Signature algorithm identifier carried in every encoded signature and key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum SignatureAlgorithm {
+    /// ML-DSA-87 (FIPS 204), hedged signing, empty context.
+    MlDsa87 = 1,
 }
 
-impl HybridSignature {
-    /// Length of the Ed25519 component.
-    pub const ED25519_LEN: usize = 64;
-    /// Length of the ML-DSA-65 component.
-    pub const ML_DSA_65_LEN: usize = 3_309;
-    /// Length of the encoded signature.
-    pub const ENCODED_LEN: usize = Self::ED25519_LEN + Self::ML_DSA_65_LEN;
+impl SignatureAlgorithm {
+    /// The one-byte wire identifier.
+    pub const fn id(self) -> u8 {
+        self as u8
+    }
 
-    /// Serialize to bytes: ed25519 (64) || ml\_dsa (3309).
+    /// Look up an algorithm by its wire identifier.
+    pub fn from_id(id: u8) -> Result<Self, CryptoError> {
+        match id {
+            1 => Ok(Self::MlDsa87),
+            _ => Err(CryptoError::UnknownAlgorithm {
+                kind: "signature",
+                id,
+            }),
+        }
+    }
+
+    /// Length of a signature of this algorithm (without the tag byte).
+    pub const fn signature_len(self) -> usize {
+        match self {
+            Self::MlDsa87 => ML_DSA_87_SIGNATURE_LEN,
+        }
+    }
+
+    /// Length of an encoded verifying key of this algorithm (without the tag byte).
+    pub const fn verifying_key_len(self) -> usize {
+        match self {
+            Self::MlDsa87 => ML_DSA_87_VERIFYING_KEY_LEN,
+        }
+    }
+}
+
+/// An algorithm-tagged signature.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Signature {
+    alg: SignatureAlgorithm,
+    bytes: Vec<u8>,
+}
+
+impl Signature {
+    /// The signature algorithm.
+    pub fn algorithm(&self) -> SignatureAlgorithm {
+        self.alg
+    }
+
+    /// The raw signature bytes, without the algorithm tag.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Encode as `alg_id || signature`.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(Self::ENCODED_LEN);
-        out.extend_from_slice(&self.ed25519);
-        out.extend_from_slice(&self.ml_dsa);
+        let mut out = Vec::with_capacity(1 + self.bytes.len());
+        out.push(self.alg.id());
+        out.extend_from_slice(&self.bytes);
         out
     }
 
-    /// Deserialize from bytes: ed25519 (64) || ml\_dsa (3309).
-    ///
-    /// Strict: the input must be exactly [`ENCODED_LEN`](Self::ENCODED_LEN)
-    /// bytes and the ML-DSA-65 component must be a well-formed encoding.
+    /// Decode `alg_id || signature` strictly: known tag, exact length and a
+    /// well-formed ML-DSA encoding.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
-        if bytes.len() != Self::ENCODED_LEN {
-            return Err(CryptoError::InvalidKeyLength {
-                expected: Self::ENCODED_LEN,
+        let (&tag, rest) = bytes.split_first().ok_or(CryptoError::InvalidLength {
+            what: "signature",
+            expected: 1 + ML_DSA_87_SIGNATURE_LEN,
+            got: 0,
+        })?;
+        let alg = SignatureAlgorithm::from_id(tag)?;
+        if rest.len() != alg.signature_len() {
+            return Err(CryptoError::InvalidLength {
+                what: "signature",
+                expected: 1 + alg.signature_len(),
                 got: bytes.len(),
             });
         }
-        let (ed_part, pq_part) = bytes.split_at(Self::ED25519_LEN);
-        let ed25519: [u8; 64] = fixed(ed_part)?;
-        let ml_dsa: [u8; 3_309] = fixed(pq_part)?;
-        decode_ml_dsa65(&ml_dsa).ok_or(CryptoError::InvalidEncoding("ML-DSA-65 signature"))?;
-        Ok(Self { ed25519, ml_dsa })
+        decode_ml_dsa87(rest).ok_or(CryptoError::InvalidEncoding("ML-DSA-87 signature"))?;
+        Ok(Self {
+            alg,
+            bytes: rest.to_vec(),
+        })
     }
 }
 
-/// Copy a slice into a fixed-size array, reporting a length error otherwise.
-pub(crate) fn fixed<const N: usize>(bytes: &[u8]) -> Result<[u8; N], CryptoError> {
-    bytes.try_into().map_err(|_| CryptoError::InvalidKeyLength {
-        expected: N,
-        got: bytes.len(),
-    })
+impl core::fmt::Debug for Signature {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Signature")
+            .field("alg", &self.alg)
+            .field("len", &self.bytes.len())
+            .finish()
+    }
 }
 
-fn decode_ml_dsa65(bytes: &[u8]) -> Option<ml_dsa::Signature<MlDsa65>> {
-    ml_dsa::Signature::<MlDsa65>::try_from(bytes).ok()
+#[cfg(feature = "serde")]
+impl serde::Serialize for Signature {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde_bytes::Bytes::new(&self.to_bytes()).serialize(serializer)
+    }
 }
 
-/// Produce a PQ-Hybrid signature (Ed25519 + ML-DSA-65) over `msg`.
-///
-/// The ML-DSA-65 half is hedged (randomized with OS randomness, FIPS 204
-/// default) with an empty context; the Ed25519 half is deterministic.
-pub(crate) fn hybrid_sign(
-    ed_key: &ed25519_dalek::SigningKey,
-    pq_key: &ml_dsa::SigningKey<MlDsa65>,
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Signature {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let buf = serde_bytes::ByteBuf::deserialize(deserializer)?;
+        Self::from_bytes(&buf).map_err(serde::de::Error::custom)
+    }
+}
+
+fn decode_ml_dsa87(bytes: &[u8]) -> Option<ml_dsa::Signature<MlDsa87>> {
+    ml_dsa::Signature::<MlDsa87>::try_from(bytes).ok()
+}
+
+/// Hedged (randomized) ML-DSA-87 signing with OS randomness and an empty context.
+pub(crate) fn sign_ml_dsa87(
+    key: &ml_dsa::SigningKey<MlDsa87>,
     msg: &[u8],
-) -> Result<HybridSignature, CryptoError> {
-    use ed25519_dalek::Signer as _;
-
-    let pq_sig = pq_key
+) -> Result<Signature, CryptoError> {
+    let mut rng = getrandom::SysRng;
+    let sig = key
         .expanded_key()
-        .sign_randomized(msg, &[], &mut getrandom::SysRng)
+        .sign_randomized(msg, &[], &mut rng)
         .map_err(|_| CryptoError::SigningFailed)?;
-    let ml_dsa = fixed(pq_sig.encode().as_slice()).map_err(|_| CryptoError::SigningFailed)?;
-
-    Ok(HybridSignature {
-        ed25519: ed_key.sign(msg).to_bytes(),
-        ml_dsa,
+    Ok(Signature {
+        alg: SignatureAlgorithm::MlDsa87,
+        bytes: sig.encode().to_vec(),
     })
 }
 
-/// Verify a PQ-Hybrid signature: both Ed25519 and ML-DSA-65 must pass.
-pub(crate) fn hybrid_verify(
-    ed_key: &ed25519_dalek::VerifyingKey,
-    pq_key: &ml_dsa::VerifyingKey<MlDsa65>,
+/// Verify an ML-DSA-87 signature (empty context).
+pub(crate) fn verify_ml_dsa87(
+    key: &ml_dsa::VerifyingKey<MlDsa87>,
     msg: &[u8],
-    sig: &HybridSignature,
+    sig: &Signature,
 ) -> Result<(), CryptoError> {
-    use ed25519_dalek::Verifier as _;
-
-    let ed_sig = ed25519_dalek::Signature::from_bytes(&sig.ed25519);
-    ed_key
-        .verify(msg, &ed_sig)
-        .map_err(|_| CryptoError::Ed25519VerifyFailed)?;
-
-    let pq_sig = decode_ml_dsa65(&sig.ml_dsa).ok_or(CryptoError::MlDsaVerifyFailed)?;
-    if pq_key.verify_with_context(msg, &[], &pq_sig) {
+    if sig.alg != SignatureAlgorithm::MlDsa87 {
+        return Err(CryptoError::SignatureVerifyFailed);
+    }
+    let decoded = decode_ml_dsa87(&sig.bytes).ok_or(CryptoError::SignatureVerifyFailed)?;
+    if key.verify_with_context(msg, &[], &decoded) {
         Ok(())
     } else {
-        Err(CryptoError::MlDsaVerifyFailed)
+        Err(CryptoError::SignatureVerifyFailed)
     }
 }
 
-/// Build an ML-DSA-65 signing key from a 32-byte seed (FIPS 204
-/// `KeyGen_internal`), zeroizing the intermediate copy.
-pub(crate) fn ml_dsa65_from_seed(seed: &[u8; 32]) -> ml_dsa::SigningKey<MlDsa65> {
-    use zeroize::Zeroize as _;
-
-    let mut xi = ml_dsa::B32::from(*seed);
-    let key = ml_dsa::SigningKey::<MlDsa65>::from_seed(&xi);
-    xi.zeroize();
-    key
-}
-
-/// Encode an ML-DSA-65 verifying key (1952 bytes).
-pub(crate) fn encode_ml_dsa65_vk(key: &ml_dsa::VerifyingKey<MlDsa65>) -> Vec<u8> {
+/// Encode an ML-DSA-87 verifying key (2592 bytes, no tag).
+pub(crate) fn encode_ml_dsa87_vk(key: &ml_dsa::VerifyingKey<MlDsa87>) -> Vec<u8> {
     key.encode().to_vec()
 }
 
-/// Decode an ML-DSA-65 verifying key (1952 bytes). The re-encode check
-/// cannot fail with ML-DSA-65's packing; it guards future parameter sets.
-pub(crate) fn decode_ml_dsa65_vk(
+/// Decode an ML-DSA-87 verifying key (2592 bytes, no tag), checking that the
+/// encoding is canonical.
+pub(crate) fn decode_ml_dsa87_vk(
     bytes: &[u8],
-) -> Result<ml_dsa::VerifyingKey<MlDsa65>, CryptoError> {
-    let enc = ml_dsa::EncodedVerifyingKey::<MlDsa65>::try_from(bytes).map_err(|_| {
-        CryptoError::InvalidKeyLength {
-            expected: ML_DSA_65_VERIFYING_KEY_LEN,
+) -> Result<ml_dsa::VerifyingKey<MlDsa87>, CryptoError> {
+    let enc = ml_dsa::EncodedVerifyingKey::<MlDsa87>::try_from(bytes).map_err(|_| {
+        CryptoError::InvalidLength {
+            what: "ML-DSA-87 verifying key",
+            expected: ML_DSA_87_VERIFYING_KEY_LEN,
             got: bytes.len(),
         }
     })?;
-    let key = ml_dsa::VerifyingKey::<MlDsa65>::decode(&enc);
+    let key = ml_dsa::VerifyingKey::<MlDsa87>::decode(&enc);
     if key.encode().as_slice() != bytes {
-        return Err(CryptoError::InvalidEncoding("ML-DSA-65 verifying key"));
-    }
-    Ok(key)
-}
-
-/// Decode an Ed25519 verifying key, rejecting invalid, non-canonical and
-/// small-order points.
-pub(crate) fn decode_ed25519_vk(bytes: &[u8]) -> Result<ed25519_dalek::VerifyingKey, CryptoError> {
-    let raw: [u8; 32] = fixed(bytes)?;
-    let key = ed25519_dalek::VerifyingKey::from_bytes(&raw)
-        .map_err(|_| CryptoError::InvalidEncoding("Ed25519 verifying key"))?;
-    if key.is_weak() || key.to_edwards().compress().to_bytes() != raw {
-        return Err(CryptoError::InvalidEncoding("Ed25519 verifying key"));
+        return Err(CryptoError::InvalidEncoding("ML-DSA-87 verifying key"));
     }
     Ok(key)
 }
@@ -167,81 +190,36 @@ pub(crate) fn decode_ed25519_vk(bytes: &[u8]) -> Result<ed25519_dalek::Verifying
 mod tests {
     use super::*;
 
-    fn real_signature() -> HybridSignature {
-        let ed = ed25519_dalek::SigningKey::from_bytes(&[5u8; 32]);
-        let pq = ml_dsa65_from_seed(&[6u8; 32]);
-        hybrid_sign(&ed, &pq, b"msg").unwrap()
+    #[test]
+    fn algorithm_ids() {
+        assert_eq!(SignatureAlgorithm::MlDsa87.id(), 1);
+        assert_eq!(
+            SignatureAlgorithm::from_id(1).unwrap(),
+            SignatureAlgorithm::MlDsa87
+        );
+        assert!(SignatureAlgorithm::from_id(0).is_err());
+        assert!(SignatureAlgorithm::from_id(2).is_err());
     }
 
     #[test]
-    fn to_bytes_length_and_round_trip() {
-        let sig = real_signature();
-        let bytes = sig.to_bytes();
-        assert_eq!(bytes.len(), HybridSignature::ENCODED_LEN);
-        assert_eq!(HybridSignature::from_bytes(&bytes).unwrap(), sig);
-    }
-
-    #[test]
-    fn from_bytes_rejects_wrong_lengths() {
-        let bytes = real_signature().to_bytes();
-        for len in [0, 100, HybridSignature::ENCODED_LEN - 1] {
-            assert!(matches!(
-                HybridSignature::from_bytes(&bytes[..len]),
-                Err(CryptoError::InvalidKeyLength { .. })
-            ));
-        }
-        let mut long = bytes.clone();
-        long.push(0);
+    fn from_bytes_rejects_empty_and_wrong_length() {
+        assert!(Signature::from_bytes(&[]).is_err());
+        let mut buf = vec![1u8; 1 + ML_DSA_87_SIGNATURE_LEN - 1];
         assert!(matches!(
-            HybridSignature::from_bytes(&long),
-            Err(CryptoError::InvalidKeyLength { .. })
+            Signature::from_bytes(&buf),
+            Err(CryptoError::InvalidLength { .. })
         ));
+        buf.extend_from_slice(&[0, 0]);
+        assert!(Signature::from_bytes(&buf).is_err());
     }
 
     #[test]
-    fn from_bytes_rejects_malformed_ml_dsa() {
-        // An all-0xFF hint section is not a valid ML-DSA-65 encoding.
-        let mut bytes = real_signature().to_bytes();
-        let len = bytes.len();
-        bytes[len - 100..].fill(0xFF);
+    fn from_bytes_rejects_unknown_tag() {
+        let mut buf = vec![0u8; 1 + ML_DSA_87_SIGNATURE_LEN];
+        buf[0] = 7;
         assert!(matches!(
-            HybridSignature::from_bytes(&bytes),
-            Err(CryptoError::InvalidEncoding(_))
+            Signature::from_bytes(&buf),
+            Err(CryptoError::UnknownAlgorithm { id: 7, .. })
         ));
-    }
-
-    #[test]
-    fn signing_is_hedged() {
-        assert_ne!(real_signature().ml_dsa, real_signature().ml_dsa);
-    }
-
-    #[test]
-    fn ed25519_decoder_rejects_non_canonical_points() {
-        // y = p + k (k < 19) still fits in 255 bits but is not reduced mod p.
-        let mut rejected = 0;
-        for k in 2u8..19 {
-            let mut bytes = [0xFFu8; 32];
-            bytes[0] = 0xED + k;
-            bytes[31] = 0x7F;
-            let Ok(key) = ed25519_dalek::VerifyingKey::from_bytes(&bytes) else {
-                continue;
-            };
-            if key.is_weak() {
-                continue;
-            }
-            assert!(decode_ed25519_vk(&bytes).is_err(), "accepted y = p + {k}");
-            rejected += 1;
-        }
-        assert!(rejected > 0, "no non-canonical, non-small-order candidate");
-    }
-
-    #[test]
-    fn ed25519_decoder_rejects_small_order_points() {
-        // The identity point (y = 1) has small order.
-        let mut identity = [0u8; 32];
-        identity[0] = 1;
-        assert!(decode_ed25519_vk(&identity).is_err());
-        let good = ed25519_dalek::SigningKey::from_bytes(&[5u8; 32]).verifying_key();
-        assert_eq!(decode_ed25519_vk(good.as_bytes()).unwrap(), good);
     }
 }

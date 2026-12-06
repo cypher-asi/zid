@@ -1,4 +1,4 @@
-//! Key types: root secret, identity keys, machine keys and capabilities.
+//! Key types: root NeuralKey, identity keys, machine keys and capabilities.
 
 pub mod capabilities;
 pub mod identity;

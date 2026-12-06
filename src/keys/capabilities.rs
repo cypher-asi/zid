@@ -77,8 +77,6 @@ impl serde::Serialize for MachineKeyCapabilities {
     }
 }
 
-/// Unknown bits are rejected rather than silently dropped, so a capability
-/// set never changes meaning on a round trip.
 #[cfg(feature = "serde")]
 impl<'de> serde::Deserialize<'de> for MachineKeyCapabilities {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -99,19 +97,5 @@ mod tests {
         assert_eq!(caps.to_string_vec(), vec!["SIGN", "FETCH"]);
         assert_eq!(MachineKeyCapabilities::FULL_DEVICE.to_string_vec().len(), 8);
         assert_eq!(MachineKeyCapabilities::FULL_DEVICE.bits(), 0xFF);
-    }
-
-    #[cfg(feature = "serde")]
-    #[test]
-    fn deserialize_rejects_unknown_bits() {
-        use serde::de::value::{Error, U32Deserializer};
-        use serde::Deserialize as _;
-
-        let ok = MachineKeyCapabilities::deserialize(U32Deserializer::<Error>::new(0x06)).unwrap();
-        assert_eq!(
-            ok,
-            MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT
-        );
-        assert!(MachineKeyCapabilities::deserialize(U32Deserializer::<Error>::new(0x100)).is_err());
     }
 }

@@ -1,261 +1,173 @@
 # zid
 
-A post-quantum hybrid identity library for identity and machine key management.
-Every signature and key agreement pairs a classical algorithm with a
-post-quantum one, and both must hold.
+Post-quantum-only identity keys: one 256-bit root secret derives ML-DSA-87
+signing keys and ML-KEM-1024 encapsulation keys with HKDF-SHA-512.
 
-## Core Terminology
+Since 0.4.0 this crate tracks the ZID of
+[the-grid](https://github.com/cypher-asi/the-grid) (`crates/zid`). Its `src/`
+and `tests/` are copies of the grid's at grid commit `ce78353`. See
+[Tracking the-grid](#tracking-the-grid).
 
-### Root & Recovery
+0.4.0 is not compatible with 0.3 or earlier. Ed25519 and X25519 are gone, and
+the same NeuralKey derives different keys. See `CHANGELOG.md`.
 
-- **NeuralKey** — 256-bit root secret drawn from OS randomness (entropy-checked), from which all keys are deterministically derived via HKDF-SHA256. Zeroized on drop.
-- **ShamirShare** — Opaque threshold share of the NeuralKey; hex-serializable for transport/storage. Zeroized on drop.
+## Concepts
 
-### Identity
+- **NeuralKey**: a 256-bit root secret drawn from OS randomness and
+  entropy-checked. All keys are derived from it. Zeroized on drop.
+- **IdentityId / MachineId**: 128-bit identifiers that scope derivation.
+- **IdentitySigningKey / IdentityVerifyingKey**: an ML-DSA-87 (FIPS 204) key
+  pair, one per `IdentityId`.
+- **MachineKeyPair / MachinePublicKey**: an ML-DSA-87 signing key and an
+  ML-KEM-1024 (FIPS 203) decapsulation key, one per (identity, machine,
+  epoch), with capability flags.
+- **Epoch**: a rotation counter. A new epoch derives a fresh machine key set
+  from the same NeuralKey.
+- **MachineKeyCapabilities**: bit flags (`SIGN`, `ENCRYPT`, `STORE`,
+  `FETCH`, ...) that say what a machine key may do.
+- **Signature**: an ML-DSA-87 signature, hedged (randomized with OS
+  randomness) with an empty context, tagged with its algorithm.
+- **EncapBundle / SharedSecret**: ML-KEM-1024 encapsulation to a machine
+  public key. It is anonymous: the bundle does not identify or authenticate
+  the sender.
+- **Fingerprint / DID**: `SHA3-256("zid:fingerprint:v2" || alg_id || vk)` of
+  an ML-DSA-87 verifying key, written as `did:zid:` + base58. Fingerprints
+  compare in constant time.
+- **ShamirShare**: a t-of-n share of the NeuralKey (`shamir` feature).
 
-- **IdentityId** — 128-bit identifier that scopes an identity's key derivation domain.
-- **IdentitySigningKey / IdentityVerifyingKey** — Ed25519 + ML-DSA-65 hybrid keypair for signing and verification.
-- **DID** — `did:key` encoding of an Ed25519 public key (multicodec `0xed01` + base58btc).
+## Key derivation
 
-### Machine
-
-- **MachineId** — 128-bit identifier for a device/machine.
-- **MachineKeyPair / MachinePublicKey** — Full hybrid key set per machine: Ed25519 + ML-DSA-65 (signing) and X25519 + ML-KEM-768 (encryption).
-- **MachineKeyCapabilities** — Bitflags (`SIGN`, `ENCRYPT`, `STORE`, `FETCH`, ...) controlling what a machine key may do.
-- **Epoch** — Rotation counter; changing epoch produces a fresh machine key set from the same NeuralKey.
-
-### Signing & Encryption
-
-- **HybridSignature** — Signature containing both Ed25519 (64 B) and ML-DSA-65 (3 309 B) components; both must verify. The ML-DSA half is hedged (randomized), as FIPS 204 recommends.
-- **Hybrid KEM** — Key encapsulation combining X25519 DH + ML-KEM-768, with shared secrets HKDF-combined.
-
-## Key Structure
+HKDF-SHA-512, no salt, with these info strings (`||` is concatenation,
+`epoch_be` is the epoch as u64 big-endian):
 
 ```text
-NeuralKey (256-bit root secret)
-│
-├── HKDF("cypher:id:identity:v1")        → Ed25519 seed ──┐
-├── HKDF("cypher:id:identity:pq-sign:v1")→ ML-DSA-65 seed ┘→ IdentitySigningKey
-│
-├── HKDF("cypher:shared:machine:v1")     → Machine Seed
-│   ├── HKDF(":sign:v1")                 → Ed25519 machine sign key
-│   ├── HKDF(":encrypt:v1")              → X25519 machine encrypt key
-│   ├── HKDF(":pq-sign:v1")              → ML-DSA-65 machine sign key
-│   └── HKDF(":pq-encrypt:v1")           → ML-KEM-768 machine encrypt key
-│                                           └→ MachineKeyPair
-│
-└── Shamir split                          → ShamirShares (t-of-n)
+NeuralKey (32 B)
+├── "zid:v2:identity" || identity_id                          → 32 B seed → IdentitySigningKey (ML-DSA-87)
+└── "zid:v2:machine" || identity_id || machine_id || epoch_be → 32 B machine seed
+    ├── "zid:v2:machine:sign" || machine_id                   → 32 B seed → ML-DSA-87 signing key
+    └── "zid:v2:machine:kem" || machine_id                    → 64 B seed (d || z) → ML-KEM-1024 key
 ```
 
-## Wire Formats
+## Wire formats
 
-The `from_bytes` decoders are strict: a wrong length, an unknown version
-byte, an invalid ML-DSA/ML-KEM encoding, an invalid, non-canonical or
-small-order Ed25519 key, or an unknown capability bit is an error. X25519 keys
-accept any 32 bytes; a low-order point is rejected at key agreement
-(`X25519ZeroSharedSecret`). The serde form of `HybridSignature` is not
-validated until `verify`.
+Every decoder is strict: an unknown tag or version, a wrong length, a
+non-canonical key or DID, or an unknown capability bit is an error.
 
 | Type | Layout | Bytes |
 |------|--------|-------|
-| `HybridSignature` | `ed25519 (64) ‖ ml_dsa_65 (3309)` | 3373 |
-| `EncapBundle` | `sender x25519 (32) ‖ ml_kem_768 ciphertext (1088)` | 1120 |
-| `IdentityVerifyingKey` | `version (1) ‖ ed25519 (32) ‖ ml_dsa_65 vk (1952)` | 1985 |
-| `MachinePublicKey` | `version (1) ‖ ed25519 (32) ‖ x25519 (32) ‖ ml_dsa_65 vk (1952) ‖ ml_kem_768 ek (1184) ‖ caps (u32 LE) ‖ epoch (u64 LE)` | 3213 |
+| `Signature` | `alg_id (1) ‖ ML-DSA-87 signature (4627)` | 4628 |
+| `EncapBundle` | `alg_id (1) ‖ ML-KEM-1024 ciphertext (1568)` | 1569 |
+| `IdentityVerifyingKey` | `alg_id (1) ‖ ML-DSA-87 vk (2592)` | 2593 |
+| `MachinePublicKey` | `version (1) ‖ ML-DSA-87 vk (2592) ‖ ML-KEM-1024 ek (1568) ‖ caps (u32 LE) ‖ epoch (u64 LE)` | 4173 |
+| `ShamirShare` | `index (1, non-zero) ‖ data` (or hex) | variable |
 
-## File Structure
+`alg_id` is 1 for ML-DSA-87 (`SignatureAlgorithm`) and 1 for ML-KEM-1024
+(`KemAlgorithm`). `MACHINE_PUBLIC_KEY_VERSION` is 1. With the `serde`
+feature a `Signature` serializes as its tagged bytes and is decoded strictly.
 
-```text
-zid/
-  Cargo.toml          # Crate manifest, feature flags, dependencies
-  CHANGELOG.md
-  README.md
-  docs/
-    the-grid-differences.md  # How this crate relates to the-grid's PQ-only fork
-  src/
-    lib.rs            # Public API re-exports, testkit module
-    types.rs          # IdentityId, MachineId newtypes
-    error.rs          # CryptoError enum (thiserror)
-    keys/
-      neural.rs       # NeuralKey (root secret, entropy checks, commitment)
-      identity.rs     # IdentitySigningKey, IdentityVerifyingKey (+ encoding)
-      machine.rs      # MachineKeyPair, MachinePublicKey (+ encoding)
-      capabilities.rs # MachineKeyCapabilities
-    ops/
-      derivation.rs   # HKDF-SHA256 key derivation with domain separation
-      signing.rs      # HybridSignature, hybrid sign/verify, key decoders
-      encapsulation.rs# Hybrid KEM: X25519 + ML-KEM-768 encap/decap
-    sharing/          # (feature = "shamir")
-      shamir.rs       # ShamirShare, split, combine
-      shares_api.rs   # generate_identity, sign_with_shares, derive_machine_keypair_from_shares
-    did.rs            # (feature = "did") did:key encode/decode/verify
-  tests/it/           # Integration tests; compat.rs pins known-answer vectors
-```
+## Features
+
+| Feature   | Default | Description                                              |
+|-----------|---------|----------------------------------------------------------|
+| `serde`   | yes     | Serde support for `Signature`, ids and capabilities      |
+| `shamir`  | yes     | Shamir sharing and the threshold API                     |
+| `testkit` | no      | Deterministic derivation from raw seeds (tests only)     |
+
+Enable `testkit` only from `[dev-dependencies]`, never in a shipped build.
 
 ## Usage
 
-### Cargo Features
-
-| Feature      | Default | Description |
-|--------------|---------|-------------|
-| `serde`      | yes     | Serde `Serialize`/`Deserialize` on signatures, IDs and capabilities |
-| `did`        | yes     | DID key encoding/decoding (`bs58` dep) |
-| `shamir`     | yes     | Shamir secret sharing (`shamir-vault` + `hex` deps) |
-| `commitment` | no      | BLAKE3 commitment of the NeuralKey, constant-time check |
-| `uuid`       | no      | `From<Uuid>` conversions for `IdentityId` / `MachineId` |
-| `server`     | no      | No-op, kept for compatibility |
-| `testkit`    | no      | Deterministic key derivation from raw seeds. Tests only; never ship it |
-
-Disable defaults for a minimal build:
-
-```toml
-zid = { version = "0.3", default-features = false }
-```
-
-### Identity Generation and Signing
+### Identity keys and DIDs
 
 ```rust
-use zid::*;
+use zid::{derive_identity_signing_key, Fingerprint, IdentityId, NeuralKey};
 
-let identity_id = IdentityId::new([0x01u8; 16]);
-let mut rng = rand::thread_rng();
+let nk = NeuralKey::generate()?;
+let sk = derive_identity_signing_key(&nk, IdentityId::new([1; 16]))?;
+let vk = sk.verifying_key();
 
-// Generate an identity split into 5 shares (3 needed to recover)
-let bundle = generate_identity(3, 5, identity_id, &mut rng)?;
+let sig = sk.sign(b"hello")?;
+vk.verify(b"hello", &sig)?;
 
-// Sign with threshold shares
-let sig = sign_with_shares(&bundle.shares[..3], identity_id, b"hello")?;
+let did = vk.did();
+assert!(did.starts_with("did:zid:"));
+vk.matches_did(&did)?;
+assert!(Fingerprint::from_did(&did)? == vk.fingerprint());
+# Ok::<(), zid::CryptoError>(())
+```
 
-// Verify
+### Machine keys and encapsulation
+
+```rust
+use zid::{
+    derive_machine_keypair, EncapBundle, IdentityId, MachineId, MachineKeyCapabilities,
+    MachinePublicKey, NeuralKey,
+};
+
+let nk = NeuralKey::generate()?;
+let machine = derive_machine_keypair(
+    &nk,
+    IdentityId::new([1; 16]),
+    MachineId::new([2; 16]),
+    0,
+    MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT,
+)?;
+
+// Publish the public key; anyone can encapsulate to it.
+let public = MachinePublicKey::from_bytes(&machine.public_key().to_bytes())?;
+let (sender_secret, bundle) = public.encapsulate()?;
+
+// Only the machine can decapsulate.
+let bundle = EncapBundle::from_bytes(&bundle.to_bytes())?;
+let receiver_secret = machine.decapsulate(&bundle)?;
+assert_eq!(sender_secret.as_bytes(), receiver_secret.as_bytes());
+
+// Machine keys sign too.
+let sig = machine.sign(b"payload")?;
+public.verify(b"payload", &sig)?;
+# Ok::<(), zid::CryptoError>(())
+```
+
+### Shamir shares
+
+```rust
+use zid::{generate_identity, sign_with_shares, verify_shares, IdentityId};
+
+let identity_id = IdentityId::new([1; 16]);
+let bundle = generate_identity(3, 5, identity_id, &mut rand::thread_rng())?;
+
+// Any 3 of the 5 shares recover the identity; the root secret exists only
+// during the call and is zeroized afterwards.
+let info = verify_shares(&bundle.shares[..3], identity_id)?;
+assert_eq!(info.did, bundle.did);
+
+let sig = sign_with_shares(&bundle.shares[1..4], identity_id, b"hello")?;
 bundle.verifying_key.verify(b"hello", &sig)?;
 # Ok::<(), zid::CryptoError>(())
 ```
 
-### Deriving Keys from a NeuralKey
+The Shamir API takes a `rand` 0.8 (`rand_core` 0.6) RNG for the polynomial
+coefficients.
 
-```rust
-use zid::*;
+## Minimum supported Rust version
 
-let nk = NeuralKey::generate()?;
-let isk = derive_identity_signing_key(&nk, IdentityId::new([0x01; 16]))?;
-let sig = isk.sign(b"hello")?;
-isk.verifying_key().verify(b"hello", &sig)?;
-# Ok::<(), zid::CryptoError>(())
-```
+Rust 1.87 (`rust-version` in `Cargo.toml`), required by `ml-dsa` 0.1.
 
-### Machine Key Derivation
+## Tracking the-grid
 
-```rust
-use zid::*;
+the-grid vendored zid as a post-quantum-only fork in `crates/zid`. From
+0.4.0 this repo follows that fork instead of keeping the hybrid crate:
 
-let identity_id = IdentityId::new([0x01u8; 16]);
-let machine_id = MachineId::new([0x02u8; 16]);
-let mut rng = rand::thread_rng();
+- `src/` and `tests/` are copied unchanged from the-grid's `crates/zid` at
+  grid commit `ce78353` (2026-12-06).
+- `Cargo.toml` is the grid's, with this repo's version (0.4.0, because this
+  repo already released a different 0.3.0) and an empty `[workspace]` table
+  so the crate builds inside another workspace.
+- This README, `CHANGELOG.md`, `Cargo.lock` and `docs/` belong to this repo.
 
-let bundle = generate_identity(3, 5, identity_id, &mut rng)?;
-
-let caps = MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT;
-let mkp = derive_machine_keypair_from_shares(
-    &bundle.shares[..3],
-    identity_id,
-    machine_id,
-    1, // epoch
-    caps,
-)?;
-
-let sig = mkp.sign(b"machine msg")?;
-mkp.public_key().verify(b"machine msg", &sig)?;
-# Ok::<(), zid::CryptoError>(())
-```
-
-### Hybrid KEM
-
-```rust
-use zid::*;
-
-let id = IdentityId::new([0x01u8; 16]);
-let nk = NeuralKey::generate()?;
-let caps = MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT;
-let sender = derive_machine_keypair(&nk, id, MachineId::new([0xAA; 16]), 1, caps)?;
-let receiver = derive_machine_keypair(&nk, id, MachineId::new([0xBB; 16]), 1, caps)?;
-
-// Public keys travel as bytes
-let receiver_pk = MachinePublicKey::from_bytes(&receiver.public_key().to_bytes())?;
-let sender_pk = MachinePublicKey::from_bytes(&sender.public_key().to_bytes())?;
-
-// Encapsulate to receiver, then decapsulate on the receiver side
-let (ss_send, encap_bundle) = receiver_pk.encapsulate(&sender)?;
-let ss_recv = receiver.decapsulate(&EncapBundle::from_bytes(&encap_bundle.to_bytes())?, &sender_pk)?;
-
-assert_eq!(ss_send.as_bytes(), ss_recv.as_bytes());
-# Ok::<(), zid::CryptoError>(())
-```
-
-### Shamir Shares
-
-```rust
-use zid::*;
-
-let identity_id = IdentityId::new([0x01u8; 16]);
-let mut rng = rand::thread_rng();
-let bundle = generate_identity(3, 5, identity_id, &mut rng)?;
-
-// Serialize shares to hex for transport/storage (plain Strings: the caller
-// is responsible for wiping them)
-let hex_strings: Vec<String> = bundle.shares.iter().map(|s| s.to_hex()).collect();
-
-// Reconstruct from hex
-let recovered = hex_strings
-    .iter()
-    .map(|h| ShamirShare::from_hex(h))
-    .collect::<Result<Vec<_>, _>>()?;
-let info = verify_shares(&recovered[..3], identity_id)?;
-assert_eq!(info.verifying_key, bundle.verifying_key);
-# Ok::<(), zid::CryptoError>(())
-```
-
-### DID Encoding
-
-```rust
-use zid::*;
-
-let identity_id = IdentityId::new([0x01u8; 16]);
-let mut rng = rand::thread_rng();
-let bundle = generate_identity(3, 5, identity_id, &mut rng)?;
-
-// The bundle includes the did:key string
-assert!(bundle.did.starts_with("did:key:z"));
-
-// Round-trip
-let pk = bundle.verifying_key.ed25519_bytes();
-let did = ed25519_to_did_key(&pk);
-assert_eq!(did_key_to_ed25519(&did)?, pk);
-# Ok::<(), zid::CryptoError>(())
-```
-
-## Compatibility and the-grid
-
-zid was split out of [the-grid](https://github.com/cypher-asi/the-grid). In
-December 2026 the-grid vendored a **post-quantum-only fork** back into its
-workspace as `crates/zid` (ML-DSA-87 + ML-KEM-1024, HKDF-SHA-512 with
-`zid:v2:*` labels, tagged wire formats, `did:zid` fingerprints). That fork
-also calls itself version 0.3.0, but it is a different crate with different
-keys; the two are not interchangeable.
-
-This crate stays **hybrid and zero-id compatible**:
-
-- Derivation labels, algorithms and wire formats are unchanged from 0.2. The
-  same NeuralKey derives the same keys, and 0.2 signatures and encapsulation
-  bundles still verify and decapsulate (`tests/it/compat.rs` pins this with
-  vectors generated by 0.2.0).
-- 0.3.0 ports the-grid's algorithm-independent hardening: the ml-dsa
-  RUSTSEC-2025-0144 fix, hedged signing, OS-RNG NeuralKey generation with
-  entropy checks, zeroization of the intermediate secrets zid holds, strict
-  decoders and versioned public key encodings. Where that broke the API, this crate
-  took the-grid's option; see `CHANGELOG.md`.
-
-`docs/the-grid-differences.md` lists every difference and what was left out.
+`docs/the-grid-differences.md` records the matched commit, what stays in
+the-grid, how to re-sync, and open findings to fix in the-grid first.
 
 ## License
 
-Licensed under the [MIT License](LICENSE-MIT).
+MIT (see the `license` field in `Cargo.toml`).
