@@ -495,7 +495,7 @@ proposed to the-grid; until then the README tells callers what to check.
 | L8 | Low | The share index byte is not the x-coordinate and is never checked | Proposed upstream: 7. Open |
 | N1 | Note | Epoch is big-endian in the KDF, little-endian on the wire | Recorded; harmless |
 | N2 | Note | The grid wraps keys with XChaCha20-Poly1305 and Argon2id | A matter for the-grid: proposal 20 |
-| N3 | Note | No property tests | Separate todo, outside this review |
+| N3 | Note | No property tests | Added: `tests/properties/`. Open findings have ignored tests |
 
 Nothing in Part 2 is fixed here: every finding is in code this repo copies
 (decision 1).
@@ -701,8 +701,16 @@ Outside zid; see [A matter for the-grid](#a-matter-for-the-grid-key-wrapping).
 
 ### N3: No property tests
 
-There are no property tests for decoders or Shamir. Tracked as a separate
-todo, not part of this review.
+There were no property tests for decoders or Shamir. Added after this
+review in `tests/properties/` (proptest, fixed seed): derivation
+separation, round trips and strict decoding for every public encoded type,
+and threshold recovery from any subset of shares. The invariants that
+0.4.0 breaks are tests marked `#[ignore]` in
+`tests/properties/open_findings.rs`, each naming its finding and
+proposal: code H1 (proposal 11), code H2 (proposals 7 and 12) and code M2
+(proposals 11 and 13). All of them fail today, which is what
+`cargo test --test properties -- --ignored` shows; remove an `#[ignore]`
+when its fix ships. They assert the fixed behaviour, so decision 21 holds.
 
 ## Is identity authentication post-quantum end to end in zid?
 

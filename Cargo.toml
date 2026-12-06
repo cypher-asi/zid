@@ -77,7 +77,14 @@ num-traits = { version = "0.2.19", default-features = false }
 zeroize_derive = "1.4.3"
 
 [dev-dependencies]
+# Property tests (`tests/properties/`). Held below 1.12, which needs Rust
+# 1.88, above this crate's MSRV. Default features off: no `fork` or
+# `timeout`, so no subprocesses and no tempfiles; `std` gives the OS-seeded
+# runner that the tests replace with a fixed seed.
+proptest = { version = "~1.11.0", default-features = false, features = ["std"] }
 rand = "0.8.6"
+# serde round trips without a format crate; depends only on serde.
+serde_test = "1.0.177"
 zid = { path = ".", features = ["testkit"] }
 
 # zid is a standalone crate, not part of any enclosing workspace.

@@ -288,6 +288,10 @@ Rejecting x = 0 does not make shares authenticated: a share altered in any
 other way still changes the result silently. That needs the expected
 identity, which is [proposal 12](#12-require-the-expected-identity-when-recovering-from-shares).
 
+**Test.** Remove the `#[ignore]` of `share_with_x_zero_is_refused` and
+`corrupted_share_never_recovers_other_secret` in `tests/properties/open_findings.rs`
+when this lands; both fail against 0.4.0.
+
 **Breaks.** DIDs: no. Wire: 34-byte shares made by 0.4.0 keep working (this
 repo's stored-share known-answer test is the check); the checksummed share
 is a new encoding that 0.4.0 cannot read. API: `ShamirShare` loses `Clone`
@@ -507,6 +511,11 @@ all for the hash:
   it would make every identifier and signature as large as the sum of its
   parts, and removing a broken algorithm would again change every DID.
 
+**Test.** Remove the `#[ignore]` of `machine_did_covers_kem_key` in
+`tests/properties/open_findings.rs` when this lands; it fails against 0.4.0.
+The certificate needs a test of its own, that a changed capability or
+epoch fails verification.
+
 **Breaks.** DIDs: yes, once, for every identity and machine. Wire: yes
 (`MachinePublicKey` version 2 and the new certificate; `Signature`,
 `IdentityVerifyingKey` and `EncapBundle` keep their bytes). API: yes
@@ -562,6 +571,10 @@ match; a separate, plainly named function (`identity_from_shares`) returns
 the recovered identity for callers that have nothing to compare with yet.
 `IdentityBundle` already carries the DID to store next to the shares.
 
+**Test.** `recovery_never_yields_other_identity` in
+`tests/properties/open_findings.rs` fails against 0.4.0. When this lands,
+pass the expected identity to the three calls and remove its `#[ignore]`.
+
 **Breaks.** DIDs: no. Wire: no. API: yes, a new parameter on three
 functions.
 
@@ -599,6 +612,11 @@ today (checked in the pinned source; see the review record).
   through a separately named function, for the migration only.
 - The role byte in the v3 fingerprint (proposal 11) makes the DID say
   which role a key has.
+
+**Test.** Remove the `#[ignore]` of
+`machine_did_differs_from_identity_did_of_same_key` in
+`tests/properties/open_findings.rs` when this and the v3 fingerprint of
+proposal 11 land; it fails against 0.4.0.
 
 **Breaks.** DIDs: no. Wire: the signature layout is unchanged, but a
 signature made with a context does not verify in 0.4.0, and the reverse.

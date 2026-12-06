@@ -8,6 +8,29 @@ record are this repo's own.
 
 ### Tests
 
+- **Property tests.** `tests/properties/` checks zid's invariants with
+  proptest (a new dev-dependency, held below 1.12 for the 1.87 MSRV, with
+  its subprocess and tempfile features off; `serde_test` is added for serde
+  round trips). Derivation separation: distinct root keys, identity ids,
+  machine ids, epochs, swapped ids and roles give distinct keys and DIDs,
+  and capabilities never change key material. Round trips and strict
+  decoding for every public encoded type: DIDs (only canonical ones parse),
+  identity verifying keys, machine public keys, signatures, encapsulation
+  bundles, Shamir shares in bytes and hex, and the serde implementations.
+  Shamir: every subset of at least the threshold, in any order, recovers
+  the secret, `split` accepts exactly the valid parameters, and the shares
+  API matches direct derivation. Runs use a fixed seed and write no
+  regression files, so CI sees the same cases every time; set
+  `PROPTEST_RNG_SEED` or `PROPTEST_CASES` to explore. Five tests for
+  invariants that 0.4.0 breaks are `#[ignore]`d with their finding and
+  proposal, and all fail today (`cargo test --test properties --
+  --ignored`): `machine_did_covers_kem_key` (code H1, proposal 11),
+  `share_with_x_zero_is_refused` and
+  `corrupted_share_never_recovers_other_secret` (code H2, proposal 7),
+  `recovery_never_yields_other_identity` (code H2, proposal 12) and
+  `machine_did_differs_from_identity_did_of_same_key` (code M2, proposals
+  11 and 13). Remove an `#[ignore]` when its fix ships. Review note N3 is
+  closed.
 - **README examples are compiled and run.** `tests/readme.rs` holds a test
   for each `rust` example in `README.md`, copied verbatim, and fails if an
   example in the README no longer matches its copy (or if the number of

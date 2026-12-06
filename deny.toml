@@ -36,7 +36,8 @@ ignore = false
 # Cargo.toml) use rand_core 0.10, digest 0.11 and sha3 0.12. hkdf, sha2 and
 # sha3 0.10 still use digest 0.10, and shamir-vault needs rand 0.8
 # (rand_core 0.6). That pulls in two of each of rand_core, getrandom, digest,
-# crypto-common, cpufeatures, keccak and sha3.
+# crypto-common, cpufeatures, keccak and sha3. The proptest dev-dependency
+# (tests only) adds a third rand_core and getrandom through rand 0.9.
 # zid cannot unify these from its own manifest (see proposals 8 and 10 in
 # docs/upstream-proposals.md). A skip list would churn with every RustCrypto
 # release, so this stays a warning instead.
