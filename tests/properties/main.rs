@@ -11,11 +11,12 @@
 //!   through its encoding and is decoded strictly.
 //! - `shamir`: any threshold-sized subset of shares, in any order, recovers
 //!   the secret, directly and through the shares API.
-//! - `open_findings`: invariants that zid 0.4.0 breaks. Each test is written
-//!   the way it should pass and is `#[ignore]`d with the finding in
+//! - `open_findings`: invariants that zid 0.4.0 breaks, each written the way
+//!   it should pass and naming the finding in
 //!   `docs/security-review-post-quantum.md` (Part 2) and the proposal in
-//!   `docs/upstream-proposals.md` that fixes it. Switch a test on when the
-//!   fix ships; never rewrite it to pass against the broken behaviour.
+//!   `docs/upstream-proposals.md` that fixes it. A test whose fix has not
+//!   shipped is `#[ignore]`d; switch it on when the fix ships, and never
+//!   rewrite it to pass against the broken behaviour.
 //!
 //! **Determinism.** Every property runs from the fixed seed [`SEED`] and
 //! writes no regression files, so CI runs the same cases every time. Set
@@ -30,9 +31,9 @@
 //! sign run fewer.
 //!
 //! **DID length.** Most strings parsed as DIDs are short. `from_did`
-//! refuses a suffix over 44 characters before decoding it (code L6,
-//! proposal 16), so long ones are cheap too; `from_did_refuses_long_suffixes`
-//! checks that.
+//! refuses a suffix over 67 characters (the longest base58 of a 49-byte v3
+//! fingerprint) before decoding it (code L6, proposal 16), so long ones are
+//! cheap too; `from_did_refuses_long_suffixes` checks that.
 
 mod derivation;
 mod encoding;

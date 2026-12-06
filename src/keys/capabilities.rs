@@ -2,6 +2,8 @@
 
 use bitflags::bitflags;
 
+use crate::error::CryptoError;
+
 bitflags! {
     /// Capability flags for a machine key pair.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -68,6 +70,13 @@ impl MachineKeyCapabilities {
             .map(|(_, name)| (*name).to_string())
             .collect()
     }
+}
+
+/// Fail with [`CryptoError::InvalidEncoding`] on an unknown capability bit.
+pub(crate) fn capabilities_from_bits(bits: u32) -> Result<MachineKeyCapabilities, CryptoError> {
+    MachineKeyCapabilities::from_bits(bits).ok_or(CryptoError::InvalidEncoding(
+        "unknown machine capability bits",
+    ))
 }
 
 #[cfg(feature = "serde")]
