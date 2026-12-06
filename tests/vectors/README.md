@@ -1,0 +1,26 @@
+# Known-answer vectors
+
+Fixed expected bytes for `tests/known_answers.rs`. They were produced once
+from zid 0.4.0 (identical to the-grid's `crates/zid` at `ce78353`) with
+ml-dsa 0.1.2 and ml-kem 0.3.4. The inputs are listed at the top of
+`tests/known_answers.rs` and in each file's `#` header.
+
+Format: `#` lines are comments; the rest is lowercase hex, 64 characters
+per line. Whitespace is ignored.
+
+| File | Bytes | Content |
+| --- | --- | --- |
+| `identity_verifying_key.hex` | 2593 | Tagged identity verifying key |
+| `machine_public_key.hex` | 4173 | Versioned machine public key |
+| `encap_bundle.hex` | 1569 | Tagged ML-KEM-1024 ciphertext to the machine key |
+| `identity_signature.hex` | 4628 | Tagged signature by the identity key |
+| `machine_signature.hex` | 4628 | Tagged signature by the machine key |
+
+The keys and the encapsulation bundle are deterministic and can be
+reproduced from the inputs. The signatures are hedged (randomized), so they
+were made once and kept; any valid ML-DSA-87 signature would do, but these
+exact bytes must keep decoding and verifying.
+
+**A mismatch is a compatibility break.** Every user's keys, DIDs or stored
+data would change. Fix the code, or introduce a new derivation version on
+purpose and keep the old one; never just regenerate these files.
