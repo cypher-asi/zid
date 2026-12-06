@@ -1,10 +1,11 @@
 [package]
 name = "zid"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
-rust-version = "1.75"
-description = "PQ-Hybrid key generation, HKDF derivation, Ed25519 + ML-DSA-65 signing, ML-KEM-768 encapsulation (zero-id compatible)"
+rust-version = "1.87"
+description = "PQ-Hybrid key generation, HKDF derivation, Ed25519 + ML-DSA-65 signing, X25519 + ML-KEM-768 encapsulation (zero-id compatible)"
 license = "MIT"
+readme = "README.md"
 keywords = ["cryptography", "post-quantum", "hybrid", "identity", "did"]
 categories = ["cryptography", "authentication"]
 
@@ -16,21 +17,28 @@ default = ["serde", "did", "shamir"]
 serde = ["dep:serde", "dep:serde_bytes"]
 did = ["dep:bs58"]
 shamir = ["dep:shamir-vault", "dep:hex"]
-commitment = ["dep:blake3"]
+commitment = ["dep:blake3", "dep:subtle"]
 uuid = ["dep:uuid"]
+# Kept so that dependents enabling it still build; it gates nothing.
 server = []
+# Deterministic key derivation from raw seeds. Enable only from
+# `[dev-dependencies]`, never in a shipped build.
 testkit = []
 
 [dependencies]
-ed25519-dalek = { version = "2", features = ["hazmat", "zeroize"] }
-x25519-dalek = { version = "2", features = ["static_secrets"] }
-ml-dsa = { version = "0.0.4", features = ["zeroize"] }
-ml-kem = { version = "0.2", features = ["deterministic"] }
+ed25519-dalek = { version = "2", features = ["zeroize"] }
+x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
+# Pinned exactly: ml-dsa >= 0.1.0-rc.3 contains the RUSTSEC-2025-0144 fix.
+# Same pins as the-grid's crates/zid.
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+ml-kem = { version = "=0.3.4", default-features = false, features = ["alloc", "hazmat", "zeroize"] }
+# OS randomness in the rand_core 0.10 API that ml-dsa and ml-kem expect.
+getrandom = { version = "0.4", features = ["sys_rng"] }
 hkdf = "0.12"
 sha2 = "0.10"
 zeroize = { version = "1", features = ["derive"] }
-rand_core = { version = "0.6", features = ["getrandom"] }
-rand = "0.8"
+# The Shamir and identity-generation APIs take a rand 0.8 (rand_core 0.6) RNG.
+rand_core = "0.6"
 bitflags = "2"
 thiserror = "2"
 
@@ -41,7 +49,14 @@ hex = { version = "0.4", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_bytes = { version = "0.11", optional = true }
 shamir-vault = { version = "1.3", optional = true }
+subtle = { version = "2.6", optional = true }
 uuid = { version = "1", optional = true }
 
 [dev-dependencies]
+bs58 = "0.5"
+hex = "0.4"
+rand = "0.8"
 zid = { path = ".", features = ["testkit", "commitment"] }
+
+# zid is a standalone crate, not part of any enclosing workspace.
+[workspace]

@@ -1,11 +1,13 @@
 //! Shamir secret sharing: split a 32-byte secret into threshold shares.
 
 use rand_core::RngCore;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::error::CryptoError;
 
 /// Opaque Shamir share with a 1-based index. Hex-serializable for UI display.
-#[derive(Clone)]
+/// The share data is zeroized on drop.
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct ShamirShare {
     index: u8,
     data: Vec<u8>,
@@ -17,42 +19,41 @@ impl ShamirShare {
         self.index
     }
 
-    /// Encode this share as a hex string (index byte prepended).
-    pub fn to_hex(&self) -> String {
-        let mut raw = vec![self.index];
-        raw.extend_from_slice(&self.data);
-        hex::encode(raw)
-    }
-
     /// Encode this share as raw bytes (index byte prepended).
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut raw = vec![self.index];
+    pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        let mut raw = Zeroizing::new(Vec::with_capacity(1 + self.data.len()));
+        raw.push(self.index);
         raw.extend_from_slice(&self.data);
         raw
     }
 
+    /// Encode this share as a hex string (index byte prepended).
+    pub fn to_hex(&self) -> String {
+        hex::encode(self.to_bytes().as_slice())
+    }
+
     /// Decode a share from raw bytes produced by [`to_bytes`](Self::to_bytes).
+    ///
+    /// Rejects a zero index and empty share data.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
-        if bytes.is_empty() {
-            return Err(CryptoError::ShamirRecoveryFailed("share is empty".into()));
+        match bytes.split_first() {
+            Some((&index, data)) if index != 0 && !data.is_empty() => Ok(Self {
+                index,
+                data: data.to_vec(),
+            }),
+            _ => Err(CryptoError::ShamirRecoveryFailed(
+                "share must be a non-zero index byte followed by data".into(),
+            )),
         }
-        Ok(Self {
-            index: bytes[0],
-            data: bytes[1..].to_vec(),
-        })
     }
 
     /// Decode a share from a hex string produced by [`to_hex`](Self::to_hex).
     pub fn from_hex(h: &str) -> Result<Self, CryptoError> {
-        let raw = hex::decode(h)
-            .map_err(|e| CryptoError::ShamirRecoveryFailed(format!("hex decode: {e}")))?;
-        if raw.is_empty() {
-            return Err(CryptoError::ShamirRecoveryFailed("share is empty".into()));
-        }
-        Ok(Self {
-            index: raw[0],
-            data: raw[1..].to_vec(),
-        })
+        let raw = Zeroizing::new(
+            hex::decode(h)
+                .map_err(|e| CryptoError::ShamirRecoveryFailed(format!("hex decode: {e}")))?,
+        );
+        Self::from_bytes(&raw)
     }
 }
 
@@ -82,43 +83,46 @@ pub fn split(
             "threshold ({threshold}) must be <= total ({total})"
         )));
     }
-    if total > 255 {
+    if total > usize::from(u8::MAX) {
         return Err(CryptoError::ShamirSplitFailed(format!(
             "total ({total}) must be <= 255"
         )));
     }
-
     let raw_shares = shamir_vault::split(secret.as_slice(), total, threshold, rng)
         .map_err(|e| CryptoError::ShamirSplitFailed(format!("{e}")))?;
-
-    Ok(raw_shares
+    raw_shares
         .into_iter()
         .enumerate()
-        .map(|(i, data)| ShamirShare {
-            index: (i + 1) as u8,
-            data,
+        .map(|(i, data)| {
+            let index = u8::try_from(i + 1).map_err(|_| {
+                CryptoError::ShamirSplitFailed(format!("total ({total}) must be <= 255"))
+            })?;
+            Ok(ShamirShare { index, data })
         })
-        .collect())
+        .collect()
 }
 
 /// Combine threshold-or-more shares back into a 32-byte secret.
-pub fn combine(shares: &[ShamirShare]) -> Result<[u8; 32], CryptoError> {
+///
+/// The returned secret and every intermediate copy are zeroized on drop.
+pub fn combine(shares: &[ShamirShare]) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
     if shares.is_empty() {
         return Err(CryptoError::ShamirRecoveryFailed(
             "no shares provided".into(),
         ));
     }
-    let raw: Vec<Vec<u8>> = shares.iter().map(|s| s.data.clone()).collect();
-    let secret = shamir_vault::combine(&raw)
-        .map_err(|e| CryptoError::ShamirRecoveryFailed(format!("{e}")))?;
-
-    if secret.len() != 32 {
+    let mut raw: Vec<Vec<u8>> = shares.iter().map(|s| s.data.clone()).collect();
+    let result = shamir_vault::combine(&raw);
+    raw.iter_mut().for_each(Zeroize::zeroize);
+    let secret =
+        Zeroizing::new(result.map_err(|e| CryptoError::ShamirRecoveryFailed(format!("{e}")))?);
+    let mut out = Zeroizing::new([0u8; 32]);
+    if secret.len() != out.len() {
         return Err(CryptoError::ShamirRecoveryFailed(format!(
             "expected 32 bytes, got {}",
             secret.len()
         )));
     }
-    let mut out = [0u8; 32];
     out.copy_from_slice(&secret);
     Ok(out)
 }
@@ -130,66 +134,50 @@ mod tests {
     #[test]
     fn split_and_combine_round_trip() {
         let secret = [0x42u8; 32];
-        let mut rng = rand::thread_rng();
-        let shares = split(&secret, 5, 3, &mut rng).unwrap();
+        let shares = split(&secret, 5, 3, &mut rand::thread_rng()).unwrap();
         assert_eq!(shares.len(), 5);
-
-        let recovered = combine(&shares[0..3]).unwrap();
-        assert_eq!(recovered, secret);
+        assert_eq!(*combine(&shares[0..3]).unwrap(), secret);
+        assert_eq!(*combine(&shares[2..5]).unwrap(), secret);
     }
 
     #[test]
-    fn split_threshold_zero_rejected() {
+    fn split_rejects_bad_parameters() {
         let secret = [0u8; 32];
         let mut rng = rand::thread_rng();
-        let err = split(&secret, 5, 0, &mut rng).unwrap_err();
-        assert!(matches!(err, CryptoError::ShamirSplitFailed(_)));
-    }
-
-    #[test]
-    fn split_threshold_exceeds_total_rejected() {
-        let secret = [0u8; 32];
-        let mut rng = rand::thread_rng();
-        let err = split(&secret, 3, 5, &mut rng).unwrap_err();
-        assert!(matches!(err, CryptoError::ShamirSplitFailed(_)));
-    }
-
-    #[test]
-    fn split_total_exceeds_255_rejected() {
-        let secret = [0u8; 32];
-        let mut rng = rand::thread_rng();
-        let err = split(&secret, 256, 3, &mut rng).unwrap_err();
-        assert!(matches!(err, CryptoError::ShamirSplitFailed(_)));
-    }
-
-    #[test]
-    fn combine_empty_shares_rejected() {
-        let err = combine(&[]).unwrap_err();
-        assert!(matches!(err, CryptoError::ShamirRecoveryFailed(_)));
-    }
-
-    #[test]
-    fn share_hex_round_trip() {
-        let secret = [0xFFu8; 32];
-        let mut rng = rand::thread_rng();
-        let shares = split(&secret, 3, 2, &mut rng).unwrap();
-
-        for share in &shares {
-            let hex = share.to_hex();
-            let recovered = ShamirShare::from_hex(&hex).unwrap();
-            assert_eq!(recovered.index(), share.index());
+        for (total, threshold) in [(5, 0), (3, 5), (256, 3)] {
+            assert!(matches!(
+                split(&secret, total, threshold, &mut rng),
+                Err(CryptoError::ShamirSplitFailed(_))
+            ));
         }
     }
 
     #[test]
-    fn from_hex_empty_string_rejected() {
-        let err = ShamirShare::from_hex("").unwrap_err();
-        assert!(matches!(err, CryptoError::ShamirRecoveryFailed(_)));
+    fn combine_empty_shares_rejected() {
+        assert!(matches!(
+            combine(&[]),
+            Err(CryptoError::ShamirRecoveryFailed(_))
+        ));
     }
 
     #[test]
-    fn from_hex_invalid_hex_rejected() {
-        let err = ShamirShare::from_hex("zzzz").unwrap_err();
-        assert!(matches!(err, CryptoError::ShamirRecoveryFailed(_)));
+    fn share_byte_and_hex_round_trip() {
+        let shares = split(&[0xFFu8; 32], 3, 2, &mut rand::thread_rng()).unwrap();
+        for share in &shares {
+            let from_hex = ShamirShare::from_hex(&share.to_hex()).unwrap();
+            assert_eq!(from_hex.index(), share.index());
+            assert_eq!(*from_hex.to_bytes(), *share.to_bytes());
+            let from_bytes = ShamirShare::from_bytes(&share.to_bytes()).unwrap();
+            assert_eq!(*from_bytes.to_bytes(), *share.to_bytes());
+        }
+    }
+
+    #[test]
+    fn decoding_rejects_bad_input() {
+        for bad in ["", "zzzz", "01", "00ff"] {
+            assert!(ShamirShare::from_hex(bad).is_err(), "{bad:?} accepted");
+        }
+        assert!(ShamirShare::from_bytes(&[]).is_err());
+        assert!(ShamirShare::from_bytes(&[0, 1, 2]).is_err());
     }
 }
