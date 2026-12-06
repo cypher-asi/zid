@@ -7,6 +7,12 @@
 //! version byte and is decoded strictly. Keys are named by `did:zid:` DIDs
 //! built from a SHA3-256 [`Fingerprint`].
 //!
+//! Every signature is made and checked under a [`SigningContext`]
+//! (`zid:v3:<role>:<purpose>`), so it is bound to the role of its key and
+//! the purpose it was made for. Keys from an encapsulated secret come from
+//! [`SharedSecret::derive_key`], bound to a purpose, the recipient and the
+//! bundle.
+//!
 //! With the `shamir` feature (default) the root secret can be split into
 //! threshold shares and used ephemerally to sign or derive machine keys.
 
@@ -27,8 +33,12 @@ pub use keys::capabilities::MachineKeyCapabilities;
 pub use keys::identity::{IdentitySigningKey, IdentityVerifyingKey};
 pub use keys::machine::{MachineKeyPair, MachinePublicKey, MACHINE_PUBLIC_KEY_VERSION};
 pub use keys::neural::NeuralKey;
+pub use ops::context::{
+    SigningContext, SigningRole, MAX_SIGNING_CONTEXT_LEN, SIGNING_CONTEXT_PREFIX,
+};
 pub use ops::encapsulation::{
-    EncapBundle, KemAlgorithm, SharedSecret, ML_KEM_1024_CIPHERTEXT_LEN,
+    EncapBundle, KemAlgorithm, SharedSecret, KEM_DERIVE_KEY_LABEL, MAX_DERIVED_KEY_LEN,
+    MAX_DERIVE_KEY_PURPOSE_LEN, MIN_DERIVED_KEY_LEN, ML_KEM_1024_CIPHERTEXT_LEN,
     ML_KEM_1024_ENCAPSULATION_KEY_LEN,
 };
 pub use ops::signing::{
@@ -78,7 +88,7 @@ pub mod testkit {
 
     /// Derive an identity signing key from a raw 32-byte seed (deterministic).
     pub fn derive_identity_signing_key_from_seed(
-        seed: [u8; 32],
+        seed: &[u8; 32],
         identity_id: IdentityId,
     ) -> Result<IdentitySigningKey, CryptoError> {
         let nk = NeuralKey::from_bytes(seed);
@@ -87,7 +97,7 @@ pub mod testkit {
 
     /// Derive a machine key pair from a raw 32-byte seed (deterministic).
     pub fn derive_machine_keypair_from_seed(
-        seed: [u8; 32],
+        seed: &[u8; 32],
         identity_id: IdentityId,
         machine_id: MachineId,
         epoch: u64,

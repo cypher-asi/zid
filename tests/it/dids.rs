@@ -25,7 +25,8 @@ fn did_is_deterministic() {
     assert_eq!(a.fingerprint(), b.fingerprint());
     assert_eq!(a.did(), a.verifying_key().did());
     // Signing is randomized; the DID only depends on the public key.
-    let _ = a.sign(b"x").unwrap();
+    let ctx = zid::SigningContext::identity("x").unwrap();
+    let _ = a.sign(&ctx, b"x").unwrap();
     assert_eq!(a.did(), b.did());
 }
 
@@ -41,10 +42,16 @@ fn different_keys_have_different_dids() {
 }
 
 #[test]
-fn machine_did_matches_its_signing_key() {
+fn machine_did_is_the_did_of_its_ml_dsa_key() {
     let pk = machine_keypair(&fixed_neural_key(), 0).public_key();
-    assert_eq!(pk.did(), pk.signing_key().did());
-    assert_eq!(pk.fingerprint(), pk.signing_key().fingerprint());
+    let tagged = [
+        &[zid::SignatureAlgorithm::MlDsa87.id()][..],
+        &pk.ml_dsa_bytes(),
+    ]
+    .concat();
+    let as_identity = zid::IdentityVerifyingKey::from_bytes(&tagged).unwrap();
+    assert_eq!(pk.did(), as_identity.did());
+    assert_eq!(pk.fingerprint(), as_identity.fingerprint());
     let identity = zid::derive_identity_signing_key(&fixed_neural_key(), IDENTITY).unwrap();
     assert_ne!(pk.did(), identity.did());
 }
@@ -71,6 +78,22 @@ fn from_did_is_strict() {
             "accepted {s:?}"
         );
     }
+}
+
+/// Code L6: a long suffix is refused before base58 decoding, which takes
+/// time quadratic in its input. 1,000,000 characters took 200 s in 0.4.0.
+#[test]
+fn from_did_rejects_long_suffix_without_decoding() {
+    let huge = format!("{DID_PREFIX}{}", "z".repeat(1_000_000));
+    assert!(matches!(
+        Fingerprint::from_did(&huge),
+        Err(CryptoError::InvalidDid(_))
+    ));
+    let just_over = format!("{DID_PREFIX}{}", "z".repeat(45));
+    assert!(Fingerprint::from_did(&just_over).is_err());
+    let longest = Fingerprint::from_bytes([0xFF; 32]).to_did();
+    assert_eq!(longest.len(), DID_PREFIX.len() + 44);
+    assert!(Fingerprint::from_did(&longest).is_ok());
 }
 
 #[test]

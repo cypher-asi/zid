@@ -2,6 +2,16 @@
 //!
 //! Encoded [`MachinePublicKey`] (4173 bytes):
 //! `version (1) || ML-DSA-87 vk (2592) || ML-KEM-1024 ek (1568) || caps (u32 LE) || epoch (u64 LE)`.
+//!
+//! Capabilities are enforced on the holder's side: [`MachineKeyPair::sign`]
+//! needs [`SIGN`](MachineKeyCapabilities::SIGN) and
+//! [`MachineKeyPair::decapsulate`] needs
+//! [`ENCRYPT`](MachineKeyCapabilities::ENCRYPT). That guards against
+//! mistakes by whoever holds the key; it proves nothing to anyone else. The
+//! flags are not part of key derivation, and the flags in a
+//! [`MachinePublicKey`] someone hands you are only a claim: a verifier must
+//! rely on capabilities only from an identity-signed statement about the
+//! machine key, never from the key encoding itself.
 
 use ml_dsa::MlDsa87;
 use ml_kem::{KeyExport, MlKem1024};
@@ -10,11 +20,12 @@ use zeroize::Zeroize;
 use crate::error::CryptoError;
 use crate::fingerprint::Fingerprint;
 use crate::keys::capabilities::MachineKeyCapabilities;
-use crate::keys::identity::{ml_dsa87_from_seed, IdentityVerifyingKey};
-use crate::ops::encapsulation::ML_KEM_1024_ENCAPSULATION_KEY_LEN;
+use crate::keys::identity::ml_dsa87_from_seed;
+use crate::ops::context::{SigningContext, SigningRole};
+use crate::ops::encapsulation::{KemAlgorithm, ML_KEM_1024_ENCAPSULATION_KEY_LEN};
 use crate::ops::signing::{
     decode_ml_dsa87_vk, encode_ml_dsa87_vk, sign_ml_dsa87, verify_ml_dsa87, Signature,
-    ML_DSA_87_VERIFYING_KEY_LEN,
+    SignatureAlgorithm, ML_DSA_87_VERIFYING_KEY_LEN,
 };
 
 /// Version byte of the [`MachinePublicKey`] encoding.
@@ -34,8 +45,22 @@ pub struct MachineKeyPair {
 
 impl MachineKeyPair {
     /// Deterministically build the key pair from a 32-byte ML-DSA seed and a
-    /// 64-byte ML-KEM seed (`d || z`).
+    /// 64-byte ML-KEM seed (`d || z`), with any capabilities and epoch.
+    ///
+    /// Test-only (`testkit` feature): in a shipped build machine keys come
+    /// from [`derive_machine_keypair`](crate::derive_machine_keypair).
+    #[cfg(feature = "testkit")]
     pub fn from_seeds(
+        sign_seed: &[u8; 32],
+        kem_seed: &[u8; 64],
+        capabilities: MachineKeyCapabilities,
+        epoch: u64,
+    ) -> Self {
+        Self::from_derived_seeds(sign_seed, kem_seed, capabilities, epoch)
+    }
+
+    /// Build the key pair from seeds derived by `ops::derivation`.
+    pub(crate) fn from_derived_seeds(
         sign_seed: &[u8; 32],
         kem_seed: &[u8; 64],
         capabilities: MachineKeyCapabilities,
@@ -52,9 +77,29 @@ impl MachineKeyPair {
         }
     }
 
-    /// Sign `msg` (hedged ML-DSA-87, OS randomness).
-    pub fn sign(&self, msg: &[u8]) -> Result<Signature, CryptoError> {
-        sign_ml_dsa87(&self.ml_dsa, msg)
+    /// Sign `msg` under `ctx` (pure, hedged ML-DSA-87 with OS randomness).
+    ///
+    /// Fails with [`CryptoError::CapabilityDenied`] without the
+    /// [`SIGN`](MachineKeyCapabilities::SIGN) capability, and with
+    /// [`CryptoError::InvalidSigningContext`] unless `ctx` is a
+    /// [`machine`](SigningRole::Machine) context.
+    pub fn sign(&self, ctx: &SigningContext, msg: &[u8]) -> Result<Signature, CryptoError> {
+        self.require(MachineKeyCapabilities::SIGN, "SIGN")?;
+        sign_ml_dsa87(&self.ml_dsa, ctx.bytes_for(SigningRole::Machine)?, msg)
+    }
+
+    /// Fail with [`CryptoError::CapabilityDenied`] unless this key pair has
+    /// `flag` (named `name` in the error).
+    pub(crate) fn require(
+        &self,
+        flag: MachineKeyCapabilities,
+        name: &'static str,
+    ) -> Result<(), CryptoError> {
+        if self.capabilities.contains(flag) {
+            Ok(())
+        } else {
+            Err(CryptoError::CapabilityDenied { capability: name })
+        }
     }
 
     /// The corresponding public key.
@@ -109,24 +154,36 @@ impl MachinePublicKey {
     /// Encoded length in bytes.
     pub const ENCODED_LEN: usize = EPOCH_START + 8;
 
-    /// Verify a signature over `msg` with the ML-DSA-87 key.
-    pub fn verify(&self, msg: &[u8], sig: &Signature) -> Result<(), CryptoError> {
-        verify_ml_dsa87(&self.ml_dsa, msg, sig)
+    /// Verify a signature over `msg` made under `ctx` with the ML-DSA-87 key.
+    ///
+    /// `ctx` must be a [`machine`](SigningRole::Machine) context; another
+    /// role is [`CryptoError::InvalidSigningContext`]. The capabilities in
+    /// this public key are not checked: they are the holder's claim.
+    pub fn verify(
+        &self,
+        ctx: &SigningContext,
+        msg: &[u8],
+        sig: &Signature,
+    ) -> Result<(), CryptoError> {
+        verify_ml_dsa87(&self.ml_dsa, ctx.bytes_for(SigningRole::Machine)?, msg, sig)
+    }
+
+    /// Verify a signature made by zid 0.4.0, with an empty context.
+    ///
+    /// **Migration only.** An empty-context signature is bound to no role
+    /// or purpose; never accept one for new data.
+    pub fn verify_legacy(&self, msg: &[u8], sig: &Signature) -> Result<(), CryptoError> {
+        verify_ml_dsa87(&self.ml_dsa, &[], msg, sig)
     }
 
     /// Fingerprint of the ML-DSA-87 key (same function as identity keys).
     pub fn fingerprint(&self) -> Fingerprint {
-        self.signing_key().fingerprint()
+        Fingerprint::compute(SignatureAlgorithm::MlDsa87, &self.ml_dsa_bytes())
     }
 
     /// `did:zid:` identifier of the ML-DSA-87 key.
     pub fn did(&self) -> String {
         self.fingerprint().to_did()
-    }
-
-    /// The ML-DSA-87 key as an [`IdentityVerifyingKey`].
-    pub fn signing_key(&self) -> IdentityVerifyingKey {
-        IdentityVerifyingKey::from_ml_dsa(self.ml_dsa.clone())
     }
 
     /// ML-DSA-87 verifying key bytes (2592).
@@ -147,6 +204,22 @@ impl MachinePublicKey {
     /// The epoch (rotation counter) of this key set.
     pub fn epoch(&self) -> u64 {
         self.epoch
+    }
+
+    /// Both public keys, each behind its algorithm id:
+    /// `sig_alg (1) || ML-DSA-87 vk (2592) || kem_alg (1) || ML-KEM-1024 ek (1568)`.
+    ///
+    /// Names the recipient in [`SharedSecret::derive_key`](crate::SharedSecret::derive_key);
+    /// capabilities and epoch are left out on purpose, they are not keys.
+    pub(crate) fn tagged_keys(&self) -> Vec<u8> {
+        let dsa = self.ml_dsa_bytes();
+        let kem = self.ml_kem_bytes();
+        let mut out = Vec::with_capacity(2 + dsa.len() + kem.len());
+        out.push(SignatureAlgorithm::MlDsa87.id());
+        out.extend_from_slice(&dsa);
+        out.push(KemAlgorithm::MlKem1024.id());
+        out.extend_from_slice(&kem);
+        out
     }
 
     /// Encode as `version || ml_dsa_vk || ml_kem_ek || caps_le || epoch_le`.
@@ -226,7 +299,7 @@ mod tests {
     use super::*;
 
     fn keypair() -> MachineKeyPair {
-        MachineKeyPair::from_seeds(&[1u8; 32], &[2u8; 64], MachineKeyCapabilities::SIGN, 7)
+        MachineKeyPair::from_derived_seeds(&[1u8; 32], &[2u8; 64], MachineKeyCapabilities::SIGN, 7)
     }
 
     #[test]
@@ -242,7 +315,62 @@ mod tests {
         assert_eq!(back, pk);
         assert_eq!(back.epoch(), 7);
         assert_eq!(back.capabilities(), MachineKeyCapabilities::SIGN);
-        assert_eq!(pk.signing_key().fingerprint(), pk.fingerprint());
+        let identity_view = crate::IdentityVerifyingKey::from_bytes(
+            &[
+                &[SignatureAlgorithm::MlDsa87.id()],
+                pk.ml_dsa_bytes().as_slice(),
+            ]
+            .concat(),
+        )
+        .unwrap();
+        assert_eq!(identity_view.fingerprint(), pk.fingerprint());
+    }
+
+    #[test]
+    fn sign_needs_capability_and_machine_context() {
+        let ctx = SigningContext::machine("test").unwrap();
+        let kp = keypair();
+        let pk = kp.public_key();
+        let sig = kp.sign(&ctx, b"msg").unwrap();
+        assert!(pk.verify(&ctx, b"msg", &sig).is_ok());
+        assert!(pk.verify_legacy(b"msg", &sig).is_err());
+
+        let identity_ctx = SigningContext::identity("test").unwrap();
+        assert!(matches!(
+            kp.sign(&identity_ctx, b"msg"),
+            Err(CryptoError::InvalidSigningContext(_))
+        ));
+        assert!(matches!(
+            pk.verify(&identity_ctx, b"msg", &sig),
+            Err(CryptoError::InvalidSigningContext(_))
+        ));
+
+        let fetch_only = MachineKeyPair::from_derived_seeds(
+            &[1u8; 32],
+            &[2u8; 64],
+            MachineKeyCapabilities::FETCH,
+            7,
+        );
+        assert!(matches!(
+            fetch_only.sign(&ctx, b"msg"),
+            Err(CryptoError::CapabilityDenied { capability: "SIGN" })
+        ));
+    }
+
+    #[test]
+    fn tagged_keys_layout() {
+        let pk = keypair().public_key();
+        let tagged = pk.tagged_keys();
+        assert_eq!(
+            tagged,
+            [
+                &[1u8][..],
+                &pk.ml_dsa_bytes(),
+                &[1u8][..],
+                &pk.ml_kem_bytes()
+            ]
+            .concat()
+        );
     }
 
     #[test]

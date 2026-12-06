@@ -1,8 +1,9 @@
 //! Compiles and runs the Rust examples in `README.md`.
 //!
-//! `src/` is a copy of the-grid's `crates/zid` and cannot include the README
-//! as crate docs, so its examples are not doctests. Instead each example is
-//! copied verbatim into a test below, and `readme_examples_are_compiled`
+//! `src/` does not include the README as crate docs (0.4.0 copied `src/`
+//! from the-grid's `crates/zid`), so its examples are not doctests. Instead
+//! each example is copied verbatim into a test below, and
+//! `readme_examples_are_compiled`
 //! fails when a README example is not found in this file. Edit a README
 //! example and its test together.
 //!
@@ -18,14 +19,16 @@ const README_RUST_BLOCKS: usize = 3;
 
 #[test]
 fn readme_identity_keys_and_dids() -> Result<(), zid::CryptoError> {
-    use zid::{derive_identity_signing_key, Fingerprint, IdentityId, NeuralKey};
+    use zid::{derive_identity_signing_key, Fingerprint, IdentityId, NeuralKey, SigningContext};
 
     let nk = NeuralKey::generate()?;
     let sk = derive_identity_signing_key(&nk, IdentityId::new([1; 16]))?;
     let vk = sk.verifying_key();
 
-    let sig = sk.sign(b"hello")?;
-    vk.verify(b"hello", &sig)?;
+    // Every signature names its role and purpose: `zid:v3:identity:login`.
+    let ctx = SigningContext::identity("login")?;
+    let sig = sk.sign(&ctx, b"hello")?;
+    vk.verify(&ctx, b"hello", &sig)?;
 
     let did = vk.did();
     assert!(did.starts_with("did:zid:"));
@@ -38,7 +41,7 @@ fn readme_identity_keys_and_dids() -> Result<(), zid::CryptoError> {
 fn readme_machine_keys_and_encapsulation() -> Result<(), zid::CryptoError> {
     use zid::{
         derive_machine_keypair, EncapBundle, IdentityId, MachineId, MachineKeyCapabilities,
-        MachinePublicKey, NeuralKey,
+        MachinePublicKey, NeuralKey, SigningContext,
     };
 
     let nk = NeuralKey::generate()?;
@@ -50,25 +53,30 @@ fn readme_machine_keys_and_encapsulation() -> Result<(), zid::CryptoError> {
         MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT,
     )?;
 
-    // Publish the public key; anyone can encapsulate to it.
+    // Publish the public key; anyone can encapsulate to it. Get keys from the
+    // secret with derive_key, bound to a purpose, the recipient and the bundle.
     let public = MachinePublicKey::from_bytes(&machine.public_key().to_bytes())?;
     let (sender_secret, bundle) = public.encapsulate()?;
+    let sender_key = sender_secret.derive_key::<32>("example-envelope", &public, &bundle)?;
 
-    // Only the machine can decapsulate.
+    // Only the machine can decapsulate (it needs the ENCRYPT capability).
     let bundle = EncapBundle::from_bytes(&bundle.to_bytes())?;
     let receiver_secret = machine.decapsulate(&bundle)?;
-    assert_eq!(sender_secret.as_bytes(), receiver_secret.as_bytes());
+    let receiver_key =
+        receiver_secret.derive_key::<32>("example-envelope", &machine.public_key(), &bundle)?;
+    assert_eq!(*sender_key, *receiver_key);
 
-    // Machine keys sign too.
-    let sig = machine.sign(b"payload")?;
-    public.verify(b"payload", &sig)?;
+    // Machine keys sign too (with SIGN), under machine contexts.
+    let ctx = SigningContext::machine("payload")?;
+    let sig = machine.sign(&ctx, b"payload")?;
+    public.verify(&ctx, b"payload", &sig)?;
     Ok(())
 }
 
 #[cfg(feature = "shamir")]
 #[test]
 fn readme_shamir_shares() -> Result<(), zid::CryptoError> {
-    use zid::{generate_identity, sign_with_shares, verify_shares, IdentityId};
+    use zid::{generate_identity, sign_with_shares, verify_shares, IdentityId, SigningContext};
 
     let identity_id = IdentityId::new([1; 16]);
     let bundle = generate_identity(3, 5, identity_id, &mut rand::thread_rng())?;
@@ -78,8 +86,9 @@ fn readme_shamir_shares() -> Result<(), zid::CryptoError> {
     let info = verify_shares(&bundle.shares[..3], identity_id)?;
     assert_eq!(info.did, bundle.did);
 
-    let sig = sign_with_shares(&bundle.shares[1..4], identity_id, b"hello")?;
-    bundle.verifying_key.verify(b"hello", &sig)?;
+    let ctx = SigningContext::identity("login")?;
+    let sig = sign_with_shares(&bundle.shares[1..4], identity_id, &ctx, b"hello")?;
+    bundle.verifying_key.verify(&ctx, b"hello", &sig)?;
     Ok(())
 }
 

@@ -3,10 +3,11 @@
 Post-quantum-only identity keys: one 256-bit root secret derives ML-DSA-87
 signing keys and ML-KEM-1024 encapsulation keys with HKDF-SHA-512.
 
-Since 0.4.0 this crate tracks the ZID of
-[the-grid](https://github.com/cypher-asi/the-grid) (`crates/zid`). Its `src/`
-and `tests/it/` are copies of the grid's at grid commit `ce78353`. See
-[Tracking the-grid](#tracking-the-grid).
+0.4.0 was the ZID of [the-grid](https://github.com/cypher-asi/the-grid)
+(`crates/zid`, grid commit `ce78353`). The next release, 0.5.0, diverges
+from it: the security review's proposals land here as code, starting with
+signing contexts, a bound KDF for shared secrets and enforced capabilities.
+See [Tracking the-grid](#tracking-the-grid).
 
 0.4.0 is not compatible with 0.3 or earlier. Ed25519 and X25519 are gone, and
 the same NeuralKey derives different keys. See `CHANGELOG.md`.
@@ -24,12 +25,21 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
 - **Epoch**: a rotation counter. A new epoch derives a fresh machine key set
   from the same NeuralKey.
 - **MachineKeyCapabilities**: bit flags (`SIGN`, `ENCRYPT`, `STORE`,
-  `FETCH`, ...) that say what a machine key may do.
-- **Signature**: an ML-DSA-87 signature, hedged (randomized with OS
-  randomness) with an empty context, tagged with its algorithm.
+  `FETCH`, ...) that say what a machine key may do. `MachineKeyPair::sign`
+  needs `SIGN` and `decapsulate` needs `ENCRYPT`; the other flags are for
+  the application.
+- **Signature**: a pure ML-DSA-87 signature, hedged (randomized with OS
+  randomness), tagged with its algorithm.
+- **SigningContext**: the role and purpose a signature is made for,
+  `zid:v3:<role>:<purpose>` (for example `zid:v3:identity:machine-cert`),
+  passed as the FIPS 204 context string. Every `sign` and `verify` takes
+  one, and a key accepts only contexts of its own role (`identity` or
+  `machine`). `verify_legacy` checks the empty-context signatures of 0.4.0,
+  for migration only.
 - **EncapBundle / SharedSecret**: ML-KEM-1024 encapsulation to a machine
   public key. It is anonymous: the bundle does not identify or authenticate
-  the sender.
+  the sender. `SharedSecret::derive_key` turns the secret into a key bound
+  to a purpose, the recipient's public keys and the bundle.
 - **Fingerprint / DID**: `SHA3-256("zid:fingerprint:v2" || alg_id || vk)` of
   an ML-DSA-87 verifying key, written as `did:zid:` + base58. Fingerprints
   compare in constant time.
@@ -65,6 +75,22 @@ non-canonical key or DID, or an unknown capability bit is an error.
 (`KemAlgorithm`). `MACHINE_PUBLIC_KEY_VERSION` is 1. With the `serde`
 feature a `Signature` serializes as its tagged bytes and is decoded strictly.
 
+A `Signature` does not record its signing context: the verifier names the
+context it expects. A signing context is at most 255 bytes; its purpose is
+non-empty and uses only `a-z`, `0-9`, `-`, `.`, `_` and `:`. A DID suffix
+longer than 44 characters is refused before it is decoded.
+
+`SharedSecret::derive_key::<N>` (N from 16 to 64) is HKDF-SHA-512 with no
+salt, the shared secret as input key material, and this info, where
+`lp(x)` is `x` behind its length as u32 big-endian:
+
+```text
+lp("zid:v3:kem-derive-key") ‖ lp(purpose)
+  ‖ lp(sig_alg ‖ ML-DSA-87 vk ‖ kem_alg ‖ ML-KEM-1024 ek)   (the recipient)
+  ‖ lp(kem_alg ‖ ciphertext)                               (the bundle)
+  ‖ N as u32 big-endian
+```
+
 ## Features
 
 | Feature   | Default | Description                                              |
@@ -84,14 +110,16 @@ Change an example and its test together.
 ### Identity keys and DIDs
 
 ```rust
-use zid::{derive_identity_signing_key, Fingerprint, IdentityId, NeuralKey};
+use zid::{derive_identity_signing_key, Fingerprint, IdentityId, NeuralKey, SigningContext};
 
 let nk = NeuralKey::generate()?;
 let sk = derive_identity_signing_key(&nk, IdentityId::new([1; 16]))?;
 let vk = sk.verifying_key();
 
-let sig = sk.sign(b"hello")?;
-vk.verify(b"hello", &sig)?;
+// Every signature names its role and purpose: `zid:v3:identity:login`.
+let ctx = SigningContext::identity("login")?;
+let sig = sk.sign(&ctx, b"hello")?;
+vk.verify(&ctx, b"hello", &sig)?;
 
 let did = vk.did();
 assert!(did.starts_with("did:zid:"));
@@ -105,7 +133,7 @@ assert!(Fingerprint::from_did(&did)? == vk.fingerprint());
 ```rust
 use zid::{
     derive_machine_keypair, EncapBundle, IdentityId, MachineId, MachineKeyCapabilities,
-    MachinePublicKey, NeuralKey,
+    MachinePublicKey, NeuralKey, SigningContext,
 };
 
 let nk = NeuralKey::generate()?;
@@ -117,25 +145,30 @@ let machine = derive_machine_keypair(
     MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT,
 )?;
 
-// Publish the public key; anyone can encapsulate to it.
+// Publish the public key; anyone can encapsulate to it. Get keys from the
+// secret with derive_key, bound to a purpose, the recipient and the bundle.
 let public = MachinePublicKey::from_bytes(&machine.public_key().to_bytes())?;
 let (sender_secret, bundle) = public.encapsulate()?;
+let sender_key = sender_secret.derive_key::<32>("example-envelope", &public, &bundle)?;
 
-// Only the machine can decapsulate.
+// Only the machine can decapsulate (it needs the ENCRYPT capability).
 let bundle = EncapBundle::from_bytes(&bundle.to_bytes())?;
 let receiver_secret = machine.decapsulate(&bundle)?;
-assert_eq!(sender_secret.as_bytes(), receiver_secret.as_bytes());
+let receiver_key =
+    receiver_secret.derive_key::<32>("example-envelope", &machine.public_key(), &bundle)?;
+assert_eq!(*sender_key, *receiver_key);
 
-// Machine keys sign too.
-let sig = machine.sign(b"payload")?;
-public.verify(b"payload", &sig)?;
+// Machine keys sign too (with SIGN), under machine contexts.
+let ctx = SigningContext::machine("payload")?;
+let sig = machine.sign(&ctx, b"payload")?;
+public.verify(&ctx, b"payload", &sig)?;
 # Ok::<(), zid::CryptoError>(())
 ```
 
 ### Shamir shares
 
 ```rust
-use zid::{generate_identity, sign_with_shares, verify_shares, IdentityId};
+use zid::{generate_identity, sign_with_shares, verify_shares, IdentityId, SigningContext};
 
 let identity_id = IdentityId::new([1; 16]);
 let bundle = generate_identity(3, 5, identity_id, &mut rand::thread_rng())?;
@@ -145,8 +178,9 @@ let bundle = generate_identity(3, 5, identity_id, &mut rand::thread_rng())?;
 let info = verify_shares(&bundle.shares[..3], identity_id)?;
 assert_eq!(info.did, bundle.did);
 
-let sig = sign_with_shares(&bundle.shares[1..4], identity_id, b"hello")?;
-bundle.verifying_key.verify(b"hello", &sig)?;
+let ctx = SigningContext::identity("login")?;
+let sig = sign_with_shares(&bundle.shares[1..4], identity_id, &ctx, b"hello")?;
+bundle.verifying_key.verify(&ctx, b"hello", &sig)?;
 # Ok::<(), zid::CryptoError>(())
 ```
 
@@ -162,9 +196,9 @@ general-purpose hash, and the implementations (the pre-1.0 `ml-dsa` and
 `ml-kem` crates) are neither audited nor validated. zid does not claim to
 comply with CNSA 2.0.
 
-zid 0.4.0 gives you keys, signatures and a KEM. It is not a protocol, and
-it leaves these checks to the caller. Each one is an open finding of the
-review, proposed to the-grid in
+zid gives you keys, signatures and a KEM. It is not a protocol, and it
+leaves the checks below to the caller. Each one is a finding of the
+review, with its fix in
 [`docs/upstream-proposals.md`](docs/upstream-proposals.md):
 
 - **Authenticate the whole `MachinePublicKey` before encapsulating to it.**
@@ -175,17 +209,23 @@ review, proposed to the-grid in
   A wrong, altered or missing share gives a different key and no error.
   Call `verify_shares` and check its `did` before `sign_with_shares` or
   `derive_machine_keypair_from_shares`.
-- **Put the role and purpose in every message you sign.** Signatures have
-  no context, and identity and machine keys are the same kind of key, so a
-  signature made for one purpose verifies for any other.
+- **Give every protocol message its own signing purpose.** Since 0.5.0
+  each signature is bound to a `SigningContext`, and a key accepts only
+  contexts of its own role, but zid cannot tell two of your protocols apart
+  if they use the same purpose. Accept `verify_legacy` (empty context) only
+  for data stored before 0.5.0.
 - **Give `shamir_split` a cryptographic, OS-seeded RNG.** It accepts any
   RNG; with a predictable one a single share reveals the root secret.
-- **Do not use a `SharedSecret` as a key directly.** Derive keys from it
-  with a KDF that also takes the recipient's key and the purpose.
-  `decapsulate` returns `Ok` with an unrelated secret for a ciphertext made
-  for another key, so only an authenticated decryption shows it was right.
-- **Capabilities are not enforced.** `sign` and `decapsulate` work whatever
-  the flags say. Check them yourself, on a key you have authenticated.
+- **Get keys from a `SharedSecret` with `derive_key`**, never from
+  `expose_raw` (`as_bytes` is deprecated). `decapsulate` returns `Ok` with
+  an unrelated secret for a ciphertext made for another key, so only an
+  authenticated decryption with the derived key shows it was right; a
+  sender who must be known signs the bundle under a signing context.
+- **Capabilities guard the holder, not the verifier.** `sign` refuses
+  without `SIGN` and `decapsulate` without `ENCRYPT`, which stops mistakes
+  by whoever holds the key. The flags in a `MachinePublicKey` you were
+  handed are only a claim; trust capabilities only from a statement the
+  identity signed.
 - **There is no forward secrecy, and zid is not a session protocol.** Every
   machine KEM key of every epoch derives from the root secret, so whoever
   gets the root secret or enough shares can decrypt everything recorded.
@@ -207,19 +247,23 @@ Rust 1.87 (`rust-version` in `Cargo.toml`), required by `ml-dsa` 0.1.
 
 ## Tracking the-grid
 
-the-grid vendored zid as a post-quantum-only fork in `crates/zid`. From
-0.4.0 this repo follows that fork instead of keeping the hybrid crate:
+the-grid vendored zid as a post-quantum-only fork in `crates/zid`. 0.4.0
+of this repo is that fork:
 
-- `src/` and `tests/it/` are copied unchanged from the-grid's `crates/zid`
-  (`src/` and `tests/`) at grid commit `ce78353` (2026-12-06).
+- In 0.4.0, `src/` and `tests/it/` were copied unchanged from the-grid's
+  `crates/zid` (`src/` and `tests/`) at grid commit `ce78353` (2026-12-06).
+  Since then they diverge: the review proposals are implemented here
+  directly (see `CHANGELOG.md`), and a re-sync from the grid is no longer
+  a plain copy.
 - `Cargo.toml` is the grid's, with this repo's version (0.4.0, because this
   repo already released a different 0.3.0) and an empty `[workspace]` table
   so the crate builds inside another workspace.
 - This README, `tests/readme.rs` (the README example tests),
   `tests/known_answers.rs` and `tests/vectors/` (known-answer tests that
   pin keys, DIDs and encodings to bytes recorded from grid `ce78353`),
-  `CHANGELOG.md`, `Cargo.lock` and `docs/` belong to this repo. A re-sync
-  replaces only `src/` and `tests/it/`.
+  `CHANGELOG.md`, `Cargo.lock` and `docs/` belong to this repo. A change
+  taken from the grid is now merged by hand, and must pass the known-answer
+  tests unchanged.
 
 `docs/the-grid-differences.md` records the matched commit, what stays in
 the-grid, how to re-sync, and open findings to fix in the-grid first.

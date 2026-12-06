@@ -53,7 +53,7 @@ fn derive_machine_keypair_from_shares_round_trip() {
 
     let (secret_a, bundle) = direct.public_key().encapsulate().unwrap();
     let secret_b = from_shares.decapsulate(&bundle).unwrap();
-    assert_eq!(secret_a.as_bytes(), secret_b.as_bytes());
+    assert_eq!(secret_a.expose_raw(), secret_b.expose_raw());
 }
 
 #[test]
@@ -68,9 +68,13 @@ fn generate_identity_end_to_end() {
     assert_eq!(info.verifying_key, bundle.verifying_key);
     assert_eq!(info.did, bundle.did);
 
-    let sig = sign_with_shares(&bundle.shares[..3], IDENTITY, b"threshold").unwrap();
-    assert!(bundle.verifying_key.verify(b"threshold", &sig).is_ok());
-    assert!(bundle.verifying_key.verify(b"other", &sig).is_err());
+    let ctx = zid::SigningContext::identity("threshold").unwrap();
+    let sig = sign_with_shares(&bundle.shares[..3], IDENTITY, &ctx, b"threshold").unwrap();
+    assert!(bundle
+        .verifying_key
+        .verify(&ctx, b"threshold", &sig)
+        .is_ok());
+    assert!(bundle.verifying_key.verify(&ctx, b"other", &sig).is_err());
 }
 
 #[test]

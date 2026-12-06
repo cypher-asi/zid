@@ -12,7 +12,7 @@ use rand::SeedableRng;
 use zid::{
     derive_identity_signing_key, derive_machine_keypair, derive_machine_keypair_from_shares,
     shamir_combine, shamir_split, sign_with_shares, verify_shares, IdentityId, MachineId,
-    NeuralKey, ShamirShare,
+    NeuralKey, ShamirShare, SigningContext,
 };
 
 use crate::{capabilities, config, epoch, fail, id_bytes, message, root_key, Tier};
@@ -147,7 +147,7 @@ proptest! {
         caps in capabilities(),
     ) {
         let shares = layout.pick(&split(&root, &layout, rng_seed)?, layout.threshold);
-        let nk = NeuralKey::from_bytes(root);
+        let nk = NeuralKey::from_bytes(&root);
         let identity = IdentityId::new(identity);
         let machine = MachineId::new(machine);
 
@@ -180,10 +180,11 @@ proptest! {
     ) {
         let shares = layout.pick(&split(&root, &layout, rng_seed)?, layout.threshold);
         let identity = IdentityId::new(identity);
-        let vk = derive_identity_signing_key(&NeuralKey::from_bytes(root), identity)
+        let vk = derive_identity_signing_key(&NeuralKey::from_bytes(&root), identity)
             .map_err(fail)?
             .verifying_key();
-        let sig = sign_with_shares(&shares, identity, &msg).map_err(fail)?;
-        prop_assert!(vk.verify(&msg, &sig).is_ok());
+        let ctx = SigningContext::identity("property").map_err(fail)?;
+        let sig = sign_with_shares(&shares, identity, &ctx, &msg).map_err(fail)?;
+        prop_assert!(vk.verify(&ctx, &msg, &sig).is_ok());
     }
 }

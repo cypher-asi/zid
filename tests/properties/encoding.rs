@@ -10,8 +10,8 @@ use serde_test::{assert_de_tokens_error, assert_tokens, Token};
 use zid::{
     CryptoError, EncapBundle, Fingerprint, IdentityId, IdentitySigningKey, IdentityVerifyingKey,
     KemAlgorithm, MachineId, MachineKeyCapabilities, MachineKeyPair, MachinePublicKey, ShamirShare,
-    Signature, SignatureAlgorithm, DID_PREFIX, MACHINE_PUBLIC_KEY_VERSION, ML_DSA_87_SIGNATURE_LEN,
-    ML_KEM_1024_CIPHERTEXT_LEN,
+    Signature, SignatureAlgorithm, SigningContext, DID_PREFIX, MACHINE_PUBLIC_KEY_VERSION,
+    ML_DSA_87_SIGNATURE_LEN, ML_KEM_1024_CIPHERTEXT_LEN,
 };
 
 use crate::{capabilities, config, distinct_pair, epoch, fail, id_bytes, message, Tier};
@@ -31,9 +31,9 @@ fn machine_key_pair() -> impl Strategy<Value = MachineKeyPair> {
         })
 }
 
-/// Longest DID suffix generated for parsing is 60 characters (code L6:
-/// `from_did` is quadratic in its input). The patterns below use the
-/// base58 alphabet of `did:zid:`, `[1-9A-HJ-NP-Za-km-z]`.
+/// The patterns below use the base58 alphabet of `did:zid:`,
+/// `[1-9A-HJ-NP-Za-km-z]`; suffixes reach 60 characters, past the 44 that
+/// `from_did` accepts.
 ///
 /// Strings worth parsing as DIDs, all short: base58 suffixes around the
 /// 32-byte length, leading `1`s, arbitrary text, and wrong prefixes.
@@ -99,6 +99,15 @@ proptest! {
         prop_assert!(fp.matches_did(&did).is_ok());
         prop_assert_eq!(fp.as_bytes(), &bytes);
         prop_assert_eq!(Fingerprint::from(bytes), fp);
+    }
+
+    /// Code L6: a suffix over 44 characters is refused whatever it holds,
+    /// before base58 decoding (which is quadratic in its input).
+    #[test]
+    fn from_did_refuses_long_suffixes(suffix in "[1-9A-HJ-NP-Za-km-z]{45,2000}") {
+        let did = format!("{DID_PREFIX}{suffix}");
+        let refused = matches!(Fingerprint::from_did(&did), Err(CryptoError::InvalidDid(_)));
+        prop_assert!(refused);
     }
 
     #[test]
@@ -311,10 +320,24 @@ proptest! {
 
     #[test]
     fn encapsulation_round_trips_through_bundle_bytes(pair in machine_key_pair()) {
-        let (sent, bundle) = pair.public_key().encapsulate().map_err(fail)?;
+        let pk = pair.public_key();
+        let (sent, bundle) = pk.encapsulate().map_err(fail)?;
         let received_bundle = EncapBundle::from_bytes(&bundle.to_bytes()).map_err(fail)?;
-        let received = pair.decapsulate(&received_bundle).map_err(fail)?;
-        prop_assert_eq!(sent.as_bytes(), received.as_bytes());
+        match pair.decapsulate(&received_bundle) {
+            Ok(received) => {
+                prop_assert!(pair.capabilities().contains(MachineKeyCapabilities::ENCRYPT));
+                prop_assert_eq!(sent.expose_raw(), received.expose_raw());
+                let sent_key = sent.derive_key::<32>("property", &pk, &bundle).map_err(fail)?;
+                let received_key = received
+                    .derive_key::<32>("property", &pk, &received_bundle)
+                    .map_err(fail)?;
+                prop_assert_eq!(*sent_key, *received_key);
+            }
+            Err(CryptoError::CapabilityDenied { .. }) => {
+                prop_assert!(!pair.capabilities().contains(MachineKeyCapabilities::ENCRYPT));
+            }
+            Err(e) => return Err(fail(e)),
+        }
     }
 }
 
@@ -325,12 +348,14 @@ proptest! {
     fn signature_round_trips_through_bytes_and_serde(
         seed in any::<[u8; 32]>(),
         (msg, other) in distinct_pair(message()),
+        (purpose, other_purpose) in distinct_pair("[a-z0-9._:-]{1,40}"),
         cut in any::<Index>(),
         extra in any::<[u8; 4]>(),
     ) {
         let sk = IdentitySigningKey::from_seed(&seed);
         let vk = sk.verifying_key();
-        let sig = sk.sign(&msg).map_err(fail)?;
+        let ctx = SigningContext::identity(&purpose).map_err(fail)?;
+        let sig = sk.sign(&ctx, &msg).map_err(fail)?;
         prop_assert_eq!(sig.algorithm(), SignatureAlgorithm::MlDsa87);
         prop_assert_eq!(sig.as_bytes().len(), ML_DSA_87_SIGNATURE_LEN);
 
@@ -339,8 +364,11 @@ proptest! {
         prop_assert_eq!(bytes[0], SignatureAlgorithm::MlDsa87.id());
         let decoded = Signature::from_bytes(&bytes).map_err(fail)?;
         prop_assert_eq!(&decoded, &sig);
-        prop_assert!(vk.verify(&msg, &decoded).is_ok());
-        prop_assert!(vk.verify(&other, &decoded).is_err());
+        prop_assert!(vk.verify(&ctx, &msg, &decoded).is_ok());
+        prop_assert!(vk.verify(&ctx, &other, &decoded).is_err());
+        let other_ctx = SigningContext::identity(&other_purpose).map_err(fail)?;
+        prop_assert!(vk.verify(&other_ctx, &msg, &decoded).is_err());
+        prop_assert!(vk.verify_legacy(&msg, &decoded).is_err());
 
         // Decoding fails on length before it looks at the signature, so one
         // random truncation per case covers the length check.

@@ -11,6 +11,7 @@ use crate::keys::capabilities::MachineKeyCapabilities;
 use crate::keys::identity::IdentityVerifyingKey;
 use crate::keys::machine::MachineKeyPair;
 use crate::keys::neural::NeuralKey;
+use crate::ops::context::SigningContext;
 use crate::ops::derivation::{derive_identity_signing_key, derive_machine_keypair};
 use crate::ops::signing::Signature;
 use crate::sharing::shamir::{self, ShamirShare};
@@ -79,14 +80,16 @@ pub fn verify_shares(
     })
 }
 
-/// Sign a message with the identity key, reconstructed ephemerally from shares.
+/// Sign a message under `ctx` with the identity key, reconstructed
+/// ephemerally from shares. `ctx` must be an identity context.
 pub fn sign_with_shares(
     shares: &[ShamirShare],
     identity_id: IdentityId,
+    ctx: &SigningContext,
     msg: &[u8],
 ) -> Result<Signature, CryptoError> {
     with_neural_key(shares, |nk| {
-        derive_identity_signing_key(nk, identity_id)?.sign(msg)
+        derive_identity_signing_key(nk, identity_id)?.sign(ctx, msg)
     })
 }
 
@@ -111,7 +114,7 @@ fn with_neural_key<T>(
     f: impl FnOnce(&NeuralKey) -> Result<T, CryptoError>,
 ) -> Result<T, CryptoError> {
     let secret = shamir::combine(shares)?;
-    let nk = NeuralKey::from_bytes(*secret);
+    let nk = NeuralKey::from_bytes(&secret);
     drop(secret);
     f(&nk)
 }
@@ -130,8 +133,9 @@ mod tests {
         let info = verify_shares(&bundle.shares[1..], ID).unwrap();
         assert_eq!(info.verifying_key, bundle.verifying_key);
         assert_eq!(info.did, bundle.did);
-        let sig = sign_with_shares(&bundle.shares[..2], ID, b"hello").unwrap();
-        assert!(bundle.verifying_key.verify(b"hello", &sig).is_ok());
+        let ctx = SigningContext::identity("test").unwrap();
+        let sig = sign_with_shares(&bundle.shares[..2], ID, &ctx, b"hello").unwrap();
+        assert!(bundle.verifying_key.verify(&ctx, b"hello", &sig).is_ok());
     }
 
     #[test]
@@ -143,6 +147,7 @@ mod tests {
     #[test]
     fn empty_shares_rejected() {
         assert!(verify_shares(&[], ID).is_err());
-        assert!(sign_with_shares(&[], ID, b"m").is_err());
+        let ctx = SigningContext::identity("test").unwrap();
+        assert!(sign_with_shares(&[], ID, &ctx, b"m").is_err());
     }
 }

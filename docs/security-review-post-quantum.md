@@ -22,6 +22,9 @@ has its own ids; where both parts use the same id, say "dependency M1" or
 1. `src/` and `tests/it/` stay a byte-for-byte copy of the-grid's
    `crates/zid`. A finding in that code becomes a numbered proposal in
    [`upstream-proposals.md`](upstream-proposals.md), not a local patch.
+   **Superseded for 0.5.0:** the user decided that zid diverges from
+   the-grid for now, so the proposals are implemented in this repo; see
+   [Fixed in zid 0.5.0](#fixed-in-zid-050-proposals-3-and-13-to-17).
 2. zid's dependency tree is post-quantum only. `deny.toml` bans classical
    public-key crates by name; removing an entry needs a security review
    recorded here.
@@ -68,7 +71,7 @@ crate**. The rest was fixed here or is recorded as an accepted risk.
 | M2 | `deny.toml` banned no classical crate | Fixed here |
 | M3 | Minimum versions in `Cargo.toml` allowed flagged releases | Fixed here; for the grid's manifest, proposal 9 |
 | L1 | The `ml-dsa` pin comment understated the safe floor | Fixed here; proposal 9 |
-| L2 | `ml-kem` `hazmat` is on and zid calls `encapsulate_deterministic` | Same as code L7: proposal 17. Open |
+| L2 | `ml-kem` `hazmat` is on and zid calls `encapsulate_deterministic` | Same as code L7: proposal 17. Documented and isolated in 0.5.0; the call stays until `ml-kem` offers a fallible alternative |
 | L3 | Nine crates were compiled twice | Two removed here (`shamir-vault` 1.3.1); the rest proposals 7, 8 and 10 |
 | L4 | The `getrandom` backend is chosen by build flags | Nothing to fix; documented in the README |
 | L5 | Nothing enforces `deny.toml` until CI runs | Open, waiting on the user |
@@ -221,7 +224,8 @@ the changelogs and GitHub advisories before moving a pin.
 zid enables `ml-kem`'s `hazmat` feature and calls
 `encapsulate_deterministic` with its own `getrandom` bytes
 (`src/ops/encapsulation.rs:131-140`). Status: the same as
-[code L7](#l7-hidden-and-hazmat-api-calls); proposal 17.
+[code L7](#l7-hidden-and-hazmat-api-calls); proposal 17, done in 0.5.0 as
+far as zid can go.
 
 ### L3: Duplicate crates
 
@@ -482,16 +486,16 @@ proposed to the-grid; until then the README tells callers what to check.
 | H1 | High | A machine DID authenticates only the ML-DSA key | Proposed upstream: 11. Documented in README. Open |
 | H2 | High | Shares have no integrity; recovery never checks the identity | Proposed upstream: 7 and 12. Documented in README. Open |
 | M1 | Medium | Fingerprints and DIDs use SHA3-256 | Proposed upstream: 11. Stated with the CNSA 2.0 wording. Open |
-| M2 | Medium | No signing context; roles share one key type | Proposed upstream: 13. Documented in README. Open |
+| M2 | Medium | No signing context; roles share one key type | Signatures: fixed in 0.5.0 (proposal 13). DIDs: proposal 11, open |
 | M3 | Medium | `shamir_split` accepts a non-cryptographic RNG | Same as dependency H2: proposal 8. Documented in README. Open |
 | M4 | Medium | Algorithm choice is not CNSA 2.0 compliance | Documented (decisions 9 and 15). Seeds: open question |
 | L1 | Low | No forward secrecy | Proposed to the grid's protocol: 19. Documented in README |
-| L2 | Low | The shared secret is unbound; wrong-key decapsulation succeeds | Proposed upstream: 14. Documented in README. Open |
-| L3 | Low | Capabilities are advisory; `from_seeds` is public | Proposed upstream: 15. Documented in README. Open |
-| L4 | Low | Entropy check leaks statistics and is not a health test | Proposed upstream: 16. Open |
-| L5 | Low | Zeroization gaps | Proposed upstream: 16 and 7. Open |
-| L6 | Low | `from_did` decodes input of any length | Proposed upstream: 16. Open; worse than reported |
-| L7 | Low | Hidden and hazmat API calls | Proposed upstream: 17. Open |
+| L2 | Low | The shared secret is unbound; wrong-key decapsulation succeeds | Fixed in 0.5.0 (proposal 14): `derive_key`; implicit rejection documented |
+| L3 | Low | Capabilities are advisory; `from_seeds` is public | Fixed in 0.5.0 (proposal 15) |
+| L4 | Low | Entropy check leaks statistics and is not a health test | Fixed in 0.5.0 (proposal 16) |
+| L5 | Low | Zeroization gaps | zid's own copies fixed in 0.5.0 (proposal 16); shares, `to_hex` and `shamir-vault`: proposal 7 |
+| L6 | Low | `from_did` decodes input of any length | Fixed in 0.5.0 (proposal 16) |
+| L7 | Low | Hidden and hazmat API calls | 0.5.0: isolated, documented and tested (proposal 17); RustCrypto requests written, not filed |
 | L8 | Low | The share index byte is not the x-coordinate and is never checked | Proposed upstream: 7. Open |
 | N1 | Note | Epoch is big-endian in the KDF, little-endian on the wire | Recorded; harmless |
 | N2 | Note | The grid wraps keys with XChaCha20-Poly1305 and Argon2id | A matter for the-grid: proposal 20 |
@@ -576,7 +580,13 @@ verifies through `MachinePublicKey::signing_key()` as an
 round-trips as an identity key. Confirmed.
 
 Status: proposal 13 (contexts through pure ML-DSA's context parameter);
-README duty 3.
+README duty 3. **Signatures fixed in 0.5.0:** every signature is made and
+checked under a `SigningContext` `zid:v3:<role>:<purpose>`, and a key
+accepts only contexts of its own role, so the executed replay now fails
+(`machine_signature_does_not_verify_as_identity` in
+`tests/it/signatures.rs`). `MachinePublicKey::signing_key()` is removed.
+The DID half (one DID for both views of the same key) waits for the v3
+fingerprint of proposal 11; its property test stays ignored.
 
 ### M3: `shamir_split` accepts any RNG
 
@@ -621,7 +631,11 @@ duty 7.
 output, bound to no recipient, bundle or purpose; the sender is anonymous.
 **Executed:** `decapsulate` with the wrong key pair returns `Ok` with a
 different secret (implicit rejection, as documented at `:147-148`).
-Status: proposal 14; README duty 5.
+Status: proposal 14; README duty 5. **Fixed in 0.5.0:**
+`SharedSecret::derive_key` (HKDF-SHA-512 bound to a purpose, the
+recipient's tagged public keys, the bundle and the output length),
+`expose_raw` for the raw value and `as_bytes` deprecated; the docs of
+`decapsulate` explain implicit rejection.
 
 ### L3: Capabilities are advisory
 
@@ -630,7 +644,10 @@ Status: proposal 14; README duty 5.
 **Executed:** a key pair with only `FETCH` signs and decapsulates, and the
 public `MachineKeyPair::from_seeds` builds a key pair with `FULL_DEVICE`
 and epoch `u64::MAX` from arbitrary seeds. Status: proposal 15; README
-duty 6.
+duty 6. **Fixed in 0.5.0:** `sign` needs `SIGN` and `decapsulate` needs
+`ENCRYPT` (`CryptoError::CapabilityDenied`); `from_seeds` needs the
+`testkit` feature. The docs say this guards the holder and proves nothing
+to a verifier.
 
 ### L4: The entropy check
 
@@ -641,7 +658,12 @@ secret data and puts statistics of the rejected candidate in its error.
 check, not an SP 800-90B health test, and a key recovered from shares is
 never checked (`with_neural_key`, `src/sharing/shares_api.rs`, uses
 `NeuralKey::from_bytes`). The candidate is discarded after a failure, so
-the leak concerns a rejected value. Status: proposal 16.
+the leak concerns a rejected value. Status: proposal 16. **Fixed in
+0.5.0:** every check runs on every candidate and the error is a fixed
+message with no number (`InsufficientEntropy` now holds a
+`&'static str`); the docs call it a sanity check, not an SP 800-90B health
+test. Keys recovered from shares are still not checked, on purpose (see
+the 0.5.0 decisions).
 
 ### L5: Zeroization gaps
 
@@ -651,7 +673,9 @@ functions take secrets by value; `shared_secret`
 before moving it; `combine` copies share data twice
 (`src/sharing/shamir.rs:105-113`); `ShamirShare` is `Clone` and `to_hex`
 returns a plain `String`; `shamir-vault` wipes nothing. Runtime memory was
-not inspected. Status: proposal 16 (zid's own copies) and 7 (shares and
+not inspected. Status: proposal 16 (zid's own copies; **fixed in 0.5.0**:
+`NeuralKey::from_bytes` and the `testkit` functions take `&[u8; 32]`, and
+`shared_secret` fills the `SharedSecret` in place) and 7 (shares and
 `shamir-vault`).
 
 ### L6: `from_did` decodes input of any length
@@ -668,6 +692,9 @@ the cost depends on the content. The DID measured was 51 characters (43 after
 `did:zid:`); a 32-byte value is at most 44 base58 characters, so a valid
 DID is at most 52. Status:
 proposal 16 (reject a suffix over 44 characters before decoding).
+**Fixed in 0.5.0:** `from_did` refuses a longer suffix before decoding;
+a 1,000,000-character suffix is now rejected at once
+(`from_did_rejects_long_suffix_without_decoding` in `tests/it/dids.rs`).
 
 ### L7: Hidden and hazmat API calls
 
@@ -680,6 +707,52 @@ Both are correct today with exact pins and can change without notice in a
 patch release. `tests/known_answers.rs` also uses
 `encapsulate_deterministic`, on purpose, to pin a ciphertext. Status:
 proposal 17 (dependency L2 is the same finding).
+
+**0.5.0:** each call sits in one small function with a comment on why it
+is used and what must hold (`hedged_sign` in `src/ops/signing.rs`;
+`encapsulate_with_os_randomness` in `src/ops/encapsulation.rs`), the pins
+stay exact, and `ctx_is_passed_as_fips204_context` checks the hidden
+signing path against `ml-dsa`'s public `verify_with_context`. The calls
+themselves stay until the crates offer public replacements. The two
+requests below are ready to file; filing needs a GitHub account, so they
+are not filed yet.
+
+**Request 1, to `RustCrypto/signatures` (`ml-dsa`).** Title: "ml-dsa:
+public hedged signing with a context string on `SigningKey`".
+
+> In `ml-dsa` 0.1.2, `SigningKey` implements `Signer` (deterministic, empty
+> context) but no randomized signer. Hedged signing, and any signing with a
+> non-empty context, is only on `ExpandedSigningKey::sign_randomized(M,
+> ctx, rng)` and `sign_deterministic(M, ctx)`, reached through
+> `SigningKey::expanded_key()`, which is `#[doc(hidden)]`
+> (`src/signing.rs:123-125`). FIPS 204 recommends the hedged variant and
+> defines the context string for domain separation, so applications that
+> follow it depend on a hidden method that may change in a patch release.
+> Could `SigningKey` get public `sign_randomized(&self, msg, ctx, rng)`
+> and `sign_deterministic(&self, msg, ctx)` that forward to the expanded
+> key (or could `expanded_key()` be documented as stable)? A
+> `RandomizedSigner` impl for `SigningKey` with an empty context would
+> help too, but the context parameter is the part we need.
+
+**Request 2, to `RustCrypto/KEMs` (`ml-kem`, or the `kem` trait crate).**
+Title: "Fallible randomized encapsulation".
+
+> `Encapsulate::encapsulate_with_rng` (`kem` 0.3.0, implemented by
+> `ml-kem` 0.3.4 at `src/encapsulation_key.rs:78`) takes `R: CryptoRng`,
+> which cannot fail, and `encapsulate()` wraps `SysRng` in `UnwrapErr`, so
+> a failing OS generator panics. Callers that must return an error instead
+> draw `m` themselves and call `encapsulate_deterministic`, which needs
+> the `hazmat` feature (`src/encapsulation_key.rs:43-45`) and is exactly
+> the footgun its warning describes. Could there be a
+> `try_encapsulate_with_rng<R: TryCryptoRng + ?Sized>(&self, rng: &mut R)
+> -> Result<(Ciphertext, SharedKey), R::Error>` (and a `try_encapsulate()`
+> over `SysRng` with the `getrandom` feature)? Then applications can turn
+> `hazmat` off.
+
+When either lands, move the pin together with `Cargo.lock`, switch the
+call, and keep `tests/known_answers.rs` passing unchanged (it calls
+`encapsulate_deterministic` on purpose and may keep `hazmat` as a
+dev-only need).
 
 ### L8: The share index is not the x-coordinate
 
@@ -708,7 +781,7 @@ and threshold recovery from any subset of shares. The invariants that
 0.4.0 breaks are tests marked `#[ignore]` in
 `tests/properties/open_findings.rs`, each naming its finding and
 proposal: code H1 (proposal 11), code H2 (proposals 7 and 12) and code M2
-(proposals 11 and 13). All of them fail today, which is what
+(proposals 11 and 13; since 0.5.0 only the DID half, proposal 11). All of them fail today, which is what
 `cargo test --test properties -- --ignored` shows; remove an `#[ignore]`
 when its fix ships. They assert the fixed behaviour, so decision 21 holds.
 
@@ -730,14 +803,56 @@ post-quantum cryptography only.
   machine DID does not cover its KEM key, capabilities or epoch. That link
   is made today by whatever the application does, which may be classical
   (a TLS channel, for example). Proposal 11.
-- **No signing contexts (M2).** A signature is bound to a key, not to a
-  role, purpose or protocol, so it can be replayed into another one.
-  Proposal 13.
+- **No signing contexts (M2).** Fixed for signatures in 0.5.0 (proposal
+  13): a signature is bound to its key's role and to a purpose. A DID still
+  does not say which role its key has (proposal 11).
 - **Recovery from shares does not check the identity (H2).** Authentication
   starts from a root key that may not be the user's. Proposal 12.
 
 So: post-quantum in every primitive, but not yet end to end as a design,
-until proposals 11 to 13 land.
+until proposals 11 and 12 land (13 landed in 0.5.0).
+
+## Fixed in zid 0.5.0: proposals 3 and 13 to 17
+
+The user decided that zid diverges from the-grid for now, so these
+proposals were implemented in this repo for the 0.5.0 API break (the
+version number moves with the rest of 0.5.0). The finding sections above
+carry each status. Every known-answer value and vector from 0.4.0 is
+unchanged; signing contexts change the signed bytes, so new vectors were
+added instead (`tests/vectors/*_signature_ctx.hex` and a `derive_key`
+value), and the 0.4.0 signatures still verify through `verify_legacy`.
+
+| Proposal | What 0.5.0 does |
+| --- | --- |
+| 3 | `CryptoError` is `#[non_exhaustive]`; new variants `InvalidSigningContext`, `InvalidKeyDerivation`, `CapabilityDenied` |
+| 13 | `SigningContext` and `SigningRole`; `sign`/`verify` take a context; `verify_legacy`; `sign_with_shares` takes a context; `signing_key()` removed |
+| 14 | `SharedSecret::derive_key`, `expose_raw`, `as_bytes` deprecated, `decapsulate` docs |
+| 15 | `SIGN` and `ENCRYPT` enforced; `from_seeds` behind `testkit` |
+| 16 | DID suffix capped at 44 before decoding; fixed entropy messages; secrets by reference; no stack copy of the shared secret |
+| 17 | Hidden and hazmat calls isolated, commented and tested; RustCrypto requests written under code L7 |
+
+Decisions taken while implementing them:
+
+- **Context encoding.** `zid:v3:<role>:<purpose>`, passed as the FIPS 204
+  context string of pure ML-DSA. Roles are fixed by zid (`identity`,
+  `machine`; `SigningRole` is non-exhaustive); a purpose is non-empty and
+  uses `a-z 0-9 - . _ :`; the whole context is at most 255 bytes.
+- **Roles are checked by the key, not inferred.** An identity key signs and
+  verifies only `identity` contexts and a machine key only `machine`
+  contexts; a mismatch is `InvalidSigningContext`. So the same ML-DSA bytes
+  taken as the other kind of key never carry a signature across.
+- **No replacement for `signing_key()`.** The verifying key of a machine
+  is reached through `MachinePublicKey` itself.
+- **The KDF names the recipient by its two tagged public keys**
+  (`sig_alg ‖ ML-DSA vk ‖ kem_alg ‖ ML-KEM ek`), not by its v2
+  fingerprint, which covers only the ML-DSA key (code H1) and changes
+  under proposal 11. Capabilities and epoch are left out: they are claims,
+  not keys. All length fields are u32 big-endian.
+- **Keys recovered from shares are not entropy-checked.** The check is
+  about a broken generator at creation time; refusing a properly generated
+  key at recovery would lock its owner out.
+- **`ShamirShare::to_hex`** (L5) stays with proposal 7, which owns the
+  share code.
 
 ## Algorithm foundations and replaceability
 

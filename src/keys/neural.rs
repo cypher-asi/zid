@@ -30,7 +30,7 @@ impl NeuralKey {
                 Err(e) => last_err = Some(e),
             }
         }
-        Err(last_err.unwrap_or_else(|| CryptoError::InsufficientEntropy("no sample".into())))
+        Err(last_err.unwrap_or(CryptoError::InsufficientEntropy("no sample")))
     }
 
     /// Access the raw key material (for HKDF derivation only).
@@ -44,46 +44,44 @@ impl NeuralKey {
     }
 
     /// Reconstruct a NeuralKey from raw bytes (e.g. after Shamir recovery).
-    pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(bytes)
+    ///
+    /// Takes a reference so the caller's buffer stays the only other copy,
+    /// and the caller zeroizes it. The key is not entropy-checked: a key
+    /// recovered from shares was checked when it was generated, and
+    /// refusing it now would lock its owner out.
+    pub fn from_bytes(bytes: &[u8; 32]) -> Self {
+        Self(*bytes)
     }
 
     /// Check that the key looks like it came from a working RNG.
     ///
-    /// Statistical tests inspired by NIST SP 800-90B: Shannon entropy
-    /// (>= 3.5 bits/byte), unique bytes (>= 16), monotonic run length
-    /// (<= 10) and two/four-byte repeating patterns.
+    /// A sanity check for a broken or stuck generator, **not** an NIST SP
+    /// 800-90B health test: it looks at one 32-byte sample. It rejects a
+    /// repeated single byte, Shannon entropy below 3.5 bits per byte, fewer
+    /// than 16 distinct byte values, a monotonic run longer than 10 bytes
+    /// and a repeating two- or four-byte pattern.
+    ///
+    /// Every check runs on every candidate, and the error names the first
+    /// check that failed with a fixed message: no measurement of the
+    /// candidate is ever put into it. The checks are not constant-time.
     pub fn validate_entropy(&self) -> Result<(), CryptoError> {
-        let first = self.0[0];
-        if self.0.iter().all(|&b| b == first) {
-            return Err(CryptoError::InsufficientEntropy(
-                "repeated single-byte pattern".into(),
-            ));
+        let failures = [
+            (
+                is_single_repeated_byte(&self.0),
+                "repeated single-byte pattern",
+            ),
+            (shannon_entropy(&self.0) < 3.5, "low Shannon entropy"),
+            (
+                count_unique_bytes(&self.0) < 16,
+                "too few distinct byte values",
+            ),
+            (max_run_length(&self.0) > 10, "long monotonic run"),
+            (has_repeating_pattern(&self.0), "short repeating pattern"),
+        ];
+        match failures.iter().find(|(failed, _)| *failed) {
+            Some((_, message)) => Err(CryptoError::InsufficientEntropy(message)),
+            None => Ok(()),
         }
-        let entropy = shannon_entropy(&self.0);
-        if entropy < 3.5 {
-            return Err(CryptoError::InsufficientEntropy(format!(
-                "Shannon entropy {entropy:.2} bits/byte (minimum 3.5)"
-            )));
-        }
-        let unique = count_unique_bytes(&self.0);
-        if unique < 16 {
-            return Err(CryptoError::InsufficientEntropy(format!(
-                "only {unique} unique bytes (minimum 16)"
-            )));
-        }
-        let max_run = max_run_length(&self.0);
-        if max_run > 10 {
-            return Err(CryptoError::InsufficientEntropy(format!(
-                "suspicious sequential pattern (run length {max_run})"
-            )));
-        }
-        if has_repeating_pattern(&self.0) {
-            return Err(CryptoError::InsufficientEntropy(
-                "short repeating pattern detected".into(),
-            ));
-        }
-        Ok(())
     }
 }
 
@@ -91,6 +89,11 @@ impl core::fmt::Debug for NeuralKey {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_tuple("NeuralKey").field(&"[REDACTED]").finish()
     }
+}
+
+fn is_single_repeated_byte(data: &[u8; 32]) -> bool {
+    let first = data[0];
+    data.iter().fold(true, |same, &b| same & (b == first))
 }
 
 fn shannon_entropy(data: &[u8; 32]) -> f64 {
@@ -136,7 +139,8 @@ fn max_run_length(data: &[u8; 32]) -> usize {
 fn has_repeating_pattern(data: &[u8; 32]) -> bool {
     [2usize, 4].iter().any(|&pat_len| {
         let pattern = &data[..pat_len];
-        data.chunks(pat_len).all(|c| c == pattern)
+        data.chunks(pat_len)
+            .fold(true, |same, c| same & (c == pattern))
     })
 }
 
@@ -146,8 +150,10 @@ mod tests {
 
     #[test]
     fn rejects_all_zeros_and_repeated_byte() {
-        assert!(NeuralKey::from_bytes([0u8; 32]).validate_entropy().is_err());
-        assert!(NeuralKey::from_bytes([0x42; 32])
+        assert!(NeuralKey::from_bytes(&[0u8; 32])
+            .validate_entropy()
+            .is_err());
+        assert!(NeuralKey::from_bytes(&[0x42; 32])
             .validate_entropy()
             .is_err());
     }
@@ -158,7 +164,7 @@ mod tests {
         for (i, b) in buf.iter_mut().enumerate() {
             *b = i as u8;
         }
-        assert!(NeuralKey::from_bytes(buf).validate_entropy().is_err());
+        assert!(NeuralKey::from_bytes(&buf).validate_entropy().is_err());
     }
 
     #[test]
@@ -167,7 +173,35 @@ mod tests {
         for (i, b) in buf.iter_mut().enumerate() {
             *b = if i % 2 == 0 { 0xAB } else { 0xCD };
         }
-        assert!(NeuralKey::from_bytes(buf).validate_entropy().is_err());
+        assert!(NeuralKey::from_bytes(&buf).validate_entropy().is_err());
+    }
+
+    /// Table of failing keys: each fails with its fixed message, and no
+    /// message carries a digit (no measurement of the key).
+    #[test]
+    fn errors_are_fixed_messages() {
+        let mut sequential = [0u8; 32];
+        let mut four_byte = [0u8; 32];
+        for (i, b) in sequential.iter_mut().enumerate() {
+            *b = i as u8;
+        }
+        for (i, b) in four_byte.iter_mut().enumerate() {
+            *b = [0x10u8, 0x80, 0x20, 0x70][i % 4];
+        }
+        let cases: [([u8; 32], &str); 3] = [
+            ([0x42; 32], "repeated single-byte pattern"),
+            (sequential, "long monotonic run"),
+            (four_byte, "low Shannon entropy"),
+        ];
+        for (key, expected) in cases {
+            match NeuralKey::from_bytes(&key).validate_entropy() {
+                Err(CryptoError::InsufficientEntropy(message)) => {
+                    assert_eq!(message, expected);
+                    assert!(!message.chars().any(|c| c.is_ascii_digit()));
+                }
+                other => panic!("expected InsufficientEntropy, got {other:?}"),
+            }
+        }
     }
 
     #[test]
@@ -181,7 +215,7 @@ mod tests {
 
     #[test]
     fn debug_is_redacted() {
-        let nk = NeuralKey::from_bytes([7u8; 32]);
+        let nk = NeuralKey::from_bytes(&[7u8; 32]);
         assert_eq!(format!("{nk:?}"), "NeuralKey(\"[REDACTED]\")");
     }
 }

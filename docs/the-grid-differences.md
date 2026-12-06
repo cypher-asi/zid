@@ -5,6 +5,13 @@ in the-grid's `crates/zid`. This document records which grid commit it
 matches, what is this repo's own, what stays in the-grid, how to re-sync,
 and problems found in the-grid that should be fixed there first.
 
+**After 0.4.0 zid diverges from the-grid** (the user's decision): the
+security review's proposals are implemented here for 0.5.0, starting with
+proposals 3 and 13 to 17 (see `CHANGELOG.md`). The matched commit below
+describes 0.4.0; `src/` and `tests/it/` are no longer byte-identical to the
+grid's, and a change taken from the grid is merged by hand and must pass
+`tests/known_answers.rs` unchanged.
+
 ## History
 
 - 2026-02-26: zid was extracted from the-grid (grid commit `21a3f9c`) as a
