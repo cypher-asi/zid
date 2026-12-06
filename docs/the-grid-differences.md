@@ -69,6 +69,8 @@ crate:
 
 ## How to re-sync
 
+> **Do not run this re-sync now:** it would erase the proposal work in [`proposals-implementation-plan.md`](proposals-implementation-plan.md); PKG-5 replaces it with porting the-grid's changes since `42336fa`.
+
 Only `src/` and `tests/it/` are replaced. Never delete or overwrite
 `tests/readme.rs`, `tests/known_answers.rs` or `tests/vectors/`: they are
 this repo's, and the known-answer tests are what tells you whether the
