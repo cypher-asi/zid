@@ -1,7 +1,7 @@
 //! `did:key` encoding and decoding for Ed25519 public keys.
 
 use crate::error::CryptoError;
-use crate::ops::signing::HybridSignature;
+use crate::ops::signing::{decode_ed25519_vk, HybridSignature};
 
 /// Multicodec prefix for Ed25519 public keys: 0xed01 (varint-encoded as two bytes).
 const ED25519_MULTICODEC: [u8; 2] = [0xed, 0x01];
@@ -37,38 +37,39 @@ pub fn did_key_to_ed25519(did: &str) -> Result<[u8; 32], CryptoError> {
         )));
     }
 
-    if decoded[0] != ED25519_MULTICODEC[0] || decoded[1] != ED25519_MULTICODEC[1] {
+    let (prefix, key) = decoded.split_at(ED25519_MULTICODEC.len());
+    if prefix != ED25519_MULTICODEC {
         return Err(CryptoError::InvalidDid(
             "multicodec prefix is not Ed25519 (0xed01)".into(),
         ));
     }
 
-    let mut pk = [0u8; 32];
-    pk.copy_from_slice(&decoded[2..]);
-    Ok(pk)
+    key.try_into()
+        .map_err(|_| CryptoError::InvalidDid("expected a 32-byte key".into()))
 }
 
 /// Verify the Ed25519 component of a hybrid signature using a `did:key` DID.
 ///
 /// Extracts the Ed25519 public key from the DID and verifies only the
 /// Ed25519 portion (first 64 bytes) of the serialised hybrid signature.
-/// This is sufficient when the full ML-DSA verifying key is not available.
+///
+/// **This is classical-only verification.** The ML-DSA-65 half is not
+/// checked, so it gives no post-quantum assurance. Use it only when the full
+/// [`IdentityVerifyingKey`](crate::IdentityVerifyingKey) is unavailable.
 pub fn verify_did_ed25519(did: &str, msg: &[u8], sig_bytes: &[u8]) -> Result<(), CryptoError> {
     use ed25519_dalek::Verifier as _;
 
-    if sig_bytes.len() < HybridSignature::ED25519_LEN {
-        return Err(CryptoError::InvalidKeyLength {
+    let ed_sig_bytes: [u8; HybridSignature::ED25519_LEN] = sig_bytes
+        .get(..HybridSignature::ED25519_LEN)
+        .and_then(|b| b.try_into().ok())
+        .ok_or(CryptoError::InvalidKeyLength {
             expected: HybridSignature::ED25519_LEN,
             got: sig_bytes.len(),
-        });
-    }
+        })?;
 
     let pk_bytes = did_key_to_ed25519(did)?;
-    let vk = ed25519_dalek::VerifyingKey::from_bytes(&pk_bytes)
-        .map_err(|_| CryptoError::Ed25519VerifyFailed)?;
-
-    let mut ed_sig_bytes = [0u8; 64];
-    ed_sig_bytes.copy_from_slice(&sig_bytes[..64]);
+    // Small-order keys would accept one signature for every message.
+    let vk = decode_ed25519_vk(&pk_bytes).map_err(|_| CryptoError::Ed25519VerifyFailed)?;
     let ed_sig = ed25519_dalek::Signature::from_bytes(&ed_sig_bytes);
 
     vk.verify(msg, &ed_sig)

@@ -15,13 +15,18 @@ pub mod types;
 #[cfg(feature = "did")]
 pub use did::{did_key_to_ed25519, ed25519_to_did_key, verify_did_ed25519};
 pub use error::CryptoError;
-pub use keys::identity::{IdentitySigningKey, IdentityVerifyingKey};
-pub use keys::machine::{MachineKeyCapabilities, MachineKeyPair, MachinePublicKey};
+pub use keys::capabilities::MachineKeyCapabilities;
+pub use keys::identity::{
+    IdentitySigningKey, IdentityVerifyingKey, IDENTITY_VERIFYING_KEY_VERSION,
+};
+pub use keys::machine::{
+    MachineKeyPair, MachinePublicKey, MACHINE_PUBLIC_KEY_VERSION, ML_KEM_768_ENCAPSULATION_KEY_LEN,
+};
 pub use keys::neural::NeuralKey;
 pub use ops::encapsulation::{EncapBundle, SharedSecret};
-pub use ops::signing::HybridSignature;
+pub use ops::signing::{HybridSignature, ML_DSA_65_VERIFYING_KEY_LEN};
 #[cfg(feature = "shamir")]
-pub use sharing::shamir::{ShamirShare, split as shamir_split, combine as shamir_combine};
+pub use sharing::shamir::{combine as shamir_combine, split as shamir_split, ShamirShare};
 #[cfg(feature = "shamir")]
 pub use sharing::shares_api::{
     derive_machine_keypair_from_shares, generate_identity, sign_with_shares, verify_shares,
@@ -52,12 +57,14 @@ pub fn derive_machine_keypair(
 /// Test-only helpers for deterministic key derivation from raw seeds.
 ///
 /// External crates enable via `zid = { ..., features = ["testkit"] }` in
-/// `[dev-dependencies]`.
+/// `[dev-dependencies]`. Never enable it in a shipped build: it lets any
+/// caller derive keys from a chosen seed.
 #[cfg(feature = "testkit")]
 pub mod testkit {
     use crate::error::CryptoError;
+    use crate::keys::capabilities::MachineKeyCapabilities;
     use crate::keys::identity::IdentitySigningKey;
-    use crate::keys::machine::{MachineKeyCapabilities, MachineKeyPair};
+    use crate::keys::machine::MachineKeyPair;
     use crate::keys::neural::NeuralKey;
     use crate::types::{IdentityId, MachineId};
 

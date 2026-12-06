@@ -4,6 +4,7 @@
 ///
 /// Prevents accidental parameter swapping with [`MachineId`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct IdentityId([u8; 16]);
 
 impl IdentityId {
@@ -42,6 +43,7 @@ impl From<IdentityId> for uuid::Uuid {
 ///
 /// Prevents accidental parameter swapping with [`IdentityId`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MachineId([u8; 16]);
 
 impl MachineId {

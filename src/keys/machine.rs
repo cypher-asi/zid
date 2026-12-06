@@ -1,101 +1,47 @@
-//! Machine key pairs and capabilities (Ed25519 + ML-DSA-65 signing,
-//! X25519 + ML-KEM-768 encryption).
+//! Machine key pairs (Ed25519 + ML-DSA-65 signing, X25519 + ML-KEM-768
+//! encryption).
+//!
+//! Encoded [`MachinePublicKey`] (3213 bytes):
+//! `version (1) || Ed25519 vk (32) || X25519 pk (32) || ML-DSA-65 vk (1952)
+//! || ML-KEM-768 ek (1184) || caps (u32 LE) || epoch (u64 LE)`.
 
-use bitflags::bitflags;
-use ml_dsa::{KeyGen, MlDsa65};
-use ml_kem::{KemCore, MlKem768};
+use ml_dsa::MlDsa65;
+use ml_kem::{KeyExport as _, MlKem768};
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::error::CryptoError;
-use crate::ops::signing::{arr_from_bytes, hybrid_sign, hybrid_verify, HybridSignature};
+pub use crate::keys::capabilities::MachineKeyCapabilities;
+use crate::ops::derivation::hkdf_derive_32;
+use crate::ops::signing::{
+    decode_ed25519_vk, decode_ml_dsa65_vk, encode_ml_dsa65_vk, fixed, hybrid_sign, hybrid_verify,
+    ml_dsa65_from_seed, HybridSignature, ML_DSA_65_VERIFYING_KEY_LEN,
+};
 
-bitflags! {
-    /// Capability flags for a machine key pair.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct MachineKeyCapabilities: u32 {
-        /// Machine may authenticate to the identity service.
-        const AUTHENTICATE    = 0x01;
-        /// Machine may produce signatures.
-        const SIGN            = 0x02;
-        /// Machine may encrypt/decapsulate.
-        const ENCRYPT         = 0x04;
-        /// Machine may unwrap vault keys (zero-vault).
-        const SVK_UNWRAP      = 0x08;
-        /// Machine may participate in MLS groups.
-        const MLS_MESSAGING   = 0x10;
-        /// Machine may access zero-vault operations.
-        const VAULT_OPERATIONS = 0x20;
-        /// Machine may write to storage.
-        const STORE           = 0x40;
-        /// Machine may read from storage.
-        const FETCH           = 0x80;
+/// Version byte of the [`MachinePublicKey`] encoding.
+pub const MACHINE_PUBLIC_KEY_VERSION: u8 = 1;
+/// ML-KEM-768 encapsulation key length in bytes (FIPS 203).
+pub const ML_KEM_768_ENCAPSULATION_KEY_LEN: usize = 1_184;
 
-        /// Full device capabilities (all operations).
-        const FULL_DEVICE = Self::AUTHENTICATE.bits()
-            | Self::SIGN.bits()
-            | Self::ENCRYPT.bits()
-            | Self::SVK_UNWRAP.bits()
-            | Self::MLS_MESSAGING.bits()
-            | Self::VAULT_OPERATIONS.bits()
-            | Self::STORE.bits()
-            | Self::FETCH.bits();
+pub(crate) type KemDecapKey = ml_kem::DecapsulationKey<MlKem768>;
+pub(crate) type KemEncapKey = ml_kem::EncapsulationKey<MlKem768>;
 
-        /// Service machine capabilities (no MLS).
-        const SERVICE_MACHINE = Self::AUTHENTICATE.bits()
-            | Self::SIGN.bits()
-            | Self::VAULT_OPERATIONS.bits();
-
-        /// Limited device capabilities (no vault access).
-        const LIMITED_DEVICE = Self::AUTHENTICATE.bits()
-            | Self::SIGN.bits()
-            | Self::MLS_MESSAGING.bits();
-
-        /// Service access alias.
-        const SERVICE_ACCESS = Self::SERVICE_MACHINE.bits();
-    }
-}
-
-impl MachineKeyCapabilities {
-    /// Convert capabilities to a vector of string names.
-    pub fn to_string_vec(&self) -> Vec<String> {
-        let mut caps = Vec::new();
-        if self.contains(Self::AUTHENTICATE) { caps.push("AUTHENTICATE".to_string()); }
-        if self.contains(Self::SIGN) { caps.push("SIGN".to_string()); }
-        if self.contains(Self::ENCRYPT) { caps.push("ENCRYPT".to_string()); }
-        if self.contains(Self::SVK_UNWRAP) { caps.push("SVK_UNWRAP".to_string()); }
-        if self.contains(Self::MLS_MESSAGING) { caps.push("MLS_MESSAGING".to_string()); }
-        if self.contains(Self::VAULT_OPERATIONS) { caps.push("VAULT_OPERATIONS".to_string()); }
-        if self.contains(Self::STORE) { caps.push("STORE".to_string()); }
-        if self.contains(Self::FETCH) { caps.push("FETCH".to_string()); }
-        caps
-    }
-}
-
-#[cfg(feature = "serde")]
-impl serde::Serialize for MachineKeyCapabilities {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.bits().serialize(serializer)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for MachineKeyCapabilities {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let bits = u32::deserialize(deserializer)?;
-        Ok(MachineKeyCapabilities::from_bits_truncate(bits))
-    }
-}
+const ED_START: usize = 1;
+const X_START: usize = ED_START + 32;
+const DSA_START: usize = X_START + 32;
+const KEM_START: usize = DSA_START + ML_DSA_65_VERIFYING_KEY_LEN;
+const CAPS_START: usize = KEM_START + ML_KEM_768_ENCAPSULATION_KEY_LEN;
+const EPOCH_START: usize = CAPS_START + 4;
 
 /// Machine Key Pair — full hybrid key set for a single machine/device.
 ///
 /// Contains Ed25519 + ML-DSA-65 for signing and X25519 + ML-KEM-768 for
-/// encryption/key encapsulation. All four key types are always present.
+/// encryption/key encapsulation. All four key types are always present, and
+/// every secret zeroizes itself on drop.
 pub struct MachineKeyPair {
     pub(crate) ed25519_signing: ed25519_dalek::SigningKey,
     pub(crate) x25519_secret: x25519_dalek::StaticSecret,
     pub(crate) ml_dsa_signing: ml_dsa::SigningKey<MlDsa65>,
-    pub(crate) ml_dsa_verifying: ml_dsa::VerifyingKey<MlDsa65>,
-    pub(crate) ml_kem_decap: <MlKem768 as KemCore>::DecapsulationKey,
-    pub(crate) ml_kem_encap: <MlKem768 as KemCore>::EncapsulationKey,
+    pub(crate) ml_kem_decap: KemDecapKey,
     pub(crate) capabilities: MachineKeyCapabilities,
     pub(crate) epoch: u64,
 }
@@ -103,54 +49,36 @@ pub struct MachineKeyPair {
 impl MachineKeyPair {
     /// Construct from pre-derived seed material.
     pub fn from_seeds(
-        sign_seed: [u8; 32],
-        encrypt_seed: [u8; 32],
-        pq_sign_seed: [u8; 32],
-        pq_encrypt_seed: [u8; 32],
+        sign_seed: &[u8; 32],
+        encrypt_seed: &[u8; 32],
+        pq_sign_seed: &[u8; 32],
+        pq_encrypt_seed: &[u8; 32],
         capabilities: MachineKeyCapabilities,
         epoch: u64,
     ) -> Result<Self, CryptoError> {
-        let ed25519_signing = ed25519_dalek::SigningKey::from_bytes(&sign_seed);
-        let x25519_secret = x25519_dalek::StaticSecret::from(encrypt_seed);
-
-        let ml_dsa_kp = MlDsa65::key_gen_internal(&arr_from_bytes(pq_sign_seed));
-        let ml_dsa_verifying = ml_dsa_kp.verifying_key().clone();
-        let ml_dsa_signing = ml_dsa_kp.signing_key().clone();
-
-        let (ml_kem_decap, ml_kem_encap) = generate_mlkem_deterministic(&pq_encrypt_seed)?;
-
         Ok(Self {
-            ed25519_signing,
-            x25519_secret,
-            ml_dsa_signing,
-            ml_dsa_verifying,
-            ml_kem_decap,
-            ml_kem_encap,
+            ed25519_signing: ed25519_dalek::SigningKey::from_bytes(sign_seed),
+            x25519_secret: x25519_dalek::StaticSecret::from(*encrypt_seed),
+            ml_dsa_signing: ml_dsa65_from_seed(pq_sign_seed),
+            ml_kem_decap: ml_kem768_from_seed(pq_encrypt_seed)?,
             capabilities,
             epoch,
         })
     }
 
     /// Produce a hybrid signature (Ed25519 + ML-DSA-65) over `msg`.
-    pub fn sign(&self, msg: &[u8]) -> HybridSignature {
+    pub fn sign(&self, msg: &[u8]) -> Result<HybridSignature, CryptoError> {
         hybrid_sign(&self.ed25519_signing, &self.ml_dsa_signing, msg)
     }
 
     /// Extract the corresponding public key.
     pub fn public_key(&self) -> MachinePublicKey {
-        use ml_kem::EncodedSizeUser as _;
-
-        let ek_bytes = self.ml_kem_encap.as_bytes();
-        let ek_clone =
-            <<MlKem768 as KemCore>::EncapsulationKey as ml_kem::EncodedSizeUser>::from_bytes(
-                &ek_bytes,
-            );
-
+        let ml_dsa: &ml_dsa::VerifyingKey<MlDsa65> = self.ml_dsa_signing.as_ref();
         MachinePublicKey {
             ed25519_verifying: self.ed25519_signing.verifying_key(),
             x25519_public: x25519_dalek::PublicKey::from(&self.x25519_secret),
-            ml_dsa_verifying: self.ml_dsa_verifying.clone(),
-            ml_kem_encap: ek_clone,
+            ml_dsa_verifying: ml_dsa.clone(),
+            ml_kem_encap: self.ml_kem_decap.encapsulation_key().clone(),
             capabilities: self.capabilities,
             epoch: self.epoch,
         }
@@ -184,18 +112,20 @@ impl core::fmt::Debug for MachineKeyPair {
 /// Machine Public Key — all four public key components for a machine.
 ///
 /// Used for signature verification and hybrid key encapsulation.
-/// Total size: ~3,200 bytes (32 + 32 + 1,952 + 1,184).
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MachinePublicKey {
     pub(crate) ed25519_verifying: ed25519_dalek::VerifyingKey,
     pub(crate) x25519_public: x25519_dalek::PublicKey,
     pub(crate) ml_dsa_verifying: ml_dsa::VerifyingKey<MlDsa65>,
-    pub(crate) ml_kem_encap: <MlKem768 as KemCore>::EncapsulationKey,
+    pub(crate) ml_kem_encap: KemEncapKey,
     pub(crate) capabilities: MachineKeyCapabilities,
     pub(crate) epoch: u64,
 }
 
 impl MachinePublicKey {
+    /// Encoded length of [`to_bytes`](Self::to_bytes) (3213).
+    pub const ENCODED_LEN: usize = EPOCH_START + 8;
+
     /// Verify a hybrid signature: both Ed25519 and ML-DSA-65 must pass.
     pub fn verify(&self, msg: &[u8], sig: &HybridSignature) -> Result<(), CryptoError> {
         hybrid_verify(&self.ed25519_verifying, &self.ml_dsa_verifying, msg, sig)
@@ -213,15 +143,12 @@ impl MachinePublicKey {
 
     /// Access the ML-DSA-65 verifying key bytes (PQ signing, 1952 bytes).
     pub fn ml_dsa_bytes(&self) -> Vec<u8> {
-        let encoded = self.ml_dsa_verifying.encode();
-        let slice: &[u8] = encoded.as_ref();
-        slice.to_vec()
+        encode_ml_dsa65_vk(&self.ml_dsa_verifying)
     }
 
     /// Access the ML-KEM-768 encapsulation key bytes (PQ encryption, 1184 bytes).
     pub fn ml_kem_bytes(&self) -> Vec<u8> {
-        use ml_kem::EncodedSizeUser as _;
-        self.ml_kem_encap.as_bytes().to_vec()
+        self.ml_kem_encap.to_bytes().to_vec()
     }
 
     /// The capability flags granted to this machine.
@@ -233,29 +160,84 @@ impl MachinePublicKey {
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
+
+    /// Encode as `version || ed25519 || x25519 || ml_dsa || ml_kem || caps_le || epoch_le`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(Self::ENCODED_LEN);
+        out.push(MACHINE_PUBLIC_KEY_VERSION);
+        out.extend_from_slice(self.ed25519_verifying.as_bytes());
+        out.extend_from_slice(self.x25519_public.as_bytes());
+        out.extend_from_slice(&self.ml_dsa_bytes());
+        out.extend_from_slice(&self.ml_kem_bytes());
+        out.extend_from_slice(&self.capabilities.bits().to_le_bytes());
+        out.extend_from_slice(&self.epoch.to_le_bytes());
+        out
+    }
+
+    /// Decode strictly: known version, exact length, valid and canonical
+    /// keys, and no unknown capability bits.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
+        let version = *bytes.first().ok_or(CryptoError::InvalidKeyLength {
+            expected: Self::ENCODED_LEN,
+            got: 0,
+        })?;
+        if version != MACHINE_PUBLIC_KEY_VERSION {
+            return Err(CryptoError::UnknownVersion {
+                what: "machine public key",
+                version,
+            });
+        }
+        if bytes.len() != Self::ENCODED_LEN {
+            return Err(CryptoError::InvalidKeyLength {
+                expected: Self::ENCODED_LEN,
+                got: bytes.len(),
+            });
+        }
+        let x25519: [u8; 32] = fixed(&bytes[X_START..DSA_START])?;
+        Ok(Self {
+            ed25519_verifying: decode_ed25519_vk(&bytes[ED_START..X_START])?,
+            x25519_public: x25519_dalek::PublicKey::from(x25519),
+            ml_dsa_verifying: decode_ml_dsa65_vk(&bytes[DSA_START..KEM_START])?,
+            ml_kem_encap: decode_ml_kem768_ek(&bytes[KEM_START..CAPS_START])?,
+            capabilities: decode_caps(&bytes[CAPS_START..EPOCH_START])?,
+            epoch: u64::from_le_bytes(fixed(&bytes[EPOCH_START..])?),
+        })
+    }
 }
 
-/// Deterministically generate ML-KEM-768 keys from a 32-byte seed.
-fn generate_mlkem_deterministic(
-    seed: &[u8; 32],
-) -> Result<
-    (
-        <MlKem768 as KemCore>::DecapsulationKey,
-        <MlKem768 as KemCore>::EncapsulationKey,
-    ),
-    CryptoError,
-> {
-    let d = crate::ops::derivation::hkdf_derive_32(seed, b"mlkem768:d")?;
-    let z = crate::ops::derivation::hkdf_derive_32(seed, b"mlkem768:z")?;
-
-    let d_b32 = mlkem_b32_from_bytes(d);
-    let z_b32 = mlkem_b32_from_bytes(z);
-
-    Ok(MlKem768::generate_deterministic(&d_b32, &z_b32))
+fn decode_caps(bytes: &[u8]) -> Result<MachineKeyCapabilities, CryptoError> {
+    MachineKeyCapabilities::from_bits(u32::from_le_bytes(fixed(bytes)?)).ok_or(
+        CryptoError::InvalidEncoding("unknown machine capability bits"),
+    )
 }
 
-fn mlkem_b32_from_bytes(bytes: [u8; 32]) -> ml_kem::B32 {
-    let mut arr = ml_kem::B32::default();
-    arr.copy_from_slice(&bytes);
-    arr
+fn decode_ml_kem768_ek(bytes: &[u8]) -> Result<KemEncapKey, CryptoError> {
+    let arr =
+        ml_kem::Key::<KemEncapKey>::try_from(bytes).map_err(|_| CryptoError::InvalidKeyLength {
+            expected: ML_KEM_768_ENCAPSULATION_KEY_LEN,
+            got: bytes.len(),
+        })?;
+    let ek = KemEncapKey::new(&arr)
+        .map_err(|_| CryptoError::InvalidEncoding("ML-KEM-768 encapsulation key"))?;
+    if ek.to_bytes().as_slice() != bytes {
+        return Err(CryptoError::InvalidEncoding("ML-KEM-768 encapsulation key"));
+    }
+    Ok(ek)
 }
+
+/// Deterministically build the ML-KEM-768 key from a 32-byte seed:
+/// `d = HKDF(seed, "mlkem768:d")`, `z = HKDF(seed, "mlkem768:z")`.
+fn ml_kem768_from_seed(seed: &[u8; 32]) -> Result<KemDecapKey, CryptoError> {
+    let d = hkdf_derive_32(seed, b"mlkem768:d")?;
+    let z = hkdf_derive_32(seed, b"mlkem768:z")?;
+    let mut d_z = Zeroizing::new([0u8; 64]);
+    d_z[..32].copy_from_slice(d.as_ref());
+    d_z[32..].copy_from_slice(z.as_ref());
+    let mut kem_seed = ml_kem::Seed::from(*d_z);
+    let key = KemDecapKey::from_seed(kem_seed);
+    kem_seed.zeroize();
+    Ok(key)
+}
+
+#[cfg(test)]
+mod tests;

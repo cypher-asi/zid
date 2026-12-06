@@ -4,10 +4,22 @@ use thiserror::Error;
 
 /// Errors that can occur during cryptographic operations.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum CryptoError {
     /// HKDF expand produced an invalid output length.
     #[error("HKDF expand failed: output length invalid")]
     HkdfExpandFailed,
+
+    /// The operating system random number generator failed.
+    #[error("randomness unavailable: {0}")]
+    RandomnessUnavailable(
+        /// Detail message.
+        String,
+    ),
+
+    /// Producing a signature failed.
+    #[error("signing failed")]
+    SigningFailed,
 
     /// Ed25519 signature did not verify.
     #[error("Ed25519 signature verification failed")]
@@ -24,7 +36,8 @@ pub enum CryptoError {
         &'static str,
     ),
 
-    /// ML-KEM-768 decapsulation failed (ciphertext may be invalid).
+    /// ML-KEM-768 decapsulation failed. No longer produced: ML-KEM uses
+    /// implicit rejection. Kept so existing matches still compile.
     #[error("ML-KEM-768 decapsulation failed")]
     MlKemDecapFailed,
 
@@ -55,6 +68,22 @@ pub enum CryptoError {
         expected: usize,
         /// Actual byte count.
         got: usize,
+    },
+
+    /// A buffer has the right length but is not a valid or canonical encoding.
+    #[error("invalid encoding: {0}")]
+    InvalidEncoding(
+        /// What failed to decode.
+        &'static str,
+    ),
+
+    /// An encoding carries a version byte this crate does not know.
+    #[error("unknown {what} version {version}")]
+    UnknownVersion {
+        /// What kind of encoding the version belongs to.
+        what: &'static str,
+        /// The version byte that was found.
+        version: u8,
     },
 
     /// Shamir secret splitting failed.
