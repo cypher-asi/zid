@@ -115,8 +115,10 @@ randomness through `getrandom` 0.4. The `shamir` feature (on by default)
 adds `shamir-vault` 1.3, which depends on `rand = "0.8.5"`, so zid also
 pulls in `rand_core` 0.6: `shamir_split` takes a `rand_core` 0.6
 `&mut dyn RngCore` and `generate_identity` takes a `rand_core` 0.6
-`RngCore + CryptoRng`. Nothing raises the floor of that rand 0.8, and this
-repo's lock file resolved it to 0.8.5.
+`RngCore + CryptoRng`. Nothing raises the floor of that rand 0.8. This
+repo's lock file now pins 0.8.6 by hand (`cargo update -p rand@0.8.5
+--precise 0.8.6`), but `Cargo.toml` still sets no floor, so a downstream
+lock file can still resolve 0.8.5.
 
 **Why it matters.** Callers need two RNG stacks (a rand 0.8 RNG for Shamir
 next to the rand_core 0.10 world of the rest of the crate), which is easy

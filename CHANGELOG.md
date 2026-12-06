@@ -25,6 +25,22 @@ No API or output changes. `src/` and `tests/it/` are still the grid's at
   on purpose and keep the old one. Never regenerate the vectors to make the
   tests pass.
 
+### Dependencies
+
+- **rand 0.8.6 (RUSTSEC-2026-0097).** `Cargo.lock` now resolves rand 0.8.6
+  instead of 0.8.5, which is affected by RUSTSEC-2026-0097. rand reaches zid
+  through `shamir-vault` (the default `shamir` feature) and the `rand`
+  dev-dependency. Only the lock file changed (`cargo update -p rand@0.8.5
+  --precise 0.8.6`): `Cargo.toml` still sets no floor, so projects that
+  depend on zid must bump rand in their own lock files. See proposal 6 in
+  `docs/upstream-proposals.md`.
+- **Dependency policy.** New `deny.toml` for `cargo deny --all-features
+  check`: permissive licenses only (MIT, Apache-2.0, BSD-2/3-Clause,
+  Unicode-3.0), crates.io as the only source, no wildcard versions on
+  registry dependencies, and no advisory ignores. Duplicate crate versions
+  from the RustCrypto `rand_core` / `digest` migration are warnings, not
+  errors. `cargo audit` and `cargo deny` both pass.
+
 ## 0.4.0
 
 zid now tracks the post-quantum-only ZID of the-grid instead of keeping the
