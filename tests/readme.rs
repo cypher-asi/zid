@@ -1,0 +1,163 @@
+//! Compiles and runs the Rust examples in `README.md`.
+//!
+//! `src/` is a copy of the-grid's `crates/zid` and cannot include the README
+//! as crate docs, so its examples are not doctests. Instead each example is
+//! copied verbatim into a test below, and `readme_examples_are_compiled`
+//! fails when a README example is not found in this file. Edit a README
+//! example and its test together.
+//!
+//! Each test returns `Result` and ends with `Ok(())`, in place of the
+//! README's hidden `# Ok::<(), zid::CryptoError>(())` line.
+
+/// The source of this file, searched for each README example.
+const THIS_FILE: &str = include_str!("readme.rs");
+
+/// How many `rust` code blocks the README holds. Guards against a fence
+/// parser that silently finds nothing.
+const README_RUST_BLOCKS: usize = 3;
+
+#[test]
+fn readme_identity_keys_and_dids() -> Result<(), zid::CryptoError> {
+    use zid::{derive_identity_signing_key, Fingerprint, IdentityId, NeuralKey};
+
+    let nk = NeuralKey::generate()?;
+    let sk = derive_identity_signing_key(&nk, IdentityId::new([1; 16]))?;
+    let vk = sk.verifying_key();
+
+    let sig = sk.sign(b"hello")?;
+    vk.verify(b"hello", &sig)?;
+
+    let did = vk.did();
+    assert!(did.starts_with("did:zid:"));
+    vk.matches_did(&did)?;
+    assert!(Fingerprint::from_did(&did)? == vk.fingerprint());
+    Ok(())
+}
+
+#[test]
+fn readme_machine_keys_and_encapsulation() -> Result<(), zid::CryptoError> {
+    use zid::{
+        derive_machine_keypair, EncapBundle, IdentityId, MachineId, MachineKeyCapabilities,
+        MachinePublicKey, NeuralKey,
+    };
+
+    let nk = NeuralKey::generate()?;
+    let machine = derive_machine_keypair(
+        &nk,
+        IdentityId::new([1; 16]),
+        MachineId::new([2; 16]),
+        0,
+        MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT,
+    )?;
+
+    // Publish the public key; anyone can encapsulate to it.
+    let public = MachinePublicKey::from_bytes(&machine.public_key().to_bytes())?;
+    let (sender_secret, bundle) = public.encapsulate()?;
+
+    // Only the machine can decapsulate.
+    let bundle = EncapBundle::from_bytes(&bundle.to_bytes())?;
+    let receiver_secret = machine.decapsulate(&bundle)?;
+    assert_eq!(sender_secret.as_bytes(), receiver_secret.as_bytes());
+
+    // Machine keys sign too.
+    let sig = machine.sign(b"payload")?;
+    public.verify(b"payload", &sig)?;
+    Ok(())
+}
+
+#[cfg(feature = "shamir")]
+#[test]
+fn readme_shamir_shares() -> Result<(), zid::CryptoError> {
+    use zid::{generate_identity, sign_with_shares, verify_shares, IdentityId};
+
+    let identity_id = IdentityId::new([1; 16]);
+    let bundle = generate_identity(3, 5, identity_id, &mut rand::thread_rng())?;
+
+    // Any 3 of the 5 shares recover the identity; the root secret exists only
+    // during the call and is zeroized afterwards.
+    let info = verify_shares(&bundle.shares[..3], identity_id)?;
+    assert_eq!(info.did, bundle.did);
+
+    let sig = sign_with_shares(&bundle.shares[1..4], identity_id, b"hello")?;
+    bundle.verifying_key.verify(b"hello", &sig)?;
+    Ok(())
+}
+
+#[test]
+fn readme_examples_are_compiled() {
+    let blocks = rust_blocks(include_str!("../README.md"));
+    assert_eq!(
+        blocks.len(),
+        README_RUST_BLOCKS,
+        "README.md should hold {README_RUST_BLOCKS} rust code blocks; \
+         update README_RUST_BLOCKS and add a test for each new example"
+    );
+    for block in &blocks {
+        let indented = indent(block);
+        assert!(
+            THIS_FILE.contains(&indented),
+            "this README example is not copied verbatim into tests/readme.rs:\n{block}"
+        );
+    }
+}
+
+/// The visible lines of every fenced code block whose info string starts
+/// with `rust`, one string per block.
+fn rust_blocks(markdown: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut state = Fence::Outside;
+    for line in markdown.lines() {
+        let fence = line.trim_start().strip_prefix("```");
+        state = match (state, fence) {
+            (Fence::Outside, Some(info)) if info.trim().starts_with("rust") => {
+                Fence::Rust(Vec::new())
+            }
+            (Fence::Outside, Some(_)) => Fence::Other,
+            (Fence::Outside, None) => Fence::Outside,
+            (Fence::Rust(lines), Some(_)) => {
+                blocks.push(lines.join("\n"));
+                Fence::Outside
+            }
+            (Fence::Rust(mut lines), None) => {
+                if !is_hidden(line) {
+                    lines.push(line);
+                }
+                Fence::Rust(lines)
+            }
+            (Fence::Other, Some(_)) => Fence::Outside,
+            (Fence::Other, None) => Fence::Other,
+        };
+    }
+    blocks
+}
+
+/// Where the markdown scanner is relative to fenced code blocks.
+enum Fence<'a> {
+    /// In prose.
+    Outside,
+    /// In a `rust` block, holding its visible lines so far.
+    Rust(Vec<&'a str>),
+    /// In a block of another language.
+    Other,
+}
+
+/// Rustdoc hides lines that are `#` or start with `# ` from rendered docs.
+fn is_hidden(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed == "#" || trimmed.starts_with("# ")
+}
+
+/// Indent each non-empty line by four spaces, as in a test function body.
+fn indent(block: &str) -> String {
+    block
+        .lines()
+        .map(|line| {
+            if line.is_empty() {
+                String::new()
+            } else {
+                format!("    {line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
