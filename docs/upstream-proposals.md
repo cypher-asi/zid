@@ -171,11 +171,14 @@ to get wrong and doubles the RNG code in the build. And rand below 0.8.6 is
 affected by RUSTSEC-2026-0097, so a default zid build can link a flagged
 rand through `shamir-vault`.
 
-**Status in this repo.** The floor is set here now: `Cargo.toml` has an
-optional `rand = { version = "0.8.6", default-features = false }` enabled
-by the `shamir` feature, and `Cargo.lock` resolves 0.8.6. A
+**Status in this repo.** The floor was set here first: `Cargo.toml` had
+an optional `rand = { version = "0.8.6", default-features = false }`
+enabled by the `shamir` feature, and `Cargo.lock` resolved 0.8.6. A
 `-Z minimal-versions` resolution of this repo no longer contains rand
 0.8.5. The grid's manifest still needs the same line (proposal 9).
+**The second RNG stack is gone here too:** proposal 7 removed rand 0.8
+from the build and proposal 8 removed `rand_core` 0.6 from the API, so
+this repo has no rand 0.8 or `rand_core` 0.6 left, not even in the tests.
 
 **Suggested change.**
 
@@ -194,10 +197,14 @@ by the `shamir` feature, and `Cargo.lock` resolves 0.8.6. A
 ## 7. Replace `shamir-vault`
 
 **Status: landed in this repo** (the user decided that zid diverges from
-the-grid for this), without the API items: items 1 to 8 are done, item 9
-is done inside `combine`, and `ShamirShare` keeping `Clone` and `to_hex`
-returning `String` wait for the breaking release. See "After proposal 7"
-in [`security-review-post-quantum.md`](security-review-post-quantum.md#after-proposal-7).
+the-grid for this), all nine items. The engine (items 1 to 8, and item 9
+inside `combine`) came first; see "After proposal 7" in
+[`security-review-post-quantum.md`](security-review-post-quantum.md#after-proposal-7).
+The API part of item 9 landed with the shares API change for 0.5.0:
+`ShamirShare` is no longer `Clone` (a copy is made through
+`from_bytes(&share.to_bytes())`) and `to_hex` returns
+`Zeroizing<String>`. `share_with_x_zero_is_refused` and
+`corrupted_share_never_recovers_other_secret` are no longer ignored.
 Still a proposal for the-grid.
 
 Review findings: dependency H1, N1, N2 and N3; code H2 (the share format
@@ -360,6 +367,19 @@ zid's public API, and with proposal 7 it removes `rand` 0.8, `rand_core`
 **Breaks.** DIDs: no. Wire: no. API: yes, `shamir_split` and
 `generate_identity` lose a parameter.
 
+**Status: done in zid 0.5.0.** `shamir_split(secret, total, threshold)`
+and `generate_identity(threshold, total, identity_id)` fill the
+coefficients with `getrandom::fill`; a failure is
+`CryptoError::RandomnessUnavailable`, as for `NeuralKey::generate`. One
+private function evaluates the polynomials, with the coefficient source
+passed in, so the OS split and the test split share every line but the
+fill. The deterministic split is
+`testkit::shamir_split_from_seed(secret, total, threshold, seed)`, whose
+coefficients are HKDF-SHA-512 of a 32-byte seed (info
+`zid:testkit:shamir-coefficients:v1`; at most 8128 bytes, within HKDF's
+16320), so no RNG crate is needed for it. `rand_core` 0.6 and the rand
+0.8 dev-dependency are removed; the property tests use the testkit split.
+
 ## 9. Carry the dependency floors in the grid's manifest
 
 Review findings M3 and L1.
@@ -427,6 +447,19 @@ and `sha2` 0.11). That leaves `cpufeatures`,
 HKDF-SHA-512 and SHA3-256 are fixed functions, and every vector in this
 repo's `tests/known_answers.rs` has to pass unchanged. Then drop the
 `keccak` floor-only dependency.
+
+**Status: done in zid 0.5.0**, with one hold. `hkdf` 0.13.0, `sha3`
+0.12.0 and `sha2` 0.11.0; no source change was needed, and every
+known-answer value passes unchanged. sha2 0.11.1 and later declare Rust
+1.88, above zid's MSRV of 1.87 (the plan's risk), so `Cargo.lock` holds
+0.11.0 and `Cargo.toml` sets `resolver = "3"`, which makes `cargo update`
+choose versions that fit `rust-version`. The requirement stays
+`sha2 = "0.11.0"`, so a build on Rust 1.88 or later can take 0.11.3
+(AArch64 and RISC-V backend fixes). The hold goes when the MSRV reaches
+1.88. The `keccak` floor-only dependency is removed (sha3 0.12 uses
+keccak 0.2). With proposal 8, the shipped build has one version of every
+crate; only proptest, in the tests, adds `rand_core` 0.9 and `getrandom`
+0.3.
 
 ## 11. Version 3 identifiers: one break, built for replacing algorithms
 
@@ -571,7 +604,8 @@ read from a verified certificate).
   `machine_did_differs_from_identity_did_of_same_key` are no longer
   ignored, and a certificate test checks that a changed capability or
   epoch fails verification.
-- Open: no certificate can be issued from shares yet (with proposal 12).
+- Issuing a certificate from shares, left open here, is done with
+  proposal 12: `issue_machine_certificate_with_shares`.
 
 ## 12. Require the expected identity when recovering from shares
 
@@ -628,6 +662,25 @@ pass the expected identity to the three calls and remove its `#[ignore]`.
 
 **Breaks.** DIDs: no. Wire: no. API: yes, a new parameter on three
 functions.
+
+**Status: done in zid 0.5.0**, with these choices (recorded in
+[the review](security-review-post-quantum.md#fixed-in-zid-050-proposals-7-api-8-10-and-12)):
+
+- `expected: &Fingerprint` comes right after `identity_id` in
+  `verify_shares`, `sign_with_shares` and
+  `derive_machine_keypair_from_shares`. The recovered identity key's
+  fingerprint is compared with it before anything else is done with the
+  key; a mismatch is `CryptoError::FingerprintMismatch`.
+- A **v2** `expected` (the DID that zid 0.4.0 stored next to its shares)
+  is accepted until 0.6.0 and compared with `fingerprint_v2()`; a v3 one
+  with `fingerprint()`. Both are constant-time `Fingerprint` comparisons,
+  and a machine fingerprint never matches.
+- `identity_from_shares` is the unchecked function.
+- `issue_machine_certificate_with_shares` issues a `MachineCertificate`
+  from shares after the same check, a separate function as
+  `MachineCertificate::issue` is (the open item of proposal 11).
+- `recovery_never_yields_other_identity` is no longer ignored; it passes
+  the expected identity and also checks certificates.
 
 ## 13. Signing contexts for role and purpose
 

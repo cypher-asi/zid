@@ -106,18 +106,30 @@ fn readme_machine_keys_certificates_and_encapsulation() -> Result<(), zid::Crypt
 #[cfg(feature = "shamir")]
 #[test]
 fn readme_shamir_shares() -> Result<(), zid::CryptoError> {
-    use zid::{generate_identity, sign_with_shares, verify_shares, IdentityId, SigningContext};
+    use zid::{
+        generate_identity, sign_with_shares, verify_shares, CryptoError, Fingerprint, IdentityId,
+        SigningContext,
+    };
 
     let identity_id = IdentityId::new([1; 16]);
-    let bundle = generate_identity(3, 5, identity_id, &mut rand::thread_rng())?;
+    let bundle = generate_identity(3, 5, identity_id)?;
 
-    // Any 3 of the 5 shares recover the identity; the root secret exists only
+    // Keep the DID with the shares: recovery checks that the shares give
+    // this identity. Any 3 of the 5 shares do; the root secret exists only
     // during the call and is zeroized afterwards.
-    let info = verify_shares(&bundle.shares[..3], identity_id)?;
+    let expected = Fingerprint::from_did(&bundle.did)?;
+    let info = verify_shares(&bundle.shares[..3], identity_id, &expected)?;
     assert_eq!(info.did, bundle.did);
 
+    // Too few, mistyped or altered shares give another root secret, and are
+    // refused instead of acting for another identity.
+    assert!(matches!(
+        verify_shares(&bundle.shares[..2], identity_id, &expected),
+        Err(CryptoError::FingerprintMismatch)
+    ));
+
     let ctx = SigningContext::identity("login")?;
-    let sig = sign_with_shares(&bundle.shares[1..4], identity_id, &ctx, b"hello")?;
+    let sig = sign_with_shares(&bundle.shares[1..4], identity_id, &expected, &ctx, b"hello")?;
     bundle.verifying_key.verify(&ctx, b"hello", &sig)?;
     Ok(())
 }

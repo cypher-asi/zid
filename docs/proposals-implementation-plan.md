@@ -148,6 +148,26 @@ Proposals 8, 12, the API part of 7, and 10. Waits for PKG-1 and PKG-3.
 - Removes the `#[ignore]` of the two share tests from PKG-1 and switches on
   `recovery_never_yields_other_identity`, passing it the expected identity.
 
+**Status: done** (RUS616). All four proposals landed; the choices are
+recorded in the review under
+[Fixed in zid 0.5.0: proposals 7 (API), 8, 10 and 12](security-review-post-quantum.md#fixed-in-zid-050-proposals-7-api-8-10-and-12).
+In short: a v2 expected identity is accepted until 0.6.0;
+`issue_machine_certificate_with_shares` closes proposal 11's open item;
+the testkit split is HKDF-seeded (`testkit::shamir_split_from_seed`);
+sha2 0.11.0 built on 1.87 and audits clean, so proposal 10 is not
+deferred. Instead of a `~0.11.0` requirement, which would also stop
+downstream builds on Rust 1.88 or later from taking sha2 0.11.3, the
+requirement is `0.11.0`, `Cargo.lock` holds 0.11.0, and
+`resolver = "3"` keeps `cargo update` within the MSRV. No test is ignored
+any more, and no rand 0.8 or `rand_core` 0.6 is left in the tree.
+
+For PKG-5: the version number; moving "fixed in 0.5.0" statuses to the
+release wording; the README duties that remain (certificates, expected
+identity, purposes, `derive_key`, capabilities, v2 DIDs, forward secrecy,
+the `getrandom` backend); the v2 expected-identity path of the shares API
+goes in 0.6.0 with `fingerprint_v2` and `MachinePublicKeyV1`; the sha2
+hold is lifted when the MSRV reaches 1.88.
+
 ### PKG-5: Docs and the 0.5.0 release
 
 Waits for PKG-4.
@@ -213,8 +233,9 @@ rebases once.
 - **Recovery from shares takes the expected identity as a
   `&Fingerprint`.**
 - **All API breaks ship together as 0.5.0**, so callers change once.
-- **`sha2` 0.11 is held at `~0.11.0`** if that release builds on 1.87 and
+- **`sha2` 0.11 is held at 0.11.0** if that release builds on 1.87 and
   `cargo audit` is clean (see Risks); otherwise proposal 10 is deferred.
+  It does; held through `Cargo.lock` and `resolver = "3"` (PKG-4 status).
 
 ## Risks and what needs a person
 

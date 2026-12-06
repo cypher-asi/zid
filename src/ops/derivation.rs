@@ -74,11 +74,18 @@ pub(crate) fn hkdf_derive<const N: usize>(
     ikm: &[u8],
     info: &[u8],
 ) -> Result<Zeroizing<[u8; N]>, CryptoError> {
-    let hk = Hkdf::<Sha512>::new(None, ikm);
     let mut out = Zeroizing::new([0u8; N]);
-    hk.expand(info, out.as_mut())
-        .map_err(|_| CryptoError::HkdfExpandFailed)?;
+    hkdf_expand_into(ikm, info, out.as_mut())?;
     Ok(out)
+}
+
+/// HKDF-SHA-512 extract (no salt) then expand into `out`, which may be up
+/// to 255 × 64 = 16320 bytes; a longer `out` is
+/// [`CryptoError::HkdfExpandFailed`]. The caller owns (and zeroizes) `out`.
+pub(crate) fn hkdf_expand_into(ikm: &[u8], info: &[u8], out: &mut [u8]) -> Result<(), CryptoError> {
+    Hkdf::<Sha512>::new(None, ikm)
+        .expand(info, out)
+        .map_err(|_| CryptoError::HkdfExpandFailed)
 }
 
 fn build_info(prefix: &[u8], parts: &[&[u8]]) -> Vec<u8> {
@@ -108,6 +115,23 @@ mod tests {
         let b: Zeroizing<[u8; 32]> = hkdf_derive(b"ikm", b"info-b").unwrap();
         assert_eq!(*a, *a2);
         assert_ne!(*a, *b);
+    }
+
+    /// The largest Shamir coefficient buffer (254 blocks of 32 bytes) fits
+    /// HKDF-SHA-512's limit of 16320 bytes; one byte past it is refused.
+    #[test]
+    fn hkdf_expand_into_limits() {
+        let mut largest_split = vec![0u8; 254 * 32];
+        assert!(hkdf_expand_into(b"ikm", b"info", &mut largest_split).is_ok());
+        let mut limit = vec![0u8; 255 * 64];
+        assert!(hkdf_expand_into(b"ikm", b"info", &mut limit).is_ok());
+        let mut over = vec![0u8; 255 * 64 + 1];
+        assert!(matches!(
+            hkdf_expand_into(b"ikm", b"info", &mut over),
+            Err(CryptoError::HkdfExpandFailed)
+        ));
+        let short: Zeroizing<[u8; 32]> = hkdf_derive(b"ikm", b"info").unwrap();
+        assert_eq!(largest_split.get(..32), Some(&short[..]));
     }
 
     #[test]
