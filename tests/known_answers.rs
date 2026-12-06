@@ -1075,10 +1075,11 @@ mod shamir {
     ];
 
     fn shares() -> Vec<ShamirShare> {
-        SHARES_HEX
-            .iter()
-            .map(|h| ShamirShare::from_hex(h).unwrap())
-            .collect()
+        SHARES_HEX.iter().map(|h| share(h)).collect()
+    }
+
+    fn share(hex: &str) -> ShamirShare {
+        ShamirShare::from_hex(hex).unwrap()
     }
 
     #[test]
@@ -1087,26 +1088,36 @@ mod shamir {
         let root = unhex32(NEURAL_KEY_HEX);
         for (i, share) in all.iter().enumerate() {
             assert_eq!(usize::from(share.index()), i + 1);
-            assert_eq!(share.to_hex(), SHARES_HEX[i]);
+            assert_eq!(*share.to_hex(), SHARES_HEX[i]);
         }
         for pair in [[0, 1], [0, 2], [1, 2]] {
-            let subset = [all[pair[0]].clone(), all[pair[1]].clone()];
+            let subset = [share(SHARES_HEX[pair[0]]), share(SHARES_HEX[pair[1]])];
             assert_eq!(*zid::shamir_combine(&subset).unwrap(), root);
         }
         assert_eq!(*zid::shamir_combine(&all).unwrap(), root);
     }
 
+    /// The stored 0.4.0 shares recover the pinned identity, checked
+    /// against its v3 DID and against the v2 DID that 0.4.0 stored with
+    /// them (accepted as the expected identity until 0.6.0).
     #[test]
     fn stored_shares_give_the_pinned_keys() {
         let all = shares();
-        let info = zid::verify_shares(&all[1..], IDENTITY).unwrap();
-        assert_eq!(info.verifying_key.fingerprint_v2().to_did(), IDENTITY_DID);
-        assert_eq!(info.did, IDENTITY_DID_V3);
-        assert_eq!(info.verifying_key.to_bytes(), unhex(IDENTITY_VERIFYING_KEY));
+        let v3 = Fingerprint::from_did(IDENTITY_DID_V3).unwrap();
+        let v2 = Fingerprint::from_did(IDENTITY_DID).unwrap();
+        for expected in [&v3, &v2] {
+            let info = zid::verify_shares(&all[1..], IDENTITY, expected).unwrap();
+            assert_eq!(info.verifying_key.fingerprint_v2().to_did(), IDENTITY_DID);
+            assert_eq!(info.did, IDENTITY_DID_V3);
+            assert_eq!(info.verifying_key.to_bytes(), unhex(IDENTITY_VERIFYING_KEY));
+        }
+        let unchecked = zid::identity_from_shares(&all[..2], IDENTITY).unwrap();
+        assert_eq!(unchecked.did, IDENTITY_DID_V3);
 
         let kp = zid::derive_machine_keypair_from_shares(
             &all[..2],
             IDENTITY,
+            &v3,
             MACHINE,
             EPOCH,
             capabilities(),
@@ -1119,8 +1130,59 @@ mod shamir {
         assert_eq!(kp.public_key().to_bytes(), unhex(MACHINE_PUBLIC_KEY_V2));
 
         let ctx = identity_ctx(KNOWN_ANSWER_PURPOSE);
-        let sig = zid::sign_with_shares(&all[..2], IDENTITY, &ctx, b"m").unwrap();
-        assert!(info.verifying_key.verify(&ctx, b"m", &sig).is_ok());
+        let sig = zid::sign_with_shares(&all[..2], IDENTITY, &v2, &ctx, b"m").unwrap();
+        let vk = IdentityVerifyingKey::from_bytes(&unhex(IDENTITY_VERIFYING_KEY)).unwrap();
+        assert!(vk.verify(&ctx, b"m", &sig).is_ok());
+    }
+
+    /// Any other expected identity is refused: another identity id's DID,
+    /// the machine DID, and the pinned DID with the shares of a different
+    /// identity id.
+    #[test]
+    fn stored_shares_refuse_other_expected_identities() {
+        let all = shares();
+        let other_id = IdentityId::new(*b"zid-kat-other-id");
+        let other = zid::derive_identity_signing_key(&neural_key(), other_id).unwrap();
+        let machine = Fingerprint::from_bytes(&unhex(MACHINE_FINGERPRINT_V3_HEX)).unwrap();
+        for wrong in [other.fingerprint(), other.fingerprint_v2(), machine] {
+            assert!(matches!(
+                zid::verify_shares(&all, IDENTITY, &wrong),
+                Err(CryptoError::FingerprintMismatch)
+            ));
+        }
+        let pinned = Fingerprint::from_did(IDENTITY_DID_V3).unwrap();
+        assert!(matches!(
+            zid::verify_shares(&all, other_id, &pinned),
+            Err(CryptoError::FingerprintMismatch)
+        ));
+    }
+
+    /// A certificate issued from the stored shares verifies and, apart from
+    /// its hedged signature, is the stored certificate byte for byte.
+    #[test]
+    fn stored_shares_issue_the_pinned_certificate() {
+        let all = shares();
+        let expected = Fingerprint::from_did(IDENTITY_DID_V3).unwrap();
+        let pk = MachinePublicKey::from_bytes(&unhex(MACHINE_PUBLIC_KEY_V2)).unwrap();
+        let cert = zid::issue_machine_certificate_with_shares(
+            &all[1..],
+            IDENTITY,
+            &expected,
+            &pk,
+            MACHINE,
+            EPOCH,
+            capabilities(),
+        )
+        .unwrap();
+        let vk = IdentityVerifyingKey::from_bytes(&unhex(IDENTITY_VERIFYING_KEY)).unwrap();
+        assert!(cert.verify(&vk, &pk).is_ok());
+        let bytes = cert.to_bytes();
+        let stored = unhex(MACHINE_CERTIFICATE);
+        assert_eq!(bytes.len(), stored.len());
+        assert_eq!(
+            bytes[..CERT_SIGNATURE_LEN.end],
+            stored[..CERT_SIGNATURE_LEN.end]
+        );
     }
 }
 

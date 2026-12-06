@@ -23,7 +23,10 @@
 //! bundle.
 //!
 //! With the `shamir` feature (default) the root secret can be split into
-//! threshold shares and used ephemerally to sign or derive machine keys.
+//! threshold shares (coefficients from the OS RNG) and used ephemerally to
+//! sign, derive machine keys or issue machine certificates. Every function
+//! that uses a key recovered from shares takes the expected identity's
+//! [`Fingerprint`] and refuses shares that recover another identity.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -62,8 +65,9 @@ pub use ops::signing::{
 pub use sharing::shamir::{combine as shamir_combine, split as shamir_split, ShamirShare};
 #[cfg(feature = "shamir")]
 pub use sharing::shares_api::{
-    derive_machine_keypair_from_shares, generate_identity, sign_with_shares, verify_shares,
-    IdentityBundle, IdentityInfo,
+    derive_machine_keypair_from_shares, generate_identity, identity_from_shares,
+    issue_machine_certificate_with_shares, sign_with_shares, verify_shares, IdentityBundle,
+    IdentityInfo,
 };
 pub use types::{IdentityId, MachineId};
 
@@ -87,7 +91,8 @@ pub fn derive_machine_keypair(
     ops::derivation::derive_machine_keypair(nk, identity_id, machine_id, epoch, capabilities)
 }
 
-/// Test-only helpers for deterministic key derivation from raw seeds.
+/// Test-only helpers for deterministic key derivation and Shamir splits
+/// from raw seeds.
 ///
 /// External crates enable via `zid = { ..., features = ["testkit"] }` in
 /// `[dev-dependencies]`. Never enable in a shipped build.
@@ -125,5 +130,29 @@ pub mod testkit {
             epoch,
             capabilities,
         )
+    }
+
+    /// HKDF info of the coefficients of [`shamir_split_from_seed`].
+    #[cfg(feature = "shamir")]
+    const SHAMIR_COEFFICIENTS_INFO: &[u8] = b"zid:testkit:shamir-coefficients:v1";
+
+    /// [`shamir_split`](crate::shamir_split) with the polynomial
+    /// coefficients taken from `seed` instead of the OS RNG, so a test can
+    /// reproduce a split. The coefficients are HKDF-SHA-512 of `seed` (no
+    /// salt, info `zid:testkit:shamir-coefficients:v1`); the same secret,
+    /// layout and seed always give the same shares.
+    ///
+    /// **Never for real secrets:** whoever knows the seed and one share
+    /// knows the secret.
+    #[cfg(feature = "shamir")]
+    pub fn shamir_split_from_seed(
+        secret: &[u8; 32],
+        total: usize,
+        threshold: usize,
+        seed: &[u8; 32],
+    ) -> Result<Vec<crate::ShamirShare>, CryptoError> {
+        crate::sharing::shamir::split_with(secret, total, threshold, |coefficients| {
+            crate::ops::derivation::hkdf_expand_into(seed, SHAMIR_COEFFICIENTS_INFO, coefficients)
+        })
     }
 }

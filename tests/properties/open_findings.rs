@@ -15,10 +15,14 @@
 //! of code H1: capabilities and epoch stay out of the DID and are
 //! authenticated by the identity-signed machine certificate).
 //!
-//! Not covered yet:
-//! - Proposal 12 adds the expected identity to `verify_shares`,
-//!   `sign_with_shares` and `derive_machine_keypair_from_shares`. Switching
-//!   on `recovery_never_yields_other_identity` means passing it there.
+//! On since the shares API change (proposals 7 and 12, code H2):
+//! `share_with_x_zero_is_refused`,
+//! `corrupted_share_never_recovers_other_secret` and
+//! `recovery_never_yields_other_identity`, which passes the expected
+//! identity to every function that recovers from shares. No test in this
+//! file is ignored any more.
+//!
+//! Not covered:
 //! - Code L6 (`from_did` is quadratic) is about time, which a deterministic
 //!   test cannot measure, and code L8 is intended behaviour under proposal 7.
 
@@ -27,12 +31,12 @@ use proptest::sample::Index;
 use proptest::test_runner::TestCaseError;
 use zid::{
     derive_identity_signing_key, derive_machine_keypair, derive_machine_keypair_from_shares,
-    shamir_combine, sign_with_shares, verify_shares, IdentityId, IdentitySigningKey,
-    MachineCertificate, MachineId, MachineKeyCapabilities, MachineKeyPair, MachinePublicKey,
-    NeuralKey, ShamirShare, SigningContext,
+    issue_machine_certificate_with_shares, shamir_combine, sign_with_shares, verify_shares,
+    IdentityId, IdentitySigningKey, MachineCertificate, MachineId, MachineKeyCapabilities,
+    MachineKeyPair, MachinePublicKey, NeuralKey, ShamirShare, SigningContext,
 };
 
-use crate::shamir::{layout, split, Layout};
+use crate::shamir::{copy, layout, split, split_seed, Layout};
 use crate::{capabilities, config, distinct_pair, epoch, fail, id_bytes, root_key, Tier};
 
 /// Flip one bit of one share's encoding. `None` when the damaged bytes no
@@ -47,7 +51,7 @@ fn flip_bit(
     let mut damaged = Vec::with_capacity(shares.len());
     for (i, original) in shares.iter().enumerate() {
         if i != target {
-            damaged.push(original.clone());
+            damaged.push(copy(original).ok_or_else(|| TestCaseError::fail("share did not copy"))?);
             continue;
         }
         let mut raw = original.to_bytes().to_vec();
@@ -139,16 +143,14 @@ proptest! {
     /// it, interpolation at 0 returns the forged share's bytes, so one
     /// tampered share would choose the root key.
     #[test]
-    #[ignore = "code H2 (docs/security-review-post-quantum.md, Part 2): a share with x = 0 \
-                chooses the recovered secret; fixed by proposal 7 (docs/upstream-proposals.md)"]
     fn share_with_x_zero_is_refused(
         secret in root_key(),
         chosen in root_key(),
         index in 1u8..=u8::MAX,
-        rng_seed in any::<u64>(),
+        seed in split_seed(),
     ) {
         let layout = Layout { threshold: 2, total: 3, order: vec![0, 1, 2] };
-        let honest = layout.pick(&split(&secret, &layout, rng_seed)?, 1);
+        let honest = layout.pick(&split(&secret, &layout, &seed)?, 1);
         let mut raw = vec![index];
         raw.extend_from_slice(&chosen);
         raw.push(0);
@@ -165,17 +167,15 @@ proptest! {
     /// A share with one flipped bit is refused or still gives the original
     /// secret; it never gives a different secret.
     #[test]
-    #[ignore = "code H2 (docs/security-review-post-quantum.md, Part 2): shares have no \
-                integrity; fixed by the share checksum of proposal 7 (docs/upstream-proposals.md)"]
     fn corrupted_share_never_recovers_other_secret(
         secret in root_key(),
         layout in layout(2, 5, 8),
-        rng_seed in any::<u64>(),
+        seed in split_seed(),
         share in any::<Index>(),
         byte in any::<Index>(),
         bit in 0u8..8,
     ) {
-        let shares = split(&secret, &layout, rng_seed)?;
+        let shares = split(&secret, &layout, &seed)?;
         let picked = layout.pick(&shares, layout.threshold);
         if let Some(damaged) = flip_bit(&picked, share, byte, bit)? {
             if let Ok(recovered) = shamir_combine(&damaged) {
@@ -262,20 +262,19 @@ proptest! {
     #![proptest_config(config(Tier::Signing))]
 
     /// Recovery from damaged shares (one flipped bit, or one share too few)
-    /// returns an error or the true identity, signature and machine key;
-    /// never those of another root key.
+    /// returns an error or the true identity, signature, machine key and
+    /// certificate; never those of another root key. Fixed by proposal 12:
+    /// every call is given the expected identity.
     #[test]
-    #[ignore = "code H2 (docs/security-review-post-quantum.md, Part 2): recovery never checks \
-                the identity; fixed by proposal 12 (docs/upstream-proposals.md)"]
     fn recovery_never_yields_other_identity(
         root in root_key(),
         layout in layout(2, 4, 5),
-        rng_seed in any::<u64>(),
+        seed in split_seed(),
         damage in damage(),
         identity in id_bytes(),
         machine in id_bytes(),
     ) {
-        let shares = split(&root, &layout, rng_seed)?;
+        let shares = split(&root, &layout, &seed)?;
         let Some(damaged) = damaged_shares(&shares, &layout, &damage)? else {
             return Ok(());
         };
@@ -284,23 +283,40 @@ proptest! {
         let machine = MachineId::new(machine);
         let caps = MachineKeyCapabilities::FULL_DEVICE;
         let expected = derive_identity_signing_key(&nk, identity).map_err(fail)?.verifying_key();
+        let fingerprint = expected.fingerprint();
 
-        if let Ok(info) = verify_shares(&damaged, identity) {
+        if let Ok(info) = verify_shares(&damaged, identity, &fingerprint) {
             prop_assert_eq!(info.did, expected.did(), "verify_shares gave another identity");
         }
         let ctx = SigningContext::identity("recovery").map_err(fail)?;
-        if let Ok(sig) = sign_with_shares(&damaged, identity, &ctx, b"recovery") {
+        if let Ok(sig) = sign_with_shares(&damaged, identity, &fingerprint, &ctx, b"recovery") {
             prop_assert!(
                 expected.verify(&ctx, b"recovery", &sig).is_ok(),
                 "sign_with_shares signed with another key"
             );
         }
-        if let Ok(pair) = derive_machine_keypair_from_shares(&damaged, identity, machine, 0, caps) {
-            let direct = derive_machine_keypair(&nk, identity, machine, 0, caps).map_err(fail)?;
+        let direct = derive_machine_keypair(&nk, identity, machine, 0, caps).map_err(fail)?;
+        if let Ok(pair) =
+            derive_machine_keypair_from_shares(&damaged, identity, &fingerprint, machine, 0, caps)
+        {
             prop_assert_eq!(
                 pair.public_key(),
                 direct.public_key(),
                 "derive_machine_keypair_from_shares gave another key"
+            );
+        }
+        if let Ok(cert) = issue_machine_certificate_with_shares(
+            &damaged,
+            identity,
+            &fingerprint,
+            &direct.public_key(),
+            machine,
+            0,
+            caps,
+        ) {
+            prop_assert!(
+                cert.verify(&expected, &direct.public_key()).is_ok(),
+                "issue_machine_certificate_with_shares signed with another key"
             );
         }
     }

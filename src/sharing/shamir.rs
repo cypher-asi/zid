@@ -7,9 +7,15 @@
 //!   coefficients and the share values) only go through `gf256::mul` and
 //!   xor. Branches and loop bounds depend on public values only: the share
 //!   count, the threshold and the x-coordinates.
+//! - **Random coefficients from the OS.** [`split`] fills the polynomial
+//!   coefficients with `getrandom`, the same source as the root key, so no
+//!   caller RNG can make them predictable (proposal 8). A failing OS RNG is
+//!   [`CryptoError::RandomnessUnavailable`].
 //! - **Zeroized.** The coefficients and the rebuilt secret live in
 //!   `Zeroizing` buffers, and shares are zeroized on drop, on every path
-//!   including errors. `combine` reads share values in place.
+//!   including errors. `combine` reads share values in place. Shares are
+//!   not `Clone`, and [`ShamirShare::to_hex`] returns a zeroizing string,
+//!   so every copy of a share is one the caller made on purpose.
 //! - **No panics on outside data.** Decoding and combining return
 //!   `CryptoError`.
 //! - **x = 0 is never a share.** The secret is the polynomial's value at 0,
@@ -30,7 +36,6 @@
 //! only so they re-encode unchanged; the mathematics uses x, so a legacy
 //! index identifies nothing.
 
-use rand_core::RngCore;
 use sha2::{Digest, Sha512};
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -67,10 +72,14 @@ enum Encoding {
 /// Opaque Shamir share with a 1-based index. Hex-serializable for UI display.
 /// The share data is zeroized on drop.
 ///
+/// Not `Clone`: to copy a share, encode and decode it
+/// (`ShamirShare::from_bytes(&share.to_bytes())`), which keeps every copy
+/// in a zeroizing buffer.
+///
 /// Shares made by [`split`] are numbered 1, 2, 3… and the number is the
 /// share's x-coordinate. Shares from zid 0.4.0 still decode; their index is
 /// an arbitrary non-zero label that recovery does not read.
-#[derive(Clone, Zeroize, ZeroizeOnDrop)]
+#[derive(Zeroize, ZeroizeOnDrop)]
 pub struct ShamirShare {
     index: u8,
     x: u8,
@@ -105,9 +114,10 @@ impl ShamirShare {
         raw
     }
 
-    /// Encode this share as a hex string of [`to_bytes`](Self::to_bytes).
-    pub fn to_hex(&self) -> String {
-        hex::encode(self.to_bytes().as_slice())
+    /// Encode this share as a hex string of [`to_bytes`](Self::to_bytes),
+    /// in a buffer that is zeroized on drop.
+    pub fn to_hex(&self) -> Zeroizing<String> {
+        Zeroizing::new(hex::encode(self.to_bytes().as_slice()))
     }
 
     /// Decode a share from raw bytes produced by [`to_bytes`](Self::to_bytes).
@@ -199,14 +209,32 @@ impl core::fmt::Debug for ShamirShare {
 /// Split a 32-byte secret into `total` shares with `threshold` required for reconstruction.
 ///
 /// Requires `2 <= threshold <= total <= 255`. The shares are numbered 1 to
-/// `total`, and share `i` is the polynomial's value at x = `i`. `rng`
-/// supplies the `threshold - 1` random coefficients per secret byte; it
-/// must be a cryptographic RNG.
+/// `total`, and share `i` is the polynomial's value at x = `i`. The
+/// `threshold - 1` random coefficients per secret byte come from the OS RNG
+/// (`getrandom`).
+///
+/// Fails with [`CryptoError::ShamirSplitFailed`] for bad parameters and
+/// [`CryptoError::RandomnessUnavailable`] when the OS RNG fails.
 pub fn split(
     secret: &[u8; 32],
     total: usize,
     threshold: usize,
-    rng: &mut dyn RngCore,
+) -> Result<Vec<ShamirShare>, CryptoError> {
+    split_with(secret, total, threshold, |coefficients| {
+        getrandom::fill(coefficients).map_err(|e| CryptoError::RandomnessUnavailable(e.to_string()))
+    })
+}
+
+/// [`split`] with the coefficients written by `fill`, which receives the
+/// zeroizing coefficient buffer only after the parameters were checked.
+/// The one place that evaluates the polynomials; `fill` decides where the
+/// randomness comes from (the OS for [`split`], a seed for the `testkit`
+/// split and the unit tests).
+pub(crate) fn split_with(
+    secret: &[u8; 32],
+    total: usize,
+    threshold: usize,
+    fill: impl FnOnce(&mut [u8]) -> Result<(), CryptoError>,
 ) -> Result<Vec<ShamirShare>, CryptoError> {
     if threshold < MIN_THRESHOLD {
         return Err(split_error(format!(
@@ -223,8 +251,7 @@ pub fn split(
 
     // Coefficient of degree k for every secret byte, in block k - 1.
     let mut coefficients = Zeroizing::new(vec![0u8; SECRET_LEN * (threshold - 1)]);
-    rng.try_fill_bytes(&mut coefficients)
-        .map_err(|e| split_error(format!("randomness unavailable: {e}")))?;
+    fill(&mut coefficients)?;
 
     Ok((1..=last_x)
         .map(|x| {
@@ -351,58 +378,35 @@ fn length_error(bytes: &[u8]) -> CryptoError {
 mod tests {
     use super::*;
 
-    /// SplitMix64: a fixed-seed stand-in for a cryptographic RNG, so the
-    /// tests are deterministic and need no RNG crate.
-    struct TestRng(u64);
-
-    impl RngCore for TestRng {
-        fn next_u32(&mut self) -> u32 {
-            self.next_u64() as u32
-        }
-
-        fn next_u64(&mut self) -> u64 {
-            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            let mut z = self.0;
-            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            z ^ (z >> 31)
-        }
-
-        fn fill_bytes(&mut self, dest: &mut [u8]) {
+    /// Fills with SplitMix64 from a fixed seed: a deterministic stand-in
+    /// for the OS RNG, so the tests need no RNG crate.
+    fn test_fill(seed: u64) -> impl FnOnce(&mut [u8]) -> Result<(), CryptoError> {
+        move |dest| {
+            let mut state = seed;
             for chunk in dest.chunks_mut(8) {
-                let bytes = self.next_u64().to_le_bytes();
+                state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                let mut z = state;
+                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                let bytes = (z ^ (z >> 31)).to_le_bytes();
                 chunk.copy_from_slice(&bytes[..chunk.len()]);
             }
-        }
-
-        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-            self.fill_bytes(dest);
             Ok(())
         }
     }
 
-    /// An RNG whose every fill fails.
-    struct FailingRng;
-
-    impl RngCore for FailingRng {
-        fn next_u32(&mut self) -> u32 {
-            0
-        }
-
-        fn next_u64(&mut self) -> u64 {
-            0
-        }
-
-        fn fill_bytes(&mut self, _dest: &mut [u8]) {}
-
-        fn try_fill_bytes(&mut self, _dest: &mut [u8]) -> Result<(), rand_core::Error> {
-            let code = core::num::NonZeroU32::new(rand_core::Error::CUSTOM_START).unwrap();
-            Err(rand_core::Error::from(code))
-        }
+    /// A deterministic split for the tests.
+    fn test_split(
+        secret: &[u8; 32],
+        total: usize,
+        threshold: usize,
+    ) -> Result<Vec<ShamirShare>, CryptoError> {
+        split_with(secret, total, threshold, test_fill(7))
     }
 
-    fn rng() -> TestRng {
-        TestRng(7)
+    /// A copy made the way callers must make one: through the encoding.
+    fn copy(share: &ShamirShare) -> ShamirShare {
+        ShamirShare::from_bytes(&share.to_bytes()).unwrap()
     }
 
     fn secret() -> [u8; 32] {
@@ -427,19 +431,19 @@ mod tests {
     #[test]
     fn split_and_combine_round_trip() {
         let secret = secret();
-        let shares = split(&secret, 5, 3, &mut rng()).unwrap();
+        let shares = test_split(&secret, 5, 3).unwrap();
         assert_eq!(shares.len(), 5);
         assert_eq!(*combine(&shares[0..3]).unwrap(), secret);
         assert_eq!(*combine(&shares[2..5]).unwrap(), secret);
         assert_eq!(*combine(&shares).unwrap(), secret);
-        let reordered = [shares[4].clone(), shares[0].clone(), shares[2].clone()];
+        let reordered = [copy(&shares[4]), copy(&shares[0]), copy(&shares[2])];
         assert_eq!(*combine(&reordered).unwrap(), secret);
     }
 
     #[test]
     fn every_threshold_subset_of_255_shares_recovers() {
         let secret = secret();
-        let shares = split(&secret, 255, 2, &mut rng()).unwrap();
+        let shares = test_split(&secret, 255, 2).unwrap();
         assert_eq!(shares.len(), 255);
         for pair in shares.windows(2) {
             assert_eq!(*combine(pair).unwrap(), secret);
@@ -450,13 +454,13 @@ mod tests {
     #[test]
     fn below_threshold_gives_another_secret() {
         let secret = secret();
-        let shares = split(&secret, 5, 3, &mut rng()).unwrap();
+        let shares = test_split(&secret, 5, 3).unwrap();
         assert_ne!(*combine(&shares[..2]).unwrap(), secret);
     }
 
     #[test]
     fn split_numbers_shares_by_x() {
-        let shares = split(&secret(), 4, 2, &mut rng()).unwrap();
+        let shares = test_split(&secret(), 4, 2).unwrap();
         for (i, share) in shares.iter().enumerate() {
             let number = u8::try_from(i + 1).unwrap();
             assert_eq!(share.index(), number);
@@ -470,31 +474,65 @@ mod tests {
     #[test]
     fn split_rejects_bad_parameters() {
         let secret = secret();
-        let mut rng = rng();
         for (total, threshold) in [(5, 0), (5, 1), (3, 5), (256, 3), (0, 0), (1, 1)] {
-            assert!(
-                matches!(
-                    split(&secret, total, threshold, &mut rng),
-                    Err(CryptoError::ShamirSplitFailed(_))
-                ),
-                "total {total} threshold {threshold}"
-            );
+            for result in [
+                split(&secret, total, threshold),
+                test_split(&secret, total, threshold),
+            ] {
+                assert!(
+                    matches!(result, Err(CryptoError::ShamirSplitFailed(_))),
+                    "total {total} threshold {threshold}"
+                );
+            }
         }
-        assert_eq!(split(&secret, 255, 255, &mut rng).unwrap().len(), 255);
-        assert_eq!(split(&secret, 2, 2, &mut rng).unwrap().len(), 2);
+        assert_eq!(split(&secret, 255, 255).unwrap().len(), 255);
+        assert_eq!(split(&secret, 2, 2).unwrap().len(), 2);
     }
 
     #[test]
     fn split_reports_rng_failure() {
+        let failing = |_: &mut [u8]| Err(CryptoError::RandomnessUnavailable("test".into()));
         assert!(matches!(
-            split(&secret(), 3, 2, &mut FailingRng),
-            Err(CryptoError::ShamirSplitFailed(_))
+            split_with(&secret(), 3, 2, failing),
+            Err(CryptoError::RandomnessUnavailable(_))
         ));
+    }
+
+    /// The OS-RNG split recovers the secret, and two splits of the same
+    /// secret differ (fresh coefficients each time).
+    #[test]
+    fn os_rng_split_recovers_and_is_fresh() {
+        let secret = secret();
+        let a = split(&secret, 3, 2).unwrap();
+        let b = split(&secret, 3, 2).unwrap();
+        assert_eq!(*combine(&a[..2]).unwrap(), secret);
+        assert_eq!(*combine(&b[1..]).unwrap(), secret);
+        assert_ne!(*a[0].to_bytes(), *b[0].to_bytes());
+    }
+
+    /// The fill sees exactly `threshold - 1` blocks of 32 bytes, and only
+    /// after the parameters were accepted.
+    #[test]
+    fn fill_gets_one_block_per_coefficient() {
+        let cases = [
+            (5, 4, Some(3 * SECRET_LEN)),
+            (2, 2, Some(SECRET_LEN)),
+            (3, 5, None),
+        ];
+        for (total, threshold, expected) in cases {
+            let mut seen = None;
+            let result = split_with(&secret(), total, threshold, |c: &mut [u8]| {
+                seen = Some(c.len());
+                Ok(())
+            });
+            assert_eq!(result.is_ok(), expected.is_some());
+            assert_eq!(seen, expected, "total {total} threshold {threshold}");
+        }
     }
 
     #[test]
     fn combine_rejects_too_few_shares() {
-        let shares = split(&secret(), 3, 2, &mut rng()).unwrap();
+        let shares = test_split(&secret(), 3, 2).unwrap();
         for subset in [&shares[..0], &shares[..1]] {
             assert!(matches!(
                 combine(subset),
@@ -505,14 +543,14 @@ mod tests {
 
     #[test]
     fn combine_rejects_duplicate_x() {
-        let shares = split(&secret(), 3, 2, &mut rng()).unwrap();
-        let duplicate = [shares[0].clone(), shares[1].clone(), shares[0].clone()];
+        let shares = test_split(&secret(), 3, 2).unwrap();
+        let duplicate = [copy(&shares[0]), copy(&shares[1]), copy(&shares[0])];
         assert!(combine(&duplicate).is_err());
     }
 
     #[test]
     fn share_bytes_and_hex_round_trip() {
-        let shares = split(&[0xFFu8; 32], 3, 2, &mut rng()).unwrap();
+        let shares = test_split(&[0xFFu8; 32], 3, 2).unwrap();
         for share in &shares {
             let raw = share.to_bytes();
             let decoded = ShamirShare::from_bytes(&raw).unwrap();
@@ -550,7 +588,7 @@ mod tests {
 
     #[test]
     fn every_bit_flip_of_a_version_1_share_is_refused() {
-        let shares = split(&secret(), 3, 2, &mut rng()).unwrap();
+        let shares = test_split(&secret(), 3, 2).unwrap();
         for share in &shares {
             let raw = share.to_bytes();
             for byte in 0..raw.len() {
@@ -586,14 +624,14 @@ mod tests {
     #[test]
     fn legacy_shares_combine_by_x_not_index() {
         let secret = secret();
-        let shares = split(&secret, 3, 2, &mut rng()).unwrap();
+        let shares = test_split(&secret, 3, 2).unwrap();
         let relabelled: Vec<ShamirShare> = shares
             .iter()
             .map(|s| ShamirShare::from_bytes(&legacy_bytes(200, &s.y, s.x)).unwrap())
             .collect();
         assert_eq!(*combine(&relabelled[..2]).unwrap(), secret);
         assert_eq!(relabelled[0].to_bytes()[0], 200);
-        let mixed = [shares[0].clone(), relabelled[2].clone()];
+        let mixed = [copy(&shares[0]), copy(&relabelled[2])];
         assert_eq!(*combine(&mixed).unwrap(), secret);
     }
 
