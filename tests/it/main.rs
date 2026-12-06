@@ -1,27 +1,32 @@
-//! Integration tests for zid.
+//! Integration tests for the public zid API.
 
-use zid::{IdentityId, MachineId, MachineKeyCapabilities};
-
-mod compat;
 mod derivation;
-#[cfg(feature = "did")]
 mod dids;
 mod encapsulation;
-mod encodings;
-#[cfg(feature = "shamir")]
 mod shares;
 mod signatures;
 
-/// Identity id shared by the derivation tests and the known-answer vectors.
-pub(crate) const IDENTITY: IdentityId = IdentityId::new([
-    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10,
-]);
+use zid::{IdentityId, MachineId, MachineKeyCapabilities, MachineKeyPair, NeuralKey};
 
-/// Machine id shared by the derivation tests and the known-answer vectors.
-pub(crate) const MACHINE: MachineId = MachineId::new([
-    0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF, 0xB0,
-]);
+/// A fixed root secret with enough variety to pass entropy validation.
+pub(crate) fn fixed_neural_key() -> NeuralKey {
+    let mut bytes = [0u8; 32];
+    for (i, b) in bytes.iter_mut().enumerate() {
+        *b = (i as u8).wrapping_mul(97).wrapping_add(13);
+    }
+    NeuralKey::from_bytes(bytes)
+}
 
-pub(crate) fn sign_encrypt() -> MachineKeyCapabilities {
-    MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT
+pub(crate) const IDENTITY: IdentityId = IdentityId::new([0x11; 16]);
+pub(crate) const MACHINE: MachineId = MachineId::new([0x22; 16]);
+
+pub(crate) fn machine_keypair(nk: &NeuralKey, epoch: u64) -> MachineKeyPair {
+    zid::derive_machine_keypair(
+        nk,
+        IDENTITY,
+        MACHINE,
+        epoch,
+        MachineKeyCapabilities::FULL_DEVICE,
+    )
+    .unwrap()
 }

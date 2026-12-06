@@ -1,5 +1,108 @@
 # Changelog
 
+## 0.4.0
+
+zid now tracks the post-quantum-only ZID of the-grid instead of keeping the
+hybrid crate. `src/` and `tests/` are copied unchanged from the-grid's
+`crates/zid` at grid commit `ce78353`
+(`ce78353d4f9cfbd8571f411b6209154c270d4091`, 2026-12-06), which matches its
+last zid change `42336fa`. See `docs/the-grid-differences.md`.
+
+### Version
+
+The-grid's crate calls itself 0.3.0, but this repo already released a
+different, hybrid 0.3.0. To keep one version number per API, this release is
+**0.4.0**. Otherwise `Cargo.toml` is the grid's manifest plus the empty
+`[workspace]` table.
+
+### Breaking changes
+
+This release breaks every earlier version. Nothing made by 0.3 or earlier
+can be decoded or verified by 0.4.0.
+
+- **Zero-id compatibility is gone.** Derivation is HKDF-SHA-512 with
+  `zid:v2:*` labels (`zid:v2:identity`, `zid:v2:machine`,
+  `zid:v2:machine:sign`, `zid:v2:machine:kem`) instead of HKDF-SHA256 with
+  the `cypher:*:v1` labels. **Keys derived from the same NeuralKey change**:
+  every identity key, machine key, DID and fingerprint is new. Store the
+  NeuralKey (or its Shamir shares) and re-derive. Shares themselves are
+  unchanged.
+- **Algorithms:** Ed25519, X25519, ML-DSA-65 and ML-KEM-768 are removed.
+  Identity and machine keys sign with ML-DSA-87 only. Machine keys
+  encapsulate with ML-KEM-1024 only. `ed25519-dalek` and `x25519-dalek` are
+  no longer dependencies.
+- **Signatures:** `HybridSignature` is replaced by `Signature`, encoded as
+  `alg_id ‖ ML-DSA-87 signature` (4628 bytes) with `SignatureAlgorithm`.
+  Identity keys, machine keys, `sign_with_shares` and the testkit return it.
+- **Encapsulation:** `EncapBundle` is `alg_id ‖ ML-KEM-1024 ciphertext`
+  (1569 bytes) with `KemAlgorithm`. `MachinePublicKey::encapsulate()` no
+  longer takes a sender `MachineKeyPair`: key agreement is anonymous, and
+  the X25519 sender authentication and HKDF combination are gone.
+  `MachineKeyPair::decapsulate` takes only the bundle (no sender public
+  key). `EncapBundle` has
+  `new`, `algorithm` and `ciphertext`, and `EncapBundle::ENCODED_LEN` is
+  removed.
+- **Public key encodings:** `IdentityVerifyingKey` is `alg_id ‖ ML-DSA-87 vk`
+  (2593 bytes) and `IDENTITY_VERIFYING_KEY_VERSION` is removed.
+  `MachinePublicKey` is `version 1 ‖ ML-DSA-87 vk ‖ ML-KEM-1024 ek ‖ caps ‖
+  epoch` (4173 bytes).
+- **Key API:** `IdentitySigningKey::from_seeds(ed25519, ml_dsa)` becomes
+  `from_seed(&[u8; 32])`. `MachineKeyPair::from_seeds` takes a 32-byte
+  ML-DSA seed and a 64-byte ML-KEM seed (instead of four 32-byte seeds) and
+  returns `Self` instead of `Result`. Removed:
+  `IdentitySigningKey::ed25519_public_bytes`,
+  `IdentityVerifyingKey::ed25519_bytes`, `MachinePublicKey::ed25519_bytes`
+  and `x25519_bytes`, and `MachineKeyPair::ed25519_signing_key`.
+- **DIDs:** `did:key` is replaced by `did:zid:` (base58 of a SHA3-256
+  fingerprint of the ML-DSA-87 key). Removed: the `did` module,
+  `ed25519_to_did_key`, `did_key_to_ed25519` and `verify_did_ed25519`.
+  `IdentityBundle::did` and `IdentityInfo::did` now hold `did:zid:` strings.
+- **NeuralKey:** `compute_commitment` and `verify_commitment` (BLAKE3) are
+  removed.
+- **Ids:** the `uuid` conversions for `IdentityId` and `MachineId` are
+  removed.
+- **Features:** `did`, `commitment`, `uuid` and `server` are removed. The
+  features are `serde` and `shamir` (default) and `testkit`. `bs58`, `sha3`
+  and `subtle` are now always used, and `blake3` and `uuid` are no longer
+  dependencies. `rand_core` 0.6 is now only pulled in by `shamir`.
+- **Errors:** `CryptoError` is no longer `#[non_exhaustive]`. Removed:
+  `Ed25519VerifyFailed`, `MlDsaVerifyFailed`, `HybridVerifyFailed`,
+  `MlKemDecapFailed`, `X25519ZeroSharedSecret`, `InvalidKeyLength`,
+  `InvalidCiphertextLength`, `UnknownVersion` and `CommitmentMismatch`.
+  Added: `SignatureVerifyFailed`, `UnknownAlgorithm { kind, id }` (also used
+  for unknown versions), `InvalidLength { what, expected, got }` and
+  `FingerprintMismatch`.
+- **Constants:** `ML_DSA_65_VERIFYING_KEY_LEN` and
+  `ML_KEM_768_ENCAPSULATION_KEY_LEN` are removed.
+- **Docs:** the crate-level docs are the grid's and no longer include the
+  README, so README examples are not run as doctests.
+
+### Added
+
+- `Fingerprint` (constant-time equality, `to_did`, `from_did`,
+  `matches_did`) and `DID_PREFIX`.
+- `fingerprint()` and `did()` on `IdentitySigningKey`,
+  `IdentityVerifyingKey` and `MachinePublicKey`; `matches_did()` on
+  `IdentityVerifyingKey`; `MachinePublicKey::signing_key()`.
+- `SignatureAlgorithm`, `KemAlgorithm`, `ML_DSA_87_SIGNATURE_LEN`,
+  `ML_DSA_87_VERIFYING_KEY_LEN`, `ML_KEM_1024_CIPHERTEXT_LEN` and
+  `ML_KEM_1024_ENCAPSULATION_KEY_LEN`.
+
+### Removed tests
+
+- `tests/it/compat.rs` and its 0.2 known-answer vectors
+  (`tests/it/fixtures/kat_v0_2.txt`), and `tests/it/encodings.rs`. The tests
+  are now the grid's: unit tests in each module and `tests/it/` for
+  derivation, DIDs, encapsulation, shares and signatures.
+
+### Security
+
+- RUSTSEC-2026-0620 (curve25519-dalek AVX-512 backend), listed as a known
+  issue in 0.3.0, no longer applies: no curve25519 crate is linked.
+- ml-dsa `=0.1.2` (RUSTSEC-2025-0144 fix), ml-kem `=0.3.4`, hedged signing,
+  OS-RNG NeuralKey generation, zeroization and strict decoding carry over
+  from 0.3.0.
+
 ## 0.3.0
 
 Syncs zid with the ZID hardening done in the-grid (PQ hardening phase 3),

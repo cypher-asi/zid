@@ -1,57 +1,82 @@
-use zid::testkit::derive_identity_signing_key_from_seed;
-use zid::{did_key_to_ed25519, ed25519_to_did_key, verify_did_ed25519, IdentitySigningKey};
+use zid::{CryptoError, Fingerprint, IdentitySigningKey, DID_PREFIX};
 
-use crate::IDENTITY;
+use crate::{fixed_neural_key, machine_keypair, IDENTITY};
 
-fn identity() -> IdentitySigningKey {
-    derive_identity_signing_key_from_seed([0x42; 32], IDENTITY).unwrap()
+#[test]
+fn fingerprint_did_round_trip() {
+    let vk = zid::derive_identity_signing_key(&fixed_neural_key(), IDENTITY)
+        .unwrap()
+        .verifying_key();
+    let fp = vk.fingerprint();
+    let did = vk.did();
+    assert!(did.starts_with(DID_PREFIX));
+    assert_eq!(did, fp.to_did());
+    assert_eq!(did, fp.to_string());
+    assert_eq!(Fingerprint::from_did(&did).unwrap(), fp);
+    assert!(vk.matches_did(&did).is_ok());
+    assert!(fp.matches_did(&did).is_ok());
 }
 
 #[test]
-fn did_key_round_trip() {
-    let pk = identity().ed25519_public_bytes();
-    let did = ed25519_to_did_key(&pk);
-    assert!(did.starts_with("did:key:z6Mk"));
-    assert_eq!(did_key_to_ed25519(&did).unwrap(), pk);
+fn did_is_deterministic() {
+    let a = zid::derive_identity_signing_key(&fixed_neural_key(), IDENTITY).unwrap();
+    let b = zid::derive_identity_signing_key(&fixed_neural_key(), IDENTITY).unwrap();
+    assert_eq!(a.did(), b.did());
+    assert_eq!(a.fingerprint(), b.fingerprint());
+    assert_eq!(a.did(), a.verifying_key().did());
+    // Signing is randomized; the DID only depends on the public key.
+    let _ = a.sign(b"x").unwrap();
+    assert_eq!(a.did(), b.did());
 }
 
 #[test]
-fn malformed_dids_rejected() {
-    let encode = |bytes: &[u8]| format!("did:key:z{}", bs58::encode(bytes).into_string());
-    let mut wrong_codec = vec![0x00, 0x00];
-    wrong_codec.extend_from_slice(&[0u8; 32]);
-    let mut too_long = vec![0xed, 0x01];
-    too_long.extend_from_slice(&[0u8; 33]);
-    for did in [
-        "did:web:example.com".to_string(),
-        "did:key:z!!!invalid!!!".to_string(),
-        encode(&wrong_codec),
-        encode(&[0xed, 0x01, 0x00]),
-        encode(&too_long),
-        encode(&[0xed]),
-    ] {
-        assert!(did_key_to_ed25519(&did).is_err(), "accepted {did}");
+fn different_keys_have_different_dids() {
+    let a = IdentitySigningKey::from_seed(&[1u8; 32]);
+    let b = IdentitySigningKey::from_seed(&[2u8; 32]);
+    assert_ne!(a.did(), b.did());
+    assert!(matches!(
+        a.verifying_key().matches_did(&b.did()),
+        Err(CryptoError::FingerprintMismatch)
+    ));
+}
+
+#[test]
+fn machine_did_matches_its_signing_key() {
+    let pk = machine_keypair(&fixed_neural_key(), 0).public_key();
+    assert_eq!(pk.did(), pk.signing_key().did());
+    assert_eq!(pk.fingerprint(), pk.signing_key().fingerprint());
+    let identity = zid::derive_identity_signing_key(&fixed_neural_key(), IDENTITY).unwrap();
+    assert_ne!(pk.did(), identity.did());
+}
+
+#[test]
+fn from_did_is_strict() {
+    let did = Fingerprint::from_bytes([0x5A; 32]).to_did();
+    let suffix = &did[DID_PREFIX.len()..];
+    let bad = [
+        String::new(),
+        DID_PREFIX.to_string(),
+        format!("did:key:{suffix}"),
+        format!("DID:ZID:{suffix}"),
+        format!("did:zid:{suffix} "),
+        format!(" {did}"),
+        format!("{did}1"),
+        format!("did:zid:0{suffix}"),
+        format!("did:zid:{}", bs58::encode([1u8; 31]).into_string()),
+        format!("did:zid:{}", bs58::encode([1u8; 33]).into_string()),
+    ];
+    for s in &bad {
+        assert!(
+            matches!(Fingerprint::from_did(s), Err(CryptoError::InvalidDid(_))),
+            "accepted {s:?}"
+        );
     }
 }
 
 #[test]
-fn verify_did_ed25519_checks_the_classical_half() {
-    let isk = identity();
-    let did = ed25519_to_did_key(&isk.ed25519_public_bytes());
-    let sig = isk.sign(b"did verify test").unwrap().to_bytes();
-    assert!(verify_did_ed25519(&did, b"did verify test", &sig).is_ok());
-    assert!(verify_did_ed25519(&did, b"tampered", &sig).is_err());
-    assert!(verify_did_ed25519(&did, b"did verify test", &[0u8; 10]).is_err());
-}
-
-#[test]
-fn verify_did_ed25519_rejects_small_order_keys() {
-    // With the identity point as key, (R = identity, s = 0) satisfies the
-    // non-strict verification equation for every message.
-    let mut identity_point = [0u8; 32];
-    identity_point[0] = 1;
-    let did = ed25519_to_did_key(&identity_point);
-    let mut sig = [0u8; 64];
-    sig[0] = 1;
-    assert!(verify_did_ed25519(&did, b"anything", &sig).is_err());
+fn from_did_rejects_non_canonical_leading_zeros() {
+    let did = Fingerprint::from_bytes([0u8; 32]).to_did();
+    assert!(Fingerprint::from_did(&did).is_ok());
+    let padded = did.replacen(DID_PREFIX, "did:zid:1", 1);
+    assert!(Fingerprint::from_did(&padded).is_err());
 }

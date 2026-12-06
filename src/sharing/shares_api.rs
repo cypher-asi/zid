@@ -12,7 +12,7 @@ use crate::keys::identity::IdentityVerifyingKey;
 use crate::keys::machine::MachineKeyPair;
 use crate::keys::neural::NeuralKey;
 use crate::ops::derivation::{derive_identity_signing_key, derive_machine_keypair};
-use crate::ops::signing::HybridSignature;
+use crate::ops::signing::Signature;
 use crate::sharing::shamir::{self, ShamirShare};
 use crate::types::{IdentityId, MachineId};
 
@@ -25,8 +25,7 @@ pub struct IdentityBundle {
     pub threshold: usize,
     /// Public verifying key for the identity.
     pub verifying_key: IdentityVerifyingKey,
-    /// `did:key` encoding of the Ed25519 public key (requires `did` feature).
-    #[cfg(feature = "did")]
+    /// `did:zid:` identifier of the verifying key.
     pub did: String,
 }
 
@@ -35,18 +34,16 @@ pub struct IdentityBundle {
 pub struct IdentityInfo {
     /// Public verifying key for the identity.
     pub verifying_key: IdentityVerifyingKey,
-    /// `did:key` encoding of the Ed25519 public key (requires `did` feature).
-    #[cfg(feature = "did")]
+    /// `did:zid:` identifier of the verifying key.
     pub did: String,
 }
 
 /// Generate a new identity and split its root secret into `total` shares,
 /// `threshold` of which are needed for recovery.
 ///
-/// The NeuralKey is drawn from OS randomness with entropy checks
-/// ([`NeuralKey::generate`]); `rng` supplies the Shamir polynomial
-/// coefficients. The NeuralKey and its byte copy are zeroized before
-/// returning.
+/// The NeuralKey is drawn from OS randomness (with entropy checks); `rng`
+/// supplies the Shamir polynomial coefficients. The NeuralKey and its byte
+/// copy are zeroized before returning.
 pub fn generate_identity(
     threshold: usize,
     total: usize,
@@ -54,14 +51,18 @@ pub fn generate_identity(
     rng: &mut (impl RngCore + CryptoRng),
 ) -> Result<IdentityBundle, CryptoError> {
     let nk = NeuralKey::generate()?;
-    let shares = shamir::split(&nk.to_bytes(), total, threshold, rng)?;
-    let info = identity_info(&nk, identity_id)?;
+    let shares = {
+        let secret = nk.to_bytes();
+        shamir::split(&secret, total, threshold, rng)?
+    };
+    let verifying_key = derive_identity_signing_key(&nk, identity_id)?.verifying_key();
+    drop(nk);
+    let did = verifying_key.did();
     Ok(IdentityBundle {
         shares,
         threshold,
-        verifying_key: info.verifying_key,
-        #[cfg(feature = "did")]
-        did: info.did,
+        verifying_key,
+        did,
     })
 }
 
@@ -71,7 +72,11 @@ pub fn verify_shares(
     shares: &[ShamirShare],
     identity_id: IdentityId,
 ) -> Result<IdentityInfo, CryptoError> {
-    with_neural_key(shares, |nk| identity_info(nk, identity_id))
+    with_neural_key(shares, |nk| {
+        let verifying_key = derive_identity_signing_key(nk, identity_id)?.verifying_key();
+        let did = verifying_key.did();
+        Ok(IdentityInfo { verifying_key, did })
+    })
 }
 
 /// Sign a message with the identity key, reconstructed ephemerally from shares.
@@ -79,7 +84,7 @@ pub fn sign_with_shares(
     shares: &[ShamirShare],
     identity_id: IdentityId,
     msg: &[u8],
-) -> Result<HybridSignature, CryptoError> {
+) -> Result<Signature, CryptoError> {
     with_neural_key(shares, |nk| {
         derive_identity_signing_key(nk, identity_id)?.sign(msg)
     })
@@ -96,15 +101,6 @@ pub fn derive_machine_keypair_from_shares(
 ) -> Result<MachineKeyPair, CryptoError> {
     with_neural_key(shares, |nk| {
         derive_machine_keypair(nk, identity_id, machine_id, epoch, capabilities)
-    })
-}
-
-fn identity_info(nk: &NeuralKey, identity_id: IdentityId) -> Result<IdentityInfo, CryptoError> {
-    let verifying_key = derive_identity_signing_key(nk, identity_id)?.verifying_key();
-    Ok(IdentityInfo {
-        #[cfg(feature = "did")]
-        did: crate::did::ed25519_to_did_key(&verifying_key.ed25519_bytes()),
-        verifying_key,
     })
 }
 
@@ -130,9 +126,9 @@ mod tests {
     fn generate_then_verify_and_sign() {
         let bundle = generate_identity(2, 3, ID, &mut rand::thread_rng()).unwrap();
         assert_eq!(bundle.shares.len(), 3);
+        assert_eq!(bundle.did, bundle.verifying_key.did());
         let info = verify_shares(&bundle.shares[1..], ID).unwrap();
         assert_eq!(info.verifying_key, bundle.verifying_key);
-        #[cfg(feature = "did")]
         assert_eq!(info.did, bundle.did);
         let sig = sign_with_shares(&bundle.shares[..2], ID, b"hello").unwrap();
         assert!(bundle.verifying_key.verify(b"hello", &sig).is_ok());
