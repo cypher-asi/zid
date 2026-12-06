@@ -4,14 +4,19 @@ One record for the whole review. It has two parts, by two reviewers:
 
 | Part | Subject | Reviewer | State |
 | --- | --- | --- | --- |
-| 1 | The dependency tree | REV71 | Written below; findings acted on |
-| 2 | zid's own code and design | REV72 | Written below; findings acted on |
+| 1 | The dependency tree | REV71 | Written below; final statuses as released in 0.5.0 |
+| 2 | zid's own code and design | REV72 | Written below; final statuses as released in 0.5.0 |
 
 Reviewed: zid 0.4.0 at commit `b6d1803` (`src/` and `tests/it/` equal to
 the-grid `ce78353`), December 2026. Neither part changed `src/` or
 `tests/it/`. The findings were acted on by RUS600;
 "re-checked here" below means re-run for this record on the same commit and
 on the tree after the changes.
+
+The fixes were released in zid 0.5.0. Every finding below carries its
+final status for that release; what stays open, and the decisions taken
+when 0.5.0 was cut, are under [Released in zid
+0.5.0](#released-in-zid-050).
 
 Findings keep the reviewers' ids (H high, M medium, L low, N note). Part 2
 has its own ids; where both parts use the same id, say "dependency M1" or
@@ -22,9 +27,12 @@ has its own ids; where both parts use the same id, say "dependency M1" or
 1. `src/` and `tests/it/` stay a byte-for-byte copy of the-grid's
    `crates/zid`. A finding in that code becomes a numbered proposal in
    [`upstream-proposals.md`](upstream-proposals.md), not a local patch.
-   **Superseded for 0.5.0:** the user decided that zid diverges from
-   the-grid for now, so the proposals are implemented in this repo; see
-   [Fixed in zid 0.5.0](#fixed-in-zid-050-proposals-3-11-and-13-to-17).
+   **Superseded:** the user decided that zid diverges from the-grid for
+   now, so the proposals were implemented in this repo and released in
+   zid 0.5.0; see
+   [Fixed in zid 0.5.0](#fixed-in-zid-050-proposals-3-11-and-13-to-17)
+   and [Released in zid 0.5.0](#released-in-zid-050). Changes made in
+   the-grid are now ported by hand (`the-grid-differences.md`).
    Proposal 7 (zid's own Shamir engine, without its API changes) is
    described under [After proposal 7](#after-proposal-7), and the shares
    API and dependency package (proposals 8, 10, 12 and the API part of 7)
@@ -61,29 +69,30 @@ the final FIPS 204 and FIPS 203 test vectors. `cargo audit` and
 `cargo deny` are clean.
 
 The weak part was Shamir sharing of the root key: the `shamir-vault` crate
-(H1) and the caller-supplied randomness (H2). H1 is **fixed here** by
+(H1) and the caller-supplied randomness (H2). H1 is **fixed in 0.5.0** by
 zid's own engine (proposal 7, see [After proposal 7](#after-proposal-7)).
 H2 is **fixed in 0.5.0** (proposal 8: the coefficients come from the OS
-RNG). The rest was fixed here or is recorded as an accepted risk.
+RNG). The rest was fixed in 0.5.0, is recorded as an accepted risk, or waits
+on the user (L5).
 
 ## Findings
 
 | Id | Finding | Status |
 | --- | --- | --- |
-| H1 | `shamir-vault` handles the root key in variable time and zeroizes nothing | Fixed here: proposal 7, zid's own engine |
+| H1 | `shamir-vault` handles the root key in variable time and zeroizes nothing | Fixed in 0.5.0 (proposal 7): zid's own engine |
 | H2 | Shamir coefficients come from a caller RNG with no `CryptoRng` bound on `shamir_split` | Fixed in 0.5.0 (proposal 8): coefficients from `getrandom`, no RNG parameter |
 | H3 | `ml-dsa` and `ml-kem` are unaudited and pre-1.0; fixes ship without RustSec advisories | Accepted risk, with a watch list |
 | M1 | Fingerprints and DIDs use SHA3-256 | Same as code M1: fixed in 0.5.0 (proposal 11): v3 DIDs use SHA-384; SHA3-256 remains only to compute and read v2 DIDs during migration |
-| M2 | `deny.toml` banned no classical crate | Fixed here |
-| M3 | Minimum versions in `Cargo.toml` allowed flagged releases | Fixed here; for the grid's manifest, proposal 9 |
-| L1 | The `ml-dsa` pin comment understated the safe floor | Fixed here; proposal 9 |
-| L2 | `ml-kem` `hazmat` is on and zid calls `encapsulate_deterministic` | Same as code L7: proposal 17. Documented and isolated in 0.5.0; the call stays until `ml-kem` offers a fallible alternative |
+| M2 | `deny.toml` banned no classical crate | Fixed in 0.5.0: 52 crates banned by name |
+| M3 | Minimum versions in `Cargo.toml` allowed flagged releases | Fixed in 0.5.0; for the grid's manifest, proposal 9 |
+| L1 | The `ml-dsa` pin comment understated the safe floor | Fixed in 0.5.0; for the grid, proposal 9 |
+| L2 | `ml-kem` `hazmat` is on and zid calls `encapsulate_deterministic` | Same as code L7. Mitigated in 0.5.0 (proposal 17): isolated, documented and tested; the call stays until `ml-kem` offers a fallible alternative (request written, not filed) |
 | L3 | Nine crates were compiled twice | Fixed in 0.5.0: `thiserror` here (`shamir-vault` 1.3.1), `getrandom` 0.2 (proposal 7), the rest proposals 8 and 10. The shipped build has one version of every crate |
 | L4 | The `getrandom` backend is chosen by build flags | Nothing to fix; documented in the README |
-| L5 | Nothing enforces `deny.toml` until CI runs | Open, waiting on the user |
-| N1 | `shamir-vault` ships no licence file | Fixed here: the crate is gone (proposal 7) |
-| N2 | `shamir-vault` shuffles x-coordinates with a biased modulo | Fixed here: the crate is gone (proposal 7) |
-| N3 | `shamir-vault` has `panic!` paths for zero inputs | Fixed here: the crate is gone (proposal 7) |
+| L5 | Nothing enforces `deny.toml` until CI runs | Open after 0.5.0, waiting on the user (a GitHub permission for the CI workflow) |
+| N1 | `shamir-vault` ships no licence file | Fixed in 0.5.0: the crate is gone (proposal 7) |
+| N2 | `shamir-vault` shuffles x-coordinates with a biased modulo | Fixed in 0.5.0: the crate is gone (proposal 7) |
+| N3 | `shamir-vault` has `panic!` paths for zero inputs | Fixed in 0.5.0: the crate is gone (proposal 7) |
 
 ### H1: `shamir-vault` and the root key
 
@@ -100,7 +109,7 @@ executed for this record against zid 0.4.0: one forged share makes
 `verify_shares` reports the DID of that key. Wrong share lengths are
 rejected, though late.
 
-Status: **fixed here** by
+Status: **fixed in 0.5.0** by
 [proposal 7](upstream-proposals.md#7-replace-shamir-vault): zid's own
 constant-time, zeroizing GF(256) code replaced the crate, rejects x = 0
 and refuses any share that is not 34 or 38 bytes when it is decoded. See
@@ -156,13 +165,13 @@ A pin moves only together with `Cargo.lock`, and only if
 
 Wording zid may use (decision 9): zid **"uses the CNSA 2.0 algorithms for
 signatures and key establishment"** (ML-DSA-87, ML-KEM-1024), always with
-both caveats next to it: the fingerprint hash is SHA3-256, which CNSA 2.0
-does not approve as a general-purpose hash, and the implementations are
-not validated. Never "CNSA 2.0 compliant", "meets" or "is validated for"
+both caveats next to it: the version 2 DIDs zid still reads for migration
+are SHA3-256, which CNSA 2.0 does not approve as a general-purpose hash
+(v3 DIDs use SHA-384), and the implementations are not validated. Never "CNSA 2.0 compliant", "meets" or "is validated for"
 CNSA 2.0, and no FIPS validation claim. Part 2 checked this against the
-documents (see [M4](#m4-algorithms-are-not-compliance)). Since 0.5.0 the
-first caveat reads: v3 DIDs use SHA-384, and SHA3-256 remains only in the
-v2 DIDs zid still reads for migration.
+documents (see [M4](#m4-algorithms-are-not-compliance)). Before 0.5.0 the
+first caveat was that every fingerprint was SHA3-256; with the v2 DIDs it
+goes in 0.6.0.
 
 ### M1: SHA3-256 fingerprints
 
@@ -177,7 +186,7 @@ during migration, until 0.6.0.
 ### M2: No classical crate was banned
 
 Nothing stopped a classical crate from entering through a new dependency or
-a feature. Status: **fixed here.** `deny.toml` now denies 52 crates by
+a feature. Status: **fixed in 0.5.0.** `deny.toml` now denies 52 crates by
 name: elliptic curves and what is built on them, RSA, DSA and their
 big-integer crates, libraries and TLS stacks that bundle them, classical
 hybrids, and the round-3 Kyber and Dilithium drafts. Beyond the reviewer's
@@ -206,7 +215,7 @@ Also confirmed: `serde = "1"` allowed 1.0.172 to 1.0.183, whose
 executable (present in the published 1.0.172 and 1.0.183, absent from
 1.0.171 and 1.0.184).
 
-Status: **fixed here.**
+Status: **fixed in 0.5.0.**
 
 - Every direct dependency names the version in `Cargo.lock`.
 - Four floor-only dependencies, which zid's code does not use and which
@@ -215,9 +224,12 @@ Status: **fixed here.**
   `zeroize_derive` 1.4.3 (a lint warning that fails `-D warnings` builds).
   No feature set gains a crate or a crate feature from them.
 - Since proposal 7: the `rand` floor is gone with `shamir-vault`, which
-  pulled rand 0.8 in. A dev-dependency floor `rand_0_9` (`rand` 0.9.5) was
-  added, because proptest asks for `rand = "0.9"` and a minimal resolution
-  chose rand 0.9.0 (RUSTSEC-2026-0097, tests only).
+  pulled rand 0.8 in. A dev-dependency floor on `rand` 0.9.5 was added,
+  because proptest asks for `rand = "0.9"` and a minimal resolution chose
+  rand 0.9.0 (RUSTSEC-2026-0097, tests only).
+- Since proposal 10: the `keccak` floor is gone too (sha3 0.12 uses
+  keccak 0.2). zid 0.5.0 has two floor-only dependencies, `num-traits`
+  and `zeroize_derive`.
 
 Nothing remains that this repo cannot prevent, as of the advisory database
 of 5 December 2026. Two limits:
@@ -229,12 +241,12 @@ of 5 December 2026. Two limits:
   Consumers should take zid's `Cargo.lock` versions or newer.
 - The grid's manifest is unchanged until it takes
   [proposal 9](upstream-proposals.md#9-carry-the-dependency-floors-in-the-grids-manifest).
-  On a re-sync, keep this repo's `[dependencies]`.
+  When porting a grid change, keep this repo's `[dependencies]`.
 
 ### L1: The `ml-dsa` pin comment
 
 The comment named only RUSTSEC-2025-0144, as if any version from
-0.1.0-rc.3 were safe. Status: **fixed here.** The comments on both pins now
+0.1.0-rc.3 were safe. Status: **fixed in 0.5.0.** The comments on both pins now
 name 0.1.2 and 0.3.3/0.3.4 and their unadvertised fixes, and say to read
 the changelogs and GitHub advisories before moving a pin.
 
@@ -243,8 +255,8 @@ the changelogs and GitHub advisories before moving a pin.
 zid enables `ml-kem`'s `hazmat` feature and calls
 `encapsulate_deterministic` with its own `getrandom` bytes
 (`src/ops/encapsulation.rs:131-140`). Status: the same as
-[code L7](#l7-hidden-and-hazmat-api-calls); proposal 17, done in 0.5.0 as
-far as zid can go.
+[code L7](#l7-hidden-and-hazmat-api-calls); proposal 17, mitigated in 0.5.0
+as far as zid can go.
 
 ### L3: Duplicate crates
 
@@ -252,8 +264,8 @@ Nine crates were compiled in two versions: `cpufeatures`, `crypto-common`,
 `digest`, `getrandom`, `keccak`, `rand_core`, `sha3`, `thiserror`,
 `thiserror-impl`. Status:
 
-- `thiserror` and `thiserror-impl`: **fixed here** by moving to
-  `shamir-vault` 1.3.1. The two published packages were compared: 1.3.1
+- `thiserror` and `thiserror-impl`: fixed first by moving to
+  `shamir-vault` 1.3.1, and gone with the crate since proposal 7. The two published packages were compared: 1.3.1
   changes `thiserror` from 1 to 2, drops the `use core as std;` line that
   `thiserror` 1 needed, and adds a CI workflow file; the algorithm code is
   identical. All tests, including the stored-share known-answer test, pass
@@ -296,7 +308,7 @@ user.** The commands CI should run are [below](#commands).
 No licence file in the package (N1), a slightly biased shuffle of the
 public x-coordinates (N2), and `panic!` on zero inputs in `div` and
 `eval_polynomial`, with no path from zid found and none proven absent (N3).
-None is a vulnerability alone. Status: **fixed here**, the crate is gone
+None is a vulnerability alone. Status: **fixed in 0.5.0**, the crate is gone
 (proposal 7).
 
 ## What was checked, and how
@@ -520,8 +532,13 @@ says so.
    Since 0.5.0 the first caveat is narrower: v3 DIDs use SHA-384, and
    SHA3-256 is left only in the v2 DIDs read for migration.
 10. **The README carries a Security section** with what a caller must do
-    today, one or two lines per point (the eight duties), because every
-    finding below stays open in the shipped crate until the-grid fixes it.
+    today, one or two lines per point. It was written when every finding
+    below was open in the shipped crate. In 0.5.0 it lists what is left
+    to the caller after the fixes, eight duties: check machine
+    certificates, pass the expected identity when recovering from shares,
+    give each message its own signing purpose, use `derive_key`, trust
+    capabilities only from a certificate, accept v2 DIDs only for
+    migration, no forward secrecy, and the `getrandom` backend.
 11. **H1 and M1 are one break (proposal 11).** The machine fingerprint
     covers both public keys with their algorithm ids, and an
     identity-signed machine-key certificate carries capabilities, epoch,
@@ -573,9 +590,8 @@ signing (hedged, pure ML-DSA) and decoding are careful.
 **What zid's identifiers authenticate is too little.** A machine DID covers
 only the ML-DSA key (H1), recovery from shares never checks which identity
 it produced (H2), and a signature says nothing about role or purpose (M2).
-All three were executed and hold. Each is open in the shipped crate and
-proposed to the-grid; until then the README tells callers what to check.
-(In 0.5.0 all three are fixed here; see the findings table.)
+All three were executed and held in zid 0.4.0, and were proposed to
+the-grid. All three are fixed in zid 0.5.0; see the findings table.
 
 ## Part 2 findings
 
@@ -587,19 +603,19 @@ proposed to the-grid; until then the README tells callers what to check.
 | M2 | Medium | No signing context; roles share one key type | Fixed in 0.5.0: signatures (proposal 13) and DIDs (proposal 11, role id in the v3 fingerprint) |
 | M3 | Medium | `shamir_split` accepts a non-cryptographic RNG | Fixed in 0.5.0 (proposal 8, same as dependency H2): no RNG parameter, coefficients from `getrandom` |
 | M4 | Medium | Algorithm choice is not CNSA 2.0 compliance | Documented (decisions 9 and 15). Seeds: open question |
-| L1 | Low | No forward secrecy | Proposed to the grid's protocol: 19. Documented in README |
+| L1 | Low | No forward secrecy | Not zid's to fix: proposal 19, for the grid's protocol. Documented in the README |
 | L2 | Low | The shared secret is unbound; wrong-key decapsulation succeeds | Fixed in 0.5.0 (proposal 14): `derive_key`; implicit rejection documented |
 | L3 | Low | Capabilities are advisory; `from_seeds` is public | Fixed in 0.5.0 (proposal 15) |
 | L4 | Low | Entropy check leaks statistics and is not a health test | Fixed in 0.5.0 (proposal 16) |
 | L5 | Low | Zeroization gaps | Fixed in 0.5.0: zid's own copies (proposal 16); `shamir-vault` and share copies (proposal 7); `ShamirShare` not `Clone`, `to_hex` returns `Zeroizing<String>` (the API part of proposal 7). Runtime memory not inspected |
 | L6 | Low | `from_did` decodes input of any length | Fixed in 0.5.0 (proposal 16; bound 67 characters with v3 DIDs) |
-| L7 | Low | Hidden and hazmat API calls | 0.5.0: isolated, documented and tested (proposal 17); RustCrypto requests written, not filed |
-| L8 | Low | The share index byte is not the x-coordinate and is never checked | Fixed here for new shares (proposal 7); legacy shares documented |
+| L7 | Low | Hidden and hazmat API calls | Mitigated in 0.5.0 (proposal 17): isolated, documented and tested. The two RustCrypto requests are written, not filed (needs a GitHub account) |
+| L8 | Low | The share index byte is not the x-coordinate and is never checked | Fixed in 0.5.0 for new shares (proposal 7); 0.4.0 shares documented |
 | N1 | Note | Epoch is big-endian in the KDF, little-endian on the wire | Settled in 0.5.0 (proposal 11): new formats are big-endian; the little-endian v1 encoding is only read |
 | N2 | Note | The grid wraps keys with XChaCha20-Poly1305 and Argon2id | A matter for the-grid: proposal 20 |
-| N3 | Note | No property tests | Added: `tests/properties/`. Every open-finding test now passes; none is ignored |
+| N3 | Note | No property tests | Fixed in 0.5.0: `tests/properties/`. Every open-finding test passes; none is ignored |
 
-Part 2 findings were in code this repo copies (decision 1), so none was
+Part 2 findings were in code this repo copied (decision 1), so none was
 fixed here at first. By the user's decision zid now diverges from the-grid:
 proposals 3, 11 and 13 to 17 landed for 0.5.0 (see [Fixed in zid
 0.5.0](#fixed-in-zid-050-proposals-3-11-and-13-to-17)), proposal 7 fixed
@@ -607,7 +623,7 @@ code L8 and the share-format part of code H2 and L5 (see [After proposal
 7](#after-proposal-7)), and proposals 8 and 12 with the API part of 7
 fixed the rest of code H2, M3 and L5 (see [Fixed in zid 0.5.0: proposals
 7 (API), 8, 10 and 12](#fixed-in-zid-050-proposals-7-api-8-10-and-12)). The statuses in the table are
-current.
+final for 0.5.0.
 
 ### H1: A machine DID authenticates only the ML-DSA key
 
@@ -661,7 +677,7 @@ consistent set; `sign_with_shares` and `derive_machine_keypair_from_shares`
   shares below the threshold (run with 2 of a 3-of-5). A single share is
   refused by `shamir-vault` ("shares must be between 2 and 255").
 
-Status: the format part is **fixed here** (proposal 7): `from_bytes`
+Status: the format part is **fixed in 0.5.0** (proposal 7): `from_bytes`
 accepts exactly 34 or 38 bytes, refuses x = 0, and new shares carry a
 checksum that refuses accidental damage. The identity check is **fixed in
 0.5.0** (proposal 12): `verify_shares`, `sign_with_shares`,
@@ -752,7 +768,8 @@ Every machine KEM key for every epoch derives from the 32-byte root
 threshold of shares decrypts every recorded ciphertext; epoch rotation
 does not help. Confirmed by reading. zid is a key library, not a session
 protocol. Status: proposal 19 (requirements on the grid's protocol); README
-duty 7.
+duty 7. Final for 0.5.0: not fixable inside zid, whose purpose is
+recovery from the root secret; it stays a record for the-grid.
 
 ### L2: The shared secret is unbound
 
@@ -841,14 +858,14 @@ patch release. `tests/known_answers.rs` also uses
 `encapsulate_deterministic`, on purpose, to pin a ciphertext. Status:
 proposal 17 (dependency L2 is the same finding).
 
-**0.5.0:** each call sits in one small function with a comment on why it
+**Mitigated in 0.5.0:** each call sits in one small function with a comment on why it
 is used and what must hold (`hedged_sign` in `src/ops/signing.rs`;
 `encapsulate_with_os_randomness` in `src/ops/encapsulation.rs`), the pins
 stay exact, and `ctx_is_passed_as_fips204_context` checks the hidden
 signing path against `ml-dsa`'s public `verify_with_context`. The calls
 themselves stay until the crates offer public replacements. The two
 requests below are ready to file; filing needs a GitHub account, so they
-are not filed yet.
+were not filed for the release and are left to the user.
 
 **Request 1, to `RustCrypto/signatures` (`ml-dsa`).** Title: "ml-dsa:
 public hedged signing with a context string on `SigningKey`".
@@ -893,7 +910,7 @@ A share is `index ‖ 32 data bytes ‖ x`. **Executed** on a 3-of-5:
 `(index, x)` were (1, 149), (2, 21), (3, 83), (4, 116), (5, 227); changing
 a share's index to 200, and giving two shares the same index, both still
 recovered the right identity. The index is never read. Status: **fixed
-here** for new shares (proposal 7): `split` numbers shares 1, 2, 3… and
+in 0.5.0** for new shares (proposal 7): `split` numbers shares 1, 2, 3… and
 the number is x. A zid 0.4.0 share still decodes with its old index,
 which recovery still ignores; the docs of `ShamirShare` say so.
 
@@ -977,8 +994,8 @@ fingerprints that name no role, until 0.6.0.
 ## Fixed in zid 0.5.0: proposals 3, 11 and 13 to 17
 
 The user decided that zid diverges from the-grid for now, so these
-proposals were implemented in this repo for the 0.5.0 API break (the
-version number moves with the rest of 0.5.0). The finding sections above
+proposals were implemented in this repo and released in zid 0.5.0. The
+finding sections above
 carry each status. Every known-answer value and vector from 0.4.0 is
 unchanged; signing contexts change the signed bytes and proposal 11
 changes DIDs and the machine key encoding, so new vectors were added
@@ -1137,6 +1154,108 @@ Re-checked after the change:
 - Both minimal-versions resolutions ([Commands](#commands)): no advisory,
   `cargo deny` clean, tests pass.
 
+## Released in zid 0.5.0
+
+zid 0.5.0 is the release of the fixes above (package PKG-5 in
+[`proposals-implementation-plan.md`](proposals-implementation-plan.md)).
+It changes no code beyond PKG-1 to PKG-4: the version, the CHANGELOG, the
+statuses in this record and in
+[`upstream-proposals.md`](upstream-proposals.md), and the port of
+the-grid's changes. Nothing was published to crates.io and no tag was
+pushed; both are the user's.
+
+### Final statuses
+
+| Status in 0.5.0 | Findings |
+| --- | --- |
+| Fixed | Dependency H1, H2, M1, M2, M3, L1, L3, N1, N2, N3; code H1, H2, M1, M2, M3, L2, L3, L4, L5, L6, L8, N3 |
+| Mitigated as far as zid can go | Dependency L2 and code L7 (one finding): the calls are isolated, documented and tested, and stay until RustCrypto offers public replacements |
+| Settled | Code N1: new formats are big-endian |
+| Accepted risk | Dependency H3: `ml-dsa` and `ml-kem` unaudited and pre-1.0, with the watch list |
+| Documented, nothing to fix in zid | Dependency L4 (`getrandom` backend); code M4 (validation; the seeds question stays open) |
+| For the-grid, not zid | Code L1 (forward secrecy, proposal 19); code N2 (key wrapping, proposal 20) |
+| Open, waiting on the user | Dependency L5 (CI needs a GitHub permission); the two RustCrypto requests under code L7 (need a GitHub account) |
+
+Every proposal has its final status in
+[`upstream-proposals.md`](upstream-proposals.md#status-in-zid-050).
+
+### Decisions taken when 0.5.0 was cut
+
+Choices the implementation plan left open:
+
+- **Release wording.** Every finding fixed since the review is "fixed in
+  0.5.0" in this record (it said "fixed here" or "done in 0.5.0" before
+  the release), and every implemented proposal is "done in zid 0.5.0" in
+  `upstream-proposals.md`. The review's own
+  history (decision 1, the sections written per package) stays as it
+  was written, with pointers to what superseded it.
+- **What is removed in 0.6.0.** Together, as one change: version 2
+  identifiers (`fingerprint_v2()` on the three key types, v2
+  `Fingerprint` values, `FingerprintVersion::V2`, `Fingerprint::V2_LEN`,
+  32-byte `from_bytes` and v2 `from_did`), and with them the v2 expected
+  identity of the shares API; `MachinePublicKeyV1`; and
+  `SharedSecret::as_bytes`, deprecated since 0.5.0. Reason: the v2 forms
+  are the SHA3-256, role-free identifiers of code M1 and M2, kept only so
+  that stored identities can be migrated, and one release is the window
+  for it.
+- **What is kept after 0.6.0.** Reading zid 0.4.0 Shamir shares (34
+  bytes). They hold the root secret, not an identifier; refusing them
+  would lock their owners out of their keys, and the expected-identity
+  check (v3) covers them as it covers new shares.
+- **Not decided: `verify_legacy`.** It checks empty-context signatures
+  that zid 0.4.0 made. Whether stored 0.4.0 signatures must stay
+  verifiable after 0.6.0 depends on what the-grid and its users have
+  stored, so it is left to the user and not scheduled.
+- **No `#[deprecated]` on the migration APIs in 0.5.0.** They are the only
+  migration path; a warning on every migrating call would push callers to
+  `allow(deprecated)` and hide the one deprecation that matters
+  (`as_bytes`). Their docs say "Migration only, removed in 0.6.0", and so
+  do the CHANGELOG and the README.
+- **The sha2 hold stays.** `Cargo.lock` keeps sha2 0.11.0 while the MSRV
+  is 1.87. When the MSRV reaches 1.88, raise the requirement and the lock
+  to the newest 0.11 and drop the comment in `Cargo.toml`. Raising the
+  MSRV is the user's decision and is not part of 0.5.0.
+- **the-grid's changes are ported, not copied.** Since `42336fa` the grid
+  changed `crates/zid` once, in `1f5477e` (`rust-version` from the grid
+  workspace, 1.93). Not taken: zid is a standalone crate with an MSRV of
+  1.87. The old phase-3 draft branch, whose checkpoints are still on the
+  grid's remote, is superseded by `e908e78` and `42336fa` and is not
+  ported. The port log and the procedure are in
+  [`the-grid-differences.md`](the-grid-differences.md).
+- **Proposals 18 to 20 stay records.** 18 keeps option A (ML-DSA-87 only,
+  inside the profile); v3 identifiers make a later signature scheme a new
+  algorithm id rather than a new format. 19 and 20 are the-grid's; zid
+  0.5.0 supplies what they need from it (certified machine keys, signing
+  contexts, `derive_key`).
+
+### Open after 0.5.0
+
+- For the user: CI (dependency L5); filing the two RustCrypto requests
+  (code L7); publishing 0.5.0 and tagging it; raising the MSRV, which
+  lifts the sha2 hold; whether `verify_legacy` stays after 0.6.0;
+  integrating zid back into the-grid.
+- For 0.6.0: the removals above.
+- Still open questions: code M4 (whether HKDF-derived seeds fit FIPS 203
+  and 204 key generation); proposal 18's questions, if SLH-DSA is ever
+  wanted.
+
+### Checked when 0.5.0 was cut
+
+On the release tree, with stable 1.100.1, 1.87.0, and nightly for
+resolving only:
+
+- `cargo fmt --all -- --check`.
+- `cargo clippy --all-targets --all-features --locked -- -D warnings`
+  and `cargo clippy --all-targets --no-default-features --features
+  testkit --locked -- -D warnings`.
+- `cargo test --all-features --locked` and `cargo test
+  --no-default-features --features testkit --locked` with
+  `RUSTFLAGS="-D warnings"` on stable, and the all-features run on
+  1.87.0: pass, no test ignored, every known-answer value unchanged.
+- `cargo audit` and `cargo deny --all-features check`: clean.
+- Both minimal-versions resolutions ([Commands](#commands)): no
+  advisory, `cargo deny` clean, tests pass on stable and 1.87.0.
+
 ## Algorithm foundations and replaceability
 
 **Signatures.** ML-DSA-87 only. SLH-DSA (FIPS 205) rests on hash functions
@@ -1185,7 +1304,7 @@ is not the same as broken. For identity credentials the advisory asks to
 "Do not leave non-PQC defaults in place". zid has none of those
 algorithms.
 
-**How replaceable zid is today.** Partly. Signatures, identity keys and
+**How replaceable zid 0.4.0 was.** Partly. Signatures, identity keys and
 KEM bundles carry an algorithm byte, and their decoders reject unknown
 ones. But the `MachinePublicKey` has one version byte and fixed offsets;
 the fingerprint is a bare 32 bytes that names neither its hash nor its
@@ -1218,7 +1337,7 @@ envelopes in `crates/grid-crypto`, `crates/z2z`, and the vault in
 levels" is the only symmetric cipher listed, and KDFs and DRBGs "should be
 composed of CNSA 2.0 hashes or block ciphers" (FAQ v2.2); Argon2id is built
 on BLAKE2b, and XChaCha20-Poly1305 is not listed. HKDF-SHA-512, which zid
-uses, fits. Status: proposal 20, for the-grid.
+uses, fits. Status: proposal 20, for the-grid; nothing to change in zid.
 
 ## Part 2: what was checked, and how
 

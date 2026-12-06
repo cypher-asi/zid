@@ -2,25 +2,32 @@
 
 How the 20 proposals in [`upstream-proposals.md`](upstream-proposals.md),
 which come from the review in
-[`security-review-post-quantum.md`](security-review-post-quantum.md), are
-being implemented here: which proposals go into which package, the order
-the packages land in, when a package counts as done, and what is still
+[`security-review-post-quantum.md`](security-review-post-quantum.md), were
+implemented here: which proposals went into which package, the order the
+packages landed in, when a package counted as done, and what is still
 open.
+
+**All five packages are done, and zid 0.5.0 is their release.** What
+stays open after it is listed under [Risks and what needs a
+person](#risks-and-what-needs-a-person) and in the review's [Released in
+zid 0.5.0](security-review-post-quantum.md#released-in-zid-050).
 
 ## Why this repo now patches its own code
 
 The user has decided that zid diverges from the-grid for now and is
 integrated back later. Until then the proposals are implemented here, in
-`src/` and the tests, instead of waiting for the-grid. This replaces two
-statements that are still in the docs: "none of this is patched in this
-repo" in `upstream-proposals.md`, and "fixed in the-grid first, not patched
-here" in the Decisions of [`the-grid-differences.md`](the-grid-differences.md).
-PKG-5 updates both documents. Until then, do not run the re-sync in
-`the-grid-differences.md`, because it would erase this work.
+`src/` and the tests, instead of waiting for the-grid. This replaced two
+statements in the docs: "none of this is patched in this repo" in
+`upstream-proposals.md`, and "fixed in the-grid first, not patched here"
+in the Decisions of [`the-grid-differences.md`](the-grid-differences.md).
+PKG-5 updated both documents, and replaced the copy-based re-sync, which
+would erase this work, with porting the-grid's changes by hand.
 
 ## All 20 proposals
 
-Five proposals are already done in this repo and belong to no package.
+Five proposals were done in this repo before the packages and belong to
+none. Every proposal's final status is in
+[`upstream-proposals.md`](upstream-proposals.md#status-in-zid-050).
 
 | No. | Proposal | Where |
 | --- | --- | --- |
@@ -29,7 +36,7 @@ Five proposals are already done in this repo and belong to no package.
 | [3](upstream-proposals.md#3-mark-cryptoerror-as-non_exhaustive) | `#[non_exhaustive]` on `CryptoError` | PKG-2 |
 | [4](upstream-proposals.md#4-rename-machinepublickeysigning_key) | `signing_key()` | PKG-3, removed rather than renamed (see Decisions) |
 | [5](upstream-proposals.md#5-compile-the-readme-example) | Compile the README example | Done here: `tests/readme.rs` |
-| [6](upstream-proposals.md#6-one-rng-stack-for-shamir-and-rand-at-least-086) | One RNG stack, rand 0.8.6 | The floor is done here. The second RNG stack goes with 7 (PKG-1) and 8 (PKG-4) |
+| [6](upstream-proposals.md#6-one-rng-stack-for-shamir-and-rand-at-least-086) | One RNG stack, rand 0.8.6 | The floor was done here. The second RNG stack went with 7 (PKG-1) and 8 (PKG-4) |
 | [7](upstream-proposals.md#7-replace-shamir-vault) | Replace `shamir-vault` | Engine in PKG-1; the API part (no `Clone`, `to_hex` returning `Zeroizing<String>`) in PKG-4 |
 | [8](upstream-proposals.md#8-draw-the-shamir-coefficients-from-the-os-rng) | Shamir coefficients from the OS RNG | PKG-4 |
 | [9](upstream-proposals.md#9-carry-the-dependency-floors-in-the-grids-manifest) | Dependency floors | Done here: the floors in `Cargo.toml` |
@@ -41,9 +48,9 @@ Five proposals are already done in this repo and belong to no package.
 | [15](upstream-proposals.md#15-enforce-capabilities) | Enforce capabilities | PKG-2 |
 | [16](upstream-proposals.md#16-smaller-hardening-did-input-length-entropy-errors-secret-copies) | Smaller hardening | PKG-2 |
 | [17](upstream-proposals.md#17-guard-the-hidden-and-hazmat-calls) | Hidden and hazmat calls | PKG-2 (comments and pins); the two RustCrypto requests need a person |
-| [18](upstream-proposals.md#18-evaluate-slh-dsa-for-the-identity-key) | Evaluate SLH-DSA | PKG-5, kept as a record |
-| [19](upstream-proposals.md#19-forward-secrecy-belongs-to-the-grids-messaging-protocol) | Forward secrecy in the grid's protocol | PKG-5, kept as a record |
-| [20](upstream-proposals.md#20-key-wrapping-in-the-grid-aes-256-and-a-kdf-from-the-profile) | Key wrapping in the-grid | PKG-5, kept as a record |
+| [18](upstream-proposals.md#18-evaluate-slh-dsa-for-the-identity-key) | Evaluate SLH-DSA | PKG-5: kept as a record, option A (ML-DSA-87 only) stands |
+| [19](upstream-proposals.md#19-forward-secrecy-belongs-to-the-grids-messaging-protocol) | Forward secrecy in the grid's protocol | PKG-5: kept as a record for the-grid, nothing to change in zid |
+| [20](upstream-proposals.md#20-key-wrapping-in-the-grid-aes-256-and-a-kdf-from-the-profile) | Key wrapping in the-grid | PKG-5: kept as a record for the-grid, nothing to change in zid |
 
 ## Order
 
@@ -90,6 +97,9 @@ Proposal 7 without its API changes. Waits for nothing.
   PKG-1 leaves their `#[ignore]` in place, so it stays out of the test
   files that PKG-2 to PKG-4 edit; PKG-4 removes it.
 
+**Status: done** (RUS607, merged as q13). Recorded in the review
+under [After proposal 7](security-review-post-quantum.md#after-proposal-7).
+
 ### PKG-2: Signing contexts and hardening
 
 Proposals 3, 13, 14, 15, 16 and 17. Waits for nothing.
@@ -111,6 +121,9 @@ Proposals 3, 13, 14, 15, 16 and 17. Waits for nothing.
 - 17: a comment at the `expanded_key()` and `encapsulate_deterministic`
   calls saying why and what must hold; the exact pins stay.
 
+**Status: done** (RUS608, merged as q12). Recorded in the review
+under [Fixed in zid 0.5.0](security-review-post-quantum.md#fixed-in-zid-050-proposals-3-11-and-13-to-17).
+
 ### PKG-3: Version 3 identifiers
 
 Proposals 11 and 4. Waits for PKG-2: both change the signing and key types
@@ -128,6 +141,9 @@ and the same tests.
 - Removes the `#[ignore]` of `machine_did_covers_kem_key` and
   `machine_did_differs_from_identity_did_of_same_key`, and adds a
   certificate test: a changed capability or epoch fails verification.
+
+**Status: done** (RUS610, merged as q14). Recorded in the review
+under [Fixed in zid 0.5.0](security-review-post-quantum.md#fixed-in-zid-050-proposals-3-11-and-13-to-17).
 
 ### PKG-4: Shares API and dependencies
 
@@ -181,6 +197,25 @@ Waits for PKG-4.
 - The re-sync section of `the-grid-differences.md` is rewritten: instead of
   copying the grid's `src/`, port the-grid's changes to `crates/zid` since
   `42336fa` onto this repo's code.
+
+**Status: done** (RUS618). Version 0.5.0, and the CHANGELOG's Unreleased
+section became the 0.5.0 entry, with the 0.6.0 deprecations. Every
+finding and proposal has its final status in release wording ("fixed in
+0.5.0"), with a status table for all 20 proposals in
+`upstream-proposals.md`; proposals 18 to 20 are records. The README
+Security section keeps eight duties (certificates, the expected identity,
+signing purposes, `derive_key`, capabilities, v2 DIDs, forward secrecy,
+the `getrandom` backend), checked against the review. The choices left
+open are recorded in the review under [Released in zid
+0.5.0](security-review-post-quantum.md#released-in-zid-050): v2
+identifiers, `MachinePublicKeyV1`, the v2 expected identity and
+`SharedSecret::as_bytes` go in 0.6.0; 0.4.0 shares stay readable;
+`verify_legacy` is left to the user; no `#[deprecated]` on the migration
+APIs; the sha2 hold stays until the MSRV is 1.88. The port of the-grid:
+since `42336fa` the grid changed `crates/zid` once, in `1f5477e`
+(`rust-version` from the grid workspace), which is not taken; the port
+log and procedure are in `the-grid-differences.md`. Nothing was
+published and no tag was pushed.
 
 ## Why PKG-2 to PKG-4 run one after another
 
@@ -236,18 +271,25 @@ rebases once.
 - **`sha2` 0.11 is held at 0.11.0** if that release builds on 1.87 and
   `cargo audit` is clean (see Risks); otherwise proposal 10 is deferred.
   It does; held through `Cargo.lock` and `resolver = "3"` (PKG-4 status).
+  The hold is lifted when the MSRV reaches 1.88.
+- **Removed in 0.6.0** (PKG-5): v2 identifiers with `fingerprint_v2()`
+  and the v2 expected identity of the shares API, `MachinePublicKeyV1`,
+  and `SharedSecret::as_bytes`. 0.4.0 shares stay readable.
 
 ## Risks and what needs a person
 
-- **MSRV 1.87 and proposal 10.** On crates.io, `hkdf` 0.13.0, `hmac`
-  0.13.0, `sha3` 0.12.0 and `digest` 0.11 declare rust-version 1.85, but
-  `sha2` 0.11.1 and 0.11.3 declare 1.88. Only `sha2` 0.11.0 declares a
-  version within 1.87, and nobody has built zid on it. If it does not
-  build or audit cleanly, proposal 10 is deferred. The MSRV is not raised
-  without the user.
+- **MSRV 1.87 and proposal 10.** Resolved: on crates.io, `hkdf` 0.13.0,
+  `hmac` 0.13.0, `sha3` 0.12.0 and `digest` 0.11 declare rust-version
+  1.85, but `sha2` 0.11.1 and 0.11.3 declare 1.88. zid builds and audits
+  cleanly on `sha2` 0.11.0, so proposal 10 landed with sha2 held there.
+  Raising the MSRV to 1.88, which lifts the hold, is the user's decision.
 - **The two RustCrypto requests of proposal 17** (randomized signing with
   a context on `SigningKey`, and a fallible encapsulation) need a GitHub
   account.
 - **CI** ([review L5](security-review-post-quantum.md#l5-nothing-enforces-the-policy-yet))
   waits for a GitHub permission only the user can grant. Until then the
   done checks run by hand.
+- **Publishing.** zid 0.5.0 is not published to crates.io and not tagged;
+  both are the user's.
+- **`verify_legacy` after 0.6.0**, and integrating zid back into the-grid,
+  are the user's to decide.

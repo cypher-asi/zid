@@ -3,14 +3,15 @@
 Post-quantum-only identity keys: one 256-bit root secret derives ML-DSA-87
 signing keys and ML-KEM-1024 encapsulation keys with HKDF-SHA-512.
 
-0.4.0 was the ZID of [the-grid](https://github.com/cypher-asi/the-grid)
-(`crates/zid`, grid commit `ce78353`). The next release, 0.5.0, diverges
-from it: the security review's proposals land here as code, starting with
+zid 0.4.0 was the ZID of [the-grid](https://github.com/cypher-asi/the-grid)
+(`crates/zid`, grid commit `ce78353`). 0.5.0 diverges from it: it
+releases the fixes of a post-quantum security review as zid's own code:
 signing contexts, a bound KDF for shared secrets, enforced capabilities,
 zid's own Shamir engine with OS-random coefficients and identity-checked
-recovery, and version 3 DIDs with identity-signed machine certificates. Keys do not change; DIDs and the machine public key encoding
-do.
-See [Tracking the-grid](#tracking-the-grid).
+recovery, and version 3 DIDs with identity-signed machine certificates.
+Keys do not change; DIDs and the machine public key encoding do, and the
+0.4.0 forms are read for migration until 0.6.0. See `CHANGELOG.md` and
+[Tracking the-grid](#tracking-the-grid).
 
 0.4.0 is not compatible with 0.3 or earlier. Ed25519 and X25519 are gone, and
 the same NeuralKey derives different keys. See `CHANGELOG.md`.
@@ -302,9 +303,11 @@ general-purpose hash; and the implementations (the pre-1.0 `ml-dsa` and
 comply with CNSA 2.0.
 
 zid gives you keys, signatures and a KEM. It is not a protocol, and it
-leaves the checks below to the caller. Each one is a finding of the
-review, with its fix in
-[`docs/upstream-proposals.md`](docs/upstream-proposals.md):
+leaves the checks below to the caller. Each one comes from a finding of
+the security review; zid 0.5.0 fixes what a key library can, and these
+are what is left (see
+[`docs/upstream-proposals.md`](docs/upstream-proposals.md) for each
+fix):
 
 - **Check a machine's certificate before using its key.** Since 0.5.0 a
   machine DID covers both public keys, so a swapped KEM key changes it.
@@ -324,7 +327,7 @@ review, with its fix in
   if they use the same purpose. Accept `verify_legacy` (empty context) only
   for data stored before 0.5.0.
 - **Get keys from a `SharedSecret` with `derive_key`**, never from
-  `expose_raw` (`as_bytes` is deprecated). `decapsulate` returns `Ok` with
+  `expose_raw` (`as_bytes` is deprecated and goes in 0.6.0). `decapsulate` returns `Ok` with
   an unrelated secret for a ciphertext made for another key, so only an
   authenticated decryption with the derived key shows it was right; a
   sender who must be known signs the bundle under a signing context.
@@ -338,7 +341,8 @@ review, with its fix in
   `matches_did()` are v3. A DID stored by 0.4.0 parses with
   `Fingerprint::from_did` (check `version()`) and compares with
   `fingerprint_v2()`; a machine's v2 DID covers only its ML-DSA key. v2
-  DIDs and `MachinePublicKeyV1` are removed in 0.6.0.
+  DIDs, `fingerprint_v2()`, a v2 expected identity for shares and
+  `MachinePublicKeyV1` are removed in 0.6.0.
 - **There is no forward secrecy, and zid is not a session protocol.** Every
   machine KEM key of every epoch derives from the root secret, so whoever
   gets the root secret or enough shares can decrypt everything recorded.
@@ -349,7 +353,8 @@ review, with its fix in
   system's generator and makes no claim about it.
 
 The full post-quantum review of zid 0.4.0, dependencies and code, with
-what was checked and what was not, is in
+what was checked and what was not, and the final status of every finding
+in 0.5.0, is in
 [`docs/security-review-post-quantum.md`](docs/security-review-post-quantum.md).
 The dependency tree contains no classical public-key cryptography, and
 `deny.toml` keeps it that way.
@@ -357,30 +362,41 @@ The dependency tree contains no classical public-key cryptography, and
 ## Minimum supported Rust version
 
 Rust 1.87 (`rust-version` in `Cargo.toml`), required by `ml-dsa` 0.1.
+zid's own lock file holds `sha2` at 0.11.0, because later 0.11 releases
+need Rust 1.88; the requirement allows them, so a build on 1.88 or later
+can resolve the newest 0.11. The hold is lifted when the MSRV reaches
+1.88.
 
 ## Tracking the-grid
 
-the-grid vendored zid as a post-quantum-only fork in `crates/zid`. 0.4.0
-of this repo is that fork:
+the-grid vendored zid as a post-quantum-only fork in `crates/zid`, and
+zid 0.4.0 was that fork, with `src/` and `tests/it/` copied unchanged at
+grid commit `ce78353` (2026-12-06). From 0.5.0 zid diverges from the-grid
+(the user's decision) and is to be integrated back later:
 
-- In 0.4.0, `src/` and `tests/it/` were copied unchanged from the-grid's
-  `crates/zid` (`src/` and `tests/`) at grid commit `ce78353` (2026-12-06).
-  Since then they diverge: the review proposals are implemented here
-  directly (see `CHANGELOG.md`), and a re-sync from the grid is no longer
-  a plain copy.
-- `Cargo.toml` is the grid's, with this repo's version (0.4.0, because this
-  repo already released a different 0.3.0) and an empty `[workspace]` table
-  so the crate builds inside another workspace.
+- `src/` and `tests/it/` are zid's own code. The review's proposals are
+  implemented here, and remain proposals for the grid's copy, which has
+  none of them yet.
+- The grid's changes to `crates/zid` are **ported by hand, not copied**:
+  each grid commit is read, and either ported onto zid's code or recorded
+  as not taken, with the reason. For 0.5.0 the grid was checked up to
+  `3bee265`; its one change since `42336fa`, taking `rust-version` from
+  the grid workspace, was not taken.
+- `Cargo.toml` is this crate's own: version 0.5.0 (this repo released a
+  different 0.3.0, so the grid's crate became 0.4.0 here), MSRV 1.87,
+  dependency floors, and an empty `[workspace]` table so the crate builds
+  inside another workspace.
 - This README, `tests/readme.rs` (the README example tests),
   `tests/known_answers.rs` and `tests/vectors/` (known-answer tests that
-  pin keys, DIDs and encodings to bytes recorded from grid `ce78353`),
-  `CHANGELOG.md`, `Cargo.lock` and `docs/` belong to this repo. A change
-  taken from the grid is now merged by hand, and must pass the known-answer
-  tests unchanged.
+  pin keys, DIDs and encodings, first recorded from grid `ce78353`),
+  `tests/properties/`, `CHANGELOG.md`, `Cargo.lock`, `deny.toml` and
+  `docs/` belong to this repo. Every ported change must pass the
+  known-answer tests unchanged.
 
-`docs/the-grid-differences.md` records the matched commit, what stays in
-the-grid, how to re-sync, and open findings to fix in the-grid first.
-`docs/upstream-proposals.md` proposes a concrete fix for each finding.
+`docs/the-grid-differences.md` records the last grid commit checked, what
+differs, what stays in the-grid, how to port the grid's changes (with the
+port log), and what the grid's copy still lacks.
+`docs/upstream-proposals.md` gives each proposal and its status.
 
 ## License
 
