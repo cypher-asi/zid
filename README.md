@@ -5,7 +5,7 @@ signing keys and ML-KEM-1024 encapsulation keys with HKDF-SHA-512.
 
 Since 0.4.0 this crate tracks the ZID of
 [the-grid](https://github.com/cypher-asi/the-grid) (`crates/zid`). Its `src/`
-and `tests/` are copies of the grid's at grid commit `ce78353`. See
+and `tests/it/` are copies of the grid's at grid commit `ce78353`. See
 [Tracking the-grid](#tracking-the-grid).
 
 0.4.0 is not compatible with 0.3 or earlier. Ed25519 and X25519 are gone, and
@@ -59,7 +59,7 @@ non-canonical key or DID, or an unknown capability bit is an error.
 | `EncapBundle` | `alg_id (1) ‖ ML-KEM-1024 ciphertext (1568)` | 1569 |
 | `IdentityVerifyingKey` | `alg_id (1) ‖ ML-DSA-87 vk (2592)` | 2593 |
 | `MachinePublicKey` | `version (1) ‖ ML-DSA-87 vk (2592) ‖ ML-KEM-1024 ek (1568) ‖ caps (u32 LE) ‖ epoch (u64 LE)` | 4173 |
-| `ShamirShare` | `index (1, non-zero) ‖ data` (or hex) | variable |
+| `ShamirShare` | `index (1, non-zero) ‖ data (non-empty)` (or hex) | variable |
 
 `alg_id` is 1 for ML-DSA-87 (`SignatureAlgorithm`) and 1 for ML-KEM-1024
 (`KemAlgorithm`). `MACHINE_PUBLIC_KEY_VERSION` is 1. With the `serde`
@@ -76,6 +76,10 @@ feature a `Signature` serializes as its tagged bytes and is decoded strictly.
 Enable `testkit` only from `[dev-dependencies]`, never in a shipped build.
 
 ## Usage
+
+`tests/readme.rs` compiles and runs every `rust` example below as part of
+`cargo test`, and fails if an example here no longer matches its copy there.
+Change an example and its test together.
 
 ### Identity keys and DIDs
 
@@ -158,12 +162,13 @@ Rust 1.87 (`rust-version` in `Cargo.toml`), required by `ml-dsa` 0.1.
 the-grid vendored zid as a post-quantum-only fork in `crates/zid`. From
 0.4.0 this repo follows that fork instead of keeping the hybrid crate:
 
-- `src/` and `tests/` are copied unchanged from the-grid's `crates/zid` at
-  grid commit `ce78353` (2026-12-06).
+- `src/` and `tests/it/` are copied unchanged from the-grid's `crates/zid`
+  (`src/` and `tests/`) at grid commit `ce78353` (2026-12-06).
 - `Cargo.toml` is the grid's, with this repo's version (0.4.0, because this
   repo already released a different 0.3.0) and an empty `[workspace]` table
   so the crate builds inside another workspace.
-- This README, `CHANGELOG.md`, `Cargo.lock` and `docs/` belong to this repo.
+- This README, `tests/readme.rs` (the README example tests), `CHANGELOG.md`,
+  `Cargo.lock` and `docs/` belong to this repo.
 
 `docs/the-grid-differences.md` records the matched commit, what stays in
 the-grid, how to re-sync, and open findings to fix in the-grid first.
