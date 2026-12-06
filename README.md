@@ -7,8 +7,8 @@ signing keys and ML-KEM-1024 encapsulation keys with HKDF-SHA-512.
 (`crates/zid`, grid commit `ce78353`). The next release, 0.5.0, diverges
 from it: the security review's proposals land here as code, starting with
 signing contexts, a bound KDF for shared secrets, enforced capabilities,
-zid's own Shamir engine, and version 3 DIDs with identity-signed machine
-certificates. Keys do not change; DIDs and the machine public key encoding
+zid's own Shamir engine with OS-random coefficients and identity-checked
+recovery, and version 3 DIDs with identity-signed machine certificates. Keys do not change; DIDs and the machine public key encoding
 do.
 See [Tracking the-grid](#tracking-the-grid).
 
@@ -58,7 +58,10 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
   from zid 0.4.0) still parse, and keys compute them with
   `fingerprint_v2()`, for migration until 0.6.0. Fingerprints compare in
   constant time, and a v2 and a v3 fingerprint are never equal.
-- **ShamirShare**: a t-of-n share of the NeuralKey (`shamir` feature).
+- **ShamirShare**: a t-of-n share of the NeuralKey (`shamir` feature),
+  zeroized on drop and not `Clone`. Recovering from shares always names
+  the identity the shares must give (its `Fingerprint`), except in
+  `identity_from_shares`.
 
 ## Key derivation
 
@@ -142,11 +145,11 @@ lp("zid:v3:kem-derive-key") ‖ lp(purpose)
 
 ## Features
 
-| Feature   | Default | Description                                              |
-|-----------|---------|----------------------------------------------------------|
-| `serde`   | yes     | Serde support for `Signature`, ids and capabilities      |
-| `shamir`  | yes     | Shamir sharing and the threshold API                     |
-| `testkit` | no      | Deterministic derivation from raw seeds (tests only)     |
+| Feature   | Default | Description                                                            |
+|-----------|---------|------------------------------------------------------------------------|
+| `serde`   | yes     | Serde support for `Signature`, ids and capabilities                    |
+| `shamir`  | yes     | Shamir sharing and the threshold API                                   |
+| `testkit` | no      | Deterministic derivation and Shamir splits from raw seeds (tests only) |
 
 Enable `testkit` only from `[dev-dependencies]`, never in a shipped build.
 
@@ -247,24 +250,46 @@ public.verify(&ctx, b"payload", &sig)?;
 ### Shamir shares
 
 ```rust
-use zid::{generate_identity, sign_with_shares, verify_shares, IdentityId, SigningContext};
+use zid::{
+    generate_identity, sign_with_shares, verify_shares, CryptoError, Fingerprint, IdentityId,
+    SigningContext,
+};
 
 let identity_id = IdentityId::new([1; 16]);
-let bundle = generate_identity(3, 5, identity_id, &mut rand::thread_rng())?;
+let bundle = generate_identity(3, 5, identity_id)?;
 
-// Any 3 of the 5 shares recover the identity; the root secret exists only
+// Keep the DID with the shares: recovery checks that the shares give
+// this identity. Any 3 of the 5 shares do; the root secret exists only
 // during the call and is zeroized afterwards.
-let info = verify_shares(&bundle.shares[..3], identity_id)?;
+let expected = Fingerprint::from_did(&bundle.did)?;
+let info = verify_shares(&bundle.shares[..3], identity_id, &expected)?;
 assert_eq!(info.did, bundle.did);
 
+// Too few, mistyped or altered shares give another root secret, and are
+// refused instead of acting for another identity.
+assert!(matches!(
+    verify_shares(&bundle.shares[..2], identity_id, &expected),
+    Err(CryptoError::FingerprintMismatch)
+));
+
 let ctx = SigningContext::identity("login")?;
-let sig = sign_with_shares(&bundle.shares[1..4], identity_id, &ctx, b"hello")?;
+let sig = sign_with_shares(&bundle.shares[1..4], identity_id, &expected, &ctx, b"hello")?;
 bundle.verifying_key.verify(&ctx, b"hello", &sig)?;
 # Ok::<(), zid::CryptoError>(())
 ```
 
-The Shamir API takes a `rand` 0.8 (`rand_core` 0.6) RNG for the polynomial
-coefficients.
+The Shamir coefficients come from the OS RNG, like the root secret; no
+function takes an RNG. Every function that uses a key recovered from
+shares (`verify_shares`, `sign_with_shares`,
+`derive_machine_keypair_from_shares` and
+`issue_machine_certificate_with_shares`) takes the expected identity's
+`Fingerprint` and fails with `FingerprintMismatch` before using a key of
+another identity. The expected fingerprint is v3, or the v2 DID that zid
+0.4.0 stored with its shares, accepted until 0.6.0.
+`identity_from_shares` returns the recovered identity without checking it,
+for when there is nothing to compare with yet. `ShamirShare` is not
+`Clone` (copy one with `from_bytes(&share.to_bytes())`), and `to_hex`
+returns a `Zeroizing<String>`.
 
 ## Security
 
@@ -286,17 +311,18 @@ review, with its fix in
   The DID still does not say which identity the machine belongs to or what
   it may do: verify its `MachineCertificate` with the identity key you
   trust before you encapsulate to the machine or accept its signatures.
-- **Compare the identity recovered from shares with the DID you expect.**
-  A wrong, altered or missing share gives a different key and no error.
-  Call `verify_shares` and check its `did` before `sign_with_shares` or
-  `derive_machine_keypair_from_shares`.
+- **Pass the identity you expect when recovering from shares.** A wrong,
+  altered or missing share interpolates to a different root secret.
+  Since 0.5.0 every function that uses the recovered key takes the
+  expected `Fingerprint` and refuses another identity; pass one you
+  already trust (the DID stored with the shares), never one computed
+  from the same shares. `identity_from_shares` does not check: compare
+  its `did` yourself.
 - **Give every protocol message its own signing purpose.** Since 0.5.0
   each signature is bound to a `SigningContext`, and a key accepts only
   contexts of its own role, but zid cannot tell two of your protocols apart
   if they use the same purpose. Accept `verify_legacy` (empty context) only
   for data stored before 0.5.0.
-- **Give `shamir_split` a cryptographic, OS-seeded RNG.** It accepts any
-  RNG; with a predictable one a single share reveals the root secret.
 - **Get keys from a `SharedSecret` with `derive_key`**, never from
   `expose_raw` (`as_bytes` is deprecated). `decapsulate` returns `Ok` with
   an unrelated secret for a ciphertext made for another key, so only an

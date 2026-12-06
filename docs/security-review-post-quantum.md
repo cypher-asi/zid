@@ -26,7 +26,10 @@ has its own ids; where both parts use the same id, say "dependency M1" or
    the-grid for now, so the proposals are implemented in this repo; see
    [Fixed in zid 0.5.0](#fixed-in-zid-050-proposals-3-11-and-13-to-17).
    Proposal 7 (zid's own Shamir engine, without its API changes) is
-   described under [After proposal 7](#after-proposal-7).
+   described under [After proposal 7](#after-proposal-7), and the shares
+   API and dependency package (proposals 8, 10, 12 and the API part of 7)
+   under [Fixed in zid 0.5.0: proposals 7 (API), 8, 10 and
+   12](#fixed-in-zid-050-proposals-7-api-8-10-and-12).
 2. zid's dependency tree is post-quantum only. `deny.toml` bans classical
    public-key crates by name; removing an entry needs a security review
    recorded here.
@@ -60,22 +63,22 @@ the final FIPS 204 and FIPS 203 test vectors. `cargo audit` and
 The weak part was Shamir sharing of the root key: the `shamir-vault` crate
 (H1) and the caller-supplied randomness (H2). H1 is **fixed here** by
 zid's own engine (proposal 7, see [After proposal 7](#after-proposal-7)).
-H2 is **still open in the shipped crate** (proposal 8). The rest was fixed
-here or is recorded as an accepted risk.
+H2 is **fixed in 0.5.0** (proposal 8: the coefficients come from the OS
+RNG). The rest was fixed here or is recorded as an accepted risk.
 
 ## Findings
 
 | Id | Finding | Status |
 | --- | --- | --- |
 | H1 | `shamir-vault` handles the root key in variable time and zeroizes nothing | Fixed here: proposal 7, zid's own engine |
-| H2 | Shamir coefficients come from a caller RNG with no `CryptoRng` bound on `shamir_split` | Proposed upstream: proposal 8. Open |
+| H2 | Shamir coefficients come from a caller RNG with no `CryptoRng` bound on `shamir_split` | Fixed in 0.5.0 (proposal 8): coefficients from `getrandom`, no RNG parameter |
 | H3 | `ml-dsa` and `ml-kem` are unaudited and pre-1.0; fixes ship without RustSec advisories | Accepted risk, with a watch list |
 | M1 | Fingerprints and DIDs use SHA3-256 | Same as code M1: fixed in 0.5.0 (proposal 11): v3 DIDs use SHA-384; SHA3-256 remains only to compute and read v2 DIDs during migration |
 | M2 | `deny.toml` banned no classical crate | Fixed here |
 | M3 | Minimum versions in `Cargo.toml` allowed flagged releases | Fixed here; for the grid's manifest, proposal 9 |
 | L1 | The `ml-dsa` pin comment understated the safe floor | Fixed here; proposal 9 |
 | L2 | `ml-kem` `hazmat` is on and zid calls `encapsulate_deterministic` | Same as code L7: proposal 17. Documented and isolated in 0.5.0; the call stays until `ml-kem` offers a fallible alternative |
-| L3 | Nine crates were compiled twice | Two removed here (`shamir-vault` 1.3.1), `getrandom` 0.2 out of the shipped build (proposal 7); the rest proposals 8 and 10 |
+| L3 | Nine crates were compiled twice | Fixed in 0.5.0: `thiserror` here (`shamir-vault` 1.3.1), `getrandom` 0.2 (proposal 7), the rest proposals 8 and 10. The shipped build has one version of every crate |
 | L4 | The `getrandom` backend is chosen by build flags | Nothing to fix; documented in the README |
 | L5 | Nothing enforces `deny.toml` until CI runs | Open, waiting on the user |
 | N1 | `shamir-vault` ships no licence file | Fixed here: the crate is gone (proposal 7) |
@@ -102,8 +105,9 @@ Status: **fixed here** by
 constant-time, zeroizing GF(256) code replaced the crate, rejects x = 0
 and refuses any share that is not 34 or 38 bytes when it is decoded. See
 [After proposal 7](#after-proposal-7). Rejecting x = 0 does not
-authenticate shares: compare the DID that `verify_shares` returns with one
-you already trust (code H2, proposal 12).
+authenticate shares; since 0.5.0 every function that uses a key recovered
+from shares compares it with the expected identity first (code H2,
+proposal 12).
 
 ### H2: Shamir randomness comes from the caller
 
@@ -116,9 +120,10 @@ from the OS RNG and is not affected.
 Status:
 [proposal 8](upstream-proposals.md#8-draw-the-shamir-coefficients-from-the-os-rng)
 asks the-grid to draw the coefficients from `getrandom` and drop the
-parameter. Until then: pass only an OS-seeded cryptographic RNG, such as
-`rand::rngs::OsRng` or `rand::thread_rng()` from rand 0.8. Since proposal
-7, rand 0.8 is no longer in zid's own tree, so the caller brings it.
+parameter. **Fixed in 0.5.0:** `shamir_split` and `generate_identity`
+have no RNG parameter and fill the coefficients with `getrandom`; the
+tests' reproducible split is `testkit::shamir_split_from_seed`. See
+[Fixed in zid 0.5.0: proposals 7 (API), 8, 10 and 12](#fixed-in-zid-050-proposals-7-api-8-10-and-12).
 
 ### H3: `ml-dsa` and `ml-kem` are unaudited and pre-1.0
 
@@ -254,12 +259,15 @@ Nine crates were compiled in two versions: `cpufeatures`, `crypto-common`,
   identical. All tests, including the stored-share known-answer test, pass
   unchanged. H1 applies to 1.3.1 exactly as to 1.3.0.
 - `getrandom` 0.2: out of the shipped build since proposal 7 removed
-  `shamir-vault` and rand 0.8; it stays in the test build through the rand
-  0.8 dev-dependency until proposal 8.
-- The other six: proposal 8 (`rand_core` 0.6 is the Shamir API's RNG
+  `shamir-vault` and rand 0.8, and out of the tests since proposal 8
+  removed the rand 0.8 dev-dependency.
+- The other six: proposal 8 (`rand_core` 0.6 was the Shamir API's RNG
   type) and
   [proposal 10](upstream-proposals.md#10-move-to-hkdf-013-and-sha2-011)
-  (the rest). They stay warnings in `cargo deny`.
+  (the rest). **Fixed in 0.5.0:** `cargo tree -d` shows no duplicate in
+  the shipped build. In the tests, proptest's rand 0.9 still adds
+  `rand_core` 0.9 and `getrandom` 0.3 (with `r-efi` 5); those stay
+  warnings in `cargo deny`.
 
 ### L4: The `getrandom` backend is chosen at build time
 
@@ -368,7 +376,9 @@ After the changes:
 - Ten of the eleven build scripts and all four proc macros (above).
 - The two release-candidate GitHub advisories for `ml-dsa` (H3).
 - That `hkdf` 0.13 and `sha2` 0.11 produce the same outputs in zid
-  (proposal 10). They are published; nobody built zid on them.
+  (proposal 10). **Since checked:** zid 0.5.0 builds on them, and every
+  known-answer value (HKDF seeds, fingerprints, checksums, `derive_key`)
+  passes unchanged.
 
 ## Commands
 
@@ -378,7 +388,9 @@ every change once it exists; none of it runs automatically today (L5).
 ```sh
 cargo fmt --all -- --check
 cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo clippy --all-targets --no-default-features --features testkit --locked -- -D warnings
 RUSTFLAGS="-D warnings" cargo +stable test --all-features --locked
+RUSTFLAGS="-D warnings" cargo +stable test --no-default-features --features testkit --locked
 RUSTFLAGS="-D warnings" cargo +1.87.0 test --all-features --locked
 cargo audit
 cargo deny --all-features check
@@ -441,16 +453,19 @@ What changed, against proposal 7's list:
    only; tampering is proposal 12. Done. zid 0.4.0 cannot read these
    shares.
 9. Fewer copies: `combine` reads shares in place. Done for the engine;
-   `ShamirShare` keeps `Clone` and `to_hex` still returns `String`. Those
-   are API changes and wait for the breaking release.
+   `ShamirShare` kept `Clone` and `to_hex` still returned `String`, API
+   changes for the breaking release. **Since done** (no `Clone`,
+   `Zeroizing<String>`), with proposals 8 and 12.
 
-Not changed: the RNG parameter of `shamir_split` and `generate_identity`
-(proposal 8), and the expected identity (proposal 12).
+Not changed at the time: the RNG parameter of `shamir_split` and
+`generate_identity` (proposal 8), and the expected identity (proposal 12).
+Both are done now; see [Fixed in zid 0.5.0: proposals 7 (API), 8, 10 and
+12](#fixed-in-zid-050-proposals-7-api-8-10-and-12).
 
 Dependencies: `shamir-vault` and the floor-only `rand` are gone from
 `Cargo.toml`. rand 0.8 and `getrandom` 0.2 are no longer in any shipped
-build (any feature); rand 0.8 stays a dev-dependency because the tests
-pass its RNGs to `shamir_split`. `Cargo.lock` went from 80 to 79
+build (any feature); rand 0.8 stayed a dev-dependency because the tests
+passed its RNGs to `shamir_split` (removed with proposal 8). `Cargo.lock` went from 80 to 79
 packages. `BSD-2-Clause` left the `deny.toml` allow list: the only crate
 using it (`zerocopy`, as one option of three) was reached through the
 shipped rand 0.8.
@@ -560,37 +575,39 @@ only the ML-DSA key (H1), recovery from shares never checks which identity
 it produced (H2), and a signature says nothing about role or purpose (M2).
 All three were executed and hold. Each is open in the shipped crate and
 proposed to the-grid; until then the README tells callers what to check.
-(In 0.5.0, M2 and H1 are fixed here, and H2's share format; see the
-findings table.)
+(In 0.5.0 all three are fixed here; see the findings table.)
 
 ## Part 2 findings
 
 | Id | Severity | Finding | Status |
 | --- | --- | --- | --- |
 | H1 | High | A machine DID authenticates only the ML-DSA key | Fixed in 0.5.0 (proposal 11): the machine DID covers both public keys; a `MachineCertificate` authenticates capabilities, epoch and identity. README duty: check the certificate |
-| H2 | High | Shares have no integrity; recovery never checks the identity | Share format fixed here (proposal 7: x = 0 and wrong lengths refused, checksummed shares). Identity check: proposal 12. Documented in README. Open |
+| H2 | High | Shares have no integrity; recovery never checks the identity | Fixed in 0.5.0: share format (proposal 7: x = 0 and wrong lengths refused, checksummed shares) and identity check (proposal 12: every recovery that uses the key takes the expected `Fingerprint`). README duty: pass an expected identity you already trust |
 | M1 | Medium | Fingerprints and DIDs use SHA3-256 | Fixed in 0.5.0 (proposal 11): v3 DIDs use SHA-384; SHA3-256 remains only to read v2 DIDs during migration. Stated with the CNSA 2.0 wording |
 | M2 | Medium | No signing context; roles share one key type | Fixed in 0.5.0: signatures (proposal 13) and DIDs (proposal 11, role id in the v3 fingerprint) |
-| M3 | Medium | `shamir_split` accepts a non-cryptographic RNG | Same as dependency H2: proposal 8. Documented in README. Open |
+| M3 | Medium | `shamir_split` accepts a non-cryptographic RNG | Fixed in 0.5.0 (proposal 8, same as dependency H2): no RNG parameter, coefficients from `getrandom` |
 | M4 | Medium | Algorithm choice is not CNSA 2.0 compliance | Documented (decisions 9 and 15). Seeds: open question |
 | L1 | Low | No forward secrecy | Proposed to the grid's protocol: 19. Documented in README |
 | L2 | Low | The shared secret is unbound; wrong-key decapsulation succeeds | Fixed in 0.5.0 (proposal 14): `derive_key`; implicit rejection documented |
 | L3 | Low | Capabilities are advisory; `from_seeds` is public | Fixed in 0.5.0 (proposal 15) |
 | L4 | Low | Entropy check leaks statistics and is not a health test | Fixed in 0.5.0 (proposal 16) |
-| L5 | Low | Zeroization gaps | zid's own copies fixed in 0.5.0 (proposal 16); `shamir-vault` and share copies fixed here (proposal 7); `ShamirShare: Clone` and `to_hex`: the API part of proposal 7. Open |
+| L5 | Low | Zeroization gaps | Fixed in 0.5.0: zid's own copies (proposal 16); `shamir-vault` and share copies (proposal 7); `ShamirShare` not `Clone`, `to_hex` returns `Zeroizing<String>` (the API part of proposal 7). Runtime memory not inspected |
 | L6 | Low | `from_did` decodes input of any length | Fixed in 0.5.0 (proposal 16; bound 67 characters with v3 DIDs) |
 | L7 | Low | Hidden and hazmat API calls | 0.5.0: isolated, documented and tested (proposal 17); RustCrypto requests written, not filed |
 | L8 | Low | The share index byte is not the x-coordinate and is never checked | Fixed here for new shares (proposal 7); legacy shares documented |
 | N1 | Note | Epoch is big-endian in the KDF, little-endian on the wire | Settled in 0.5.0 (proposal 11): new formats are big-endian; the little-endian v1 encoding is only read |
 | N2 | Note | The grid wraps keys with XChaCha20-Poly1305 and Argon2id | A matter for the-grid: proposal 20 |
-| N3 | Note | No property tests | Added: `tests/properties/`. Open findings have ignored tests |
+| N3 | Note | No property tests | Added: `tests/properties/`. Every open-finding test now passes; none is ignored |
 
 Part 2 findings were in code this repo copies (decision 1), so none was
 fixed here at first. By the user's decision zid now diverges from the-grid:
 proposals 3, 11 and 13 to 17 landed for 0.5.0 (see [Fixed in zid
-0.5.0](#fixed-in-zid-050-proposals-3-11-and-13-to-17)), and proposal 7 fixed
+0.5.0](#fixed-in-zid-050-proposals-3-11-and-13-to-17)), proposal 7 fixed
 code L8 and the share-format part of code H2 and L5 (see [After proposal
-7](#after-proposal-7)). The statuses in the table are current.
+7](#after-proposal-7)), and proposals 8 and 12 with the API part of 7
+fixed the rest of code H2, M3 and L5 (see [Fixed in zid 0.5.0: proposals
+7 (API), 8, 10 and 12](#fixed-in-zid-050-proposals-7-api-8-10-and-12)). The statuses in the table are
+current.
 
 ### H1: A machine DID authenticates only the ML-DSA key
 
@@ -646,8 +663,15 @@ consistent set; `sign_with_shares` and `derive_machine_keypair_from_shares`
 
 Status: the format part is **fixed here** (proposal 7): `from_bytes`
 accepts exactly 34 or 38 bytes, refuses x = 0, and new shares carry a
-checksum that refuses accidental damage. The identity check is still open:
-proposal 12; README duty 2.
+checksum that refuses accidental damage. The identity check is **fixed in
+0.5.0** (proposal 12): `verify_shares`, `sign_with_shares`,
+`derive_machine_keypair_from_shares` and the new
+`issue_machine_certificate_with_shares` take the expected identity's
+`Fingerprint` and fail with `FingerprintMismatch` before the recovered key
+is used. Each executed case above (bit flip, two shares of a 3-of-5, x = 0)
+is now refused; `recovery_never_yields_other_identity` checks it. Only
+`identity_from_shares` returns an unchecked identity, by name. README
+duty 2 is now: pass an expected identity you already trust.
 
 ### M1: SHA3-256 fingerprints and DIDs
 
@@ -697,6 +721,8 @@ Same finding as dependency H2. **Executed:** with an RNG that returns only
 zeros, `shamir_split` succeeds and every share's 32 data bytes equal the
 secret. `generate_identity` does require `RngCore + CryptoRng`
 (`src/sharing/shares_api.rs:51`). Status: proposal 8; README duty 4.
+**Fixed in 0.5.0:** no RNG parameter; the coefficients come from
+`getrandom`. The README duty is gone.
 
 ### M4: Algorithms are not compliance
 
@@ -779,7 +805,8 @@ returns a plain `String`; `shamir-vault` wipes nothing. Runtime memory was
 not inspected. Status: proposal 16 (zid's own copies; **fixed in 0.5.0**:
 `NeuralKey::from_bytes` and the `testkit` functions take `&[u8; 32]`, and
 `shared_secret` fills the `SharedSecret` in place) and 7 (shares and
-`shamir-vault`).
+`shamir-vault`; **fixed in 0.5.0**: `combine` reads shares in place,
+`ShamirShare` is not `Clone`, and `to_hex` returns `Zeroizing<String>`).
 
 ### L6: `from_did` decodes input of any length
 
@@ -898,13 +925,15 @@ proposal: code H1 (proposal 11), code H2 (proposals 7 and 12) and code M2
 (proposals 11 and 13; since 0.5.0 only the DID half, proposal 11). They
 all failed against 0.4.0, which is what
 `cargo test --test properties -- --ignored` showed; remove an `#[ignore]`
-when its fix ships. Since proposal 7 landed, `share_with_x_zero_is_refused`
-and `corrupted_share_never_recovers_other_secret` pass with `--ignored`;
-their `#[ignore]` comes off with the API change that follows. They assert
-the fixed behaviour, so decision 21 holds. Since proposal 11 landed,
+when its fix ships. Since proposal 11 landed,
 `machine_did_covers_kem_key` and
 `machine_did_differs_from_identity_did_of_same_key` are no longer ignored
-and pass.
+and pass. Since proposals 7, 8 and 12 landed in full,
+`share_with_x_zero_is_refused`,
+`corrupted_share_never_recovers_other_secret` and
+`recovery_never_yields_other_identity` are no longer ignored either, so
+no test in `tests/properties/` is ignored. They assert the fixed
+behaviour, so decision 21 holds.
 
 ## Is identity authentication post-quantum end to end in zid?
 
@@ -934,10 +963,16 @@ identity.
   13): a signature is bound to its key's role and to a purpose. Fixed for
   DIDs in 0.5.0 (proposal 11): a DID says which role its key has.
 - **Recovery from shares does not check the identity (H2).** Authentication
-  starts from a root key that may not be the user's. Proposal 12.
+  starts from a root key that may not be the user's. Proposal 12. **Fixed
+  in 0.5.0:** every function that uses a recovered key checks it against
+  the expected identity first.
 
-So: post-quantum in every primitive, but not yet end to end as a design,
-until proposal 12 lands (11 and 13 landed in 0.5.0).
+So, as of 0.5.0 (proposals 11, 12 and 13): post-quantum in every
+primitive and end to end as a design, provided the caller does its part:
+it verifies machine certificates against an identity key it trusts, and
+passes an expected identity it already trusts when recovering from
+shares. Accepting v2 DIDs, for migration, relies on SHA3-256 and on
+fingerprints that name no role, until 0.6.0.
 
 ## Fixed in zid 0.5.0: proposals 3, 11 and 13 to 17
 
@@ -985,7 +1020,7 @@ Decisions taken while implementing them:
   about a broken generator at creation time; refusing a properly generated
   key at recovery would lock its owner out.
 - **`ShamirShare::to_hex`** (L5) stays with proposal 7, which owns the
-  share code.
+  share code. (Done with the shares API change, below.)
 
 Decisions taken while implementing proposal 11:
 
@@ -1023,7 +1058,84 @@ Decisions taken while implementing proposal 11:
   `claimed_capabilities` and `claimed_epoch`, to say they are
   unauthenticated.
 - **Open, for the shares package (PKG-4):** no certificate can be issued
-  from shares yet.
+  from shares yet. (Done: `issue_machine_certificate_with_shares`, below.)
+
+## Fixed in zid 0.5.0: proposals 7 (API), 8, 10 and 12
+
+The shares API and dependency package (PKG-4 in
+[`proposals-implementation-plan.md`](proposals-implementation-plan.md)),
+landed on top of proposals 7 (engine) and 11. No key, share or
+known-answer value changed: the stored 0.4.0 shares still recover the
+pinned keys, and every vector passes as it is.
+
+| Proposal | What 0.5.0 does |
+| --- | --- |
+| 7 (API) | `ShamirShare` is not `Clone`; `to_hex` returns `Zeroizing<String>` |
+| 8 | `shamir_split(secret, total, threshold)` and `generate_identity(threshold, total, identity_id)` draw the coefficients from `getrandom`; `RandomnessUnavailable` on failure; `testkit::shamir_split_from_seed` for tests; `rand_core` 0.6 and rand 0.8 removed |
+| 10 | `hkdf` 0.13.0, `sha2` 0.11.0, `sha3` 0.12.0; the `keccak` floor removed; `resolver = "3"` |
+| 12 | `verify_shares`, `sign_with_shares` and `derive_machine_keypair_from_shares` take `expected: &Fingerprint` and fail with `FingerprintMismatch`; `identity_from_shares` (unchecked) and `issue_machine_certificate_with_shares` added |
+
+Decisions taken while implementing them (choices the plan left open):
+
+- **A v2 expected identity is accepted until 0.6.0.** A v3 `expected` is
+  compared with the recovered key's `fingerprint()`, a v2 one with its
+  `fingerprint_v2()`; both are constant-time `Fingerprint` comparisons, so
+  a v2 and a v3 value never match each other, and a machine fingerprint
+  never matches an identity. Reason: zid 0.4.0 shares still decode, and
+  the DID stored next to them is v2. Refusing it would push migrating
+  users to `identity_from_shares` and a hand-made comparison, the
+  unchecked path proposal 12 removes. The v2 weaknesses (no role, code
+  M2; SHA3-256, code M1) do not reach this check: zid derives the identity
+  key itself and compares one 32-byte hash of it. Goes with the other v2
+  APIs in 0.6.0.
+- **`expected` comes right after `identity_id`** in every recovery
+  function: the two together name the identity, and the per-call
+  arguments (context and message, machine id, epoch, capabilities) follow.
+- **The check comes before any use of the key.** One private function
+  combines the shares, derives the identity key, compares fingerprints and
+  only then hands the key (or the root key, for machine derivation) to the
+  operation. A mismatch returns before anything is signed or derived.
+- **`identity_from_shares`** is the plainly named unchecked function; its
+  docs say to compare its DID with one already trusted.
+- **Certificates from shares are a separate function**,
+  `issue_machine_certificate_with_shares`, the same as
+  `MachineCertificate::issue` after the identity check. Derivation from
+  shares keeps its return type, as derivation does (the PKG-3 decision).
+- **The deterministic split is HKDF-seeded.**
+  `testkit::shamir_split_from_seed` takes a 32-byte seed and fills the
+  coefficients with HKDF-SHA-512 of it (info
+  `zid:testkit:shamir-coefficients:v1`), so it needs no RNG crate. The
+  largest split (threshold 255) needs 8128 bytes, within HKDF-SHA-512's
+  16320. The OS split and the seeded split share one evaluation function
+  and differ only in how the coefficient buffer is filled.
+- **A failing OS RNG during a split is `RandomnessUnavailable`**, as for
+  `NeuralKey::generate`; bad parameters stay `ShamirSplitFailed`.
+- **Shares are copied through their encoding.** With `Clone` gone, tests
+  and callers copy a share with `from_bytes(&share.to_bytes())`, which
+  keeps every copy in a zeroizing buffer and re-runs the strict decoder.
+- **sha2 is held at 0.11.0.** 0.11.1 and later declare Rust 1.88, above
+  the 1.87 MSRV. `resolver = "3"` in `Cargo.toml` makes `cargo update`
+  pick versions that fit `rust-version`, so the hold does not depend on
+  remembering it. The requirement `0.11.0` lets downstream builds on 1.88
+  or later take 0.11.3, which fixed AArch64 round-constant loading under
+  Stacked Borrows (0.11.1) and backend selection on big-endian AArch64
+  and 32-bit RISC-V (0.11.3); none of those targets is tested here. The
+  hold goes when the MSRV reaches 1.88.
+
+Re-checked after the change:
+
+- `cargo fmt --all -- --check`; `cargo clippy --all-targets
+  --all-features --locked -- -D warnings` and the same with
+  `--no-default-features --features testkit`; `cargo test --all-features
+  --locked` and `cargo test --no-default-features --features testkit
+  --locked`, on stable and on 1.87.0: pass, with no test ignored and every
+  known-answer value unchanged.
+- `cargo tree -d`: no duplicate crate in the shipped build; in the tests,
+  only proptest's `rand_core` 0.9 and `getrandom` 0.3. No rand 0.8 and no
+  `rand_core` 0.6 in `Cargo.lock`.
+- `cargo audit` and `cargo deny --all-features check`: clean.
+- Both minimal-versions resolutions ([Commands](#commands)): no advisory,
+  `cargo deny` clean, tests pass.
 
 ## Algorithm foundations and replaceability
 

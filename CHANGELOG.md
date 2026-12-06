@@ -11,7 +11,10 @@ decode. DIDs and the machine public key encoding do change (proposal 11,
 below): zid now issues version 3 DIDs and writes `MachinePublicKey`
 version 2, and reads the 0.4.0 forms through explicitly named migration
 APIs until 0.6.0. New shares from `shamir_split` use a new, checksummed
-encoding (proposal 7, below).
+encoding (proposal 7, below). The shares API draws its coefficients from
+the OS RNG and checks the identity it recovers (proposals 8 and 12), and
+zid moves to hkdf 0.13, sha2 0.11 and sha3 0.12 (proposal 10) with no
+change to any output.
 
 ### Breaking changes
 
@@ -69,6 +72,27 @@ encoding (proposal 7, below).
   `derive_machine_keypair_from_seed` take `&[u8; 32]`.
 - **`SharedSecret::as_bytes` is deprecated** in favour of `derive_key` or,
   for the raw KEM output, `expose_raw`.
+- **No RNG parameter in the Shamir API (proposal 8; dependency H2, code
+  M3).** `shamir_split(secret, total, threshold)` and
+  `generate_identity(threshold, total, identity_id)` draw the polynomial
+  coefficients from the OS RNG (`getrandom`), like the root key. A failing
+  OS RNG is `CryptoError::RandomnessUnavailable` (it was
+  `ShamirSplitFailed`). `rand_core` 0.6 is no longer in zid's API or
+  build; callers no longer need a rand 0.8 RNG.
+- **Recovery from shares requires the expected identity (proposal 12,
+  code H2).** `verify_shares(shares, identity_id, expected)`,
+  `sign_with_shares(shares, identity_id, expected, ctx, msg)` and
+  `derive_machine_keypair_from_shares(shares, identity_id, expected,
+  machine_id, epoch, capabilities)` take `expected: &Fingerprint` and fail
+  with `CryptoError::FingerprintMismatch` before the recovered key signs
+  or derives anything when the shares give another identity (wrong,
+  damaged or too few shares). `expected` is the identity's v3
+  fingerprint, or the v2 one for a DID stored by zid 0.4.0, accepted until
+  0.6.0 (compared with `fingerprint_v2()`); a machine fingerprint never
+  matches. Pass `Fingerprint::from_did(&bundle.did)?`.
+- **`ShamirShare` is no longer `Clone`, and `to_hex` returns
+  `Zeroizing<String>`** (the API part of proposal 7, code L5). Copy a
+  share with `ShamirShare::from_bytes(&share.to_bytes())`.
 
 ### Added
 
@@ -112,6 +136,17 @@ encoding (proposal 7, below).
   `key()`, `into_key()`), with `claimed_capabilities()` and
   `claimed_epoch()` named for what they are: unauthenticated claims. It
   has no encoder.
+- **`identity_from_shares(shares, identity_id)`** returns the identity
+  the shares recover without checking it, for callers with nothing to
+  compare with yet (what `verify_shares` did before).
+- **`issue_machine_certificate_with_shares(shares, identity_id, expected,
+  machine_key, machine_id, epoch, capabilities)`** issues a
+  `MachineCertificate` with the identity key recovered from shares, after
+  the same identity check. This closes the item proposal 11 left open.
+- **`testkit::shamir_split_from_seed(secret, total, threshold, seed)`**
+  (with `testkit` and `shamir`): a reproducible split for tests, its
+  coefficients HKDF-SHA-512 of the seed with info
+  `zid:testkit:shamir-coefficients:v1`. Never for real secrets.
 - New public items: `FingerprintVersion`, `FINGERPRINT_VERSION` (3),
   `Fingerprint::LEN` (49) and `Fingerprint::V2_LEN` (32),
   `MACHINE_CERTIFICATE_VERSION` (1), `MACHINE_CERTIFICATE_PURPOSE`
@@ -154,11 +189,21 @@ encoding (proposal 7, below).
   `machine_did_differs_from_identity_did_of_same_key` are no longer
   ignored and pass. A new property test checks that a certificate with a
   changed capability or epoch never verifies, and `tests/it/certificates.rs`
-  covers issuing, verifying, wrong keys and strict decoding. The three
-  share tests (`share_with_x_zero_is_refused`,
+  covers issuing, verifying, wrong keys and strict decoding.
+- **The share tests are switched on; no test is ignored any more.**
+  `share_with_x_zero_is_refused`,
   `corrupted_share_never_recovers_other_secret` and
-  `recovery_never_yields_other_identity`) stay ignored until the shares API
-  change (proposals 7 and 12).
+  `recovery_never_yields_other_identity` (code H2, proposals 7 and 12) run
+  without `--ignored`; the last one passes the expected identity and also
+  checks certificates issued from damaged shares. New tests: every
+  checking function refuses a wrong expected identity (another identity's
+  v3 or v2 fingerprint, the identity's own machine fingerprint, another
+  identity id); the stored 0.4.0 shares are accepted with both the pinned
+  v3 and v2 DIDs; a certificate issued from the stored shares verifies and
+  matches the stored certificate in every byte before its hedged
+  signature. The property tests split with
+  `testkit::shamir_split_from_seed` instead of a seeded rand 0.8 `StdRng`.
+  No known-answer value or vector changed.
 - **README examples are compiled and run.** `tests/readme.rs` holds a test
   for each `rust` example in `README.md`, copied verbatim, and fails if an
   example in the README no longer matches its copy (or if the number of
@@ -205,10 +250,17 @@ encoding (proposal 7, below).
   - Error messages for splitting and recovery changed; the error variants
     did not.
 
-  `ShamirShare` keeps `Clone`, `to_hex` still returns `String`, and the
-  RNG parameter stays (proposal 8): those wait for the breaking release.
-  `share_with_x_zero_is_refused` and
-  `corrupted_share_never_recovers_other_secret` now pass with `--ignored`.
+  The API part (no `Clone`, a zeroizing `to_hex`) and the RNG parameter
+  (proposal 8) followed in the same release; see Breaking changes.
+- **Shamir coefficients from the OS RNG, and recovery checks the identity
+  (proposals 8 and 12; dependency H2, code H2 and M3).** A caller can no
+  longer hand `shamir_split` a predictable RNG, with which one share
+  revealed the root key. Wrong, damaged or too few shares, which recover
+  another root key without an error, can no longer sign, derive machine
+  keys or issue certificates: every such call compares the recovered
+  identity with the expected one first. `identity_from_shares` is the only
+  unchecked path, and says so. The README duties for both are replaced by
+  one: pass an expected identity you already trust.
 - **`Fingerprint::from_did` refuses a suffix over 44 characters before
   decoding it (proposal 16, code L6).** Base58 decoding is quadratic, and a
   one-million-character DID used to take 200 s to reject; it is now
@@ -294,12 +346,28 @@ encoding (proposal 7, below).
 
 ### Dependencies
 
+- **hkdf 0.13, sha2 0.11, sha3 0.12 (proposal 10).** zid now uses the
+  same `digest` 0.11 generation as `ml-dsa` and `ml-kem`. sha2 is locked
+  at 0.11.0: 0.11.1 and later declare Rust 1.88, above zid's 1.87, and
+  `resolver = "3"` (new in `Cargo.toml`) keeps `cargo update` from moving
+  past it. The requirement `sha2 = "0.11.0"` lets a downstream build on
+  Rust 1.88 or later take 0.11.3, which fixed AArch64 and RISC-V backend
+  issues. Every known-answer value is unchanged.
+- **Removed:** `rand_core` 0.6 (it was the Shamir RNG type), the rand 0.8
+  dev-dependency, and the floor-only `keccak` (sha3 0.12 uses keccak 0.2,
+  past RUSTSEC-2026-0012). No rand 0.8 is left in the tree. The rand 0.9.5
+  dev-dependency floor stays under the name `rand`. The shipped build now
+  has one version of every crate (`cargo tree -d`): the duplicates of
+  `digest`, `crypto-common`, `block-buffer`, `cpufeatures`, `hmac`,
+  `keccak`, `sha3`, `rand_core` and `getrandom` 0.2 are gone, and only
+  proptest (tests) still adds `rand_core` 0.9 and `getrandom` 0.3.
+  `Apache-2.0 WITH LLVM-exception` left the `deny.toml` allow list: only
+  `wasi` 0.11 (through rand 0.8's `getrandom` 0.2) needed it.
 - **`shamir-vault` and rand 0.8 removed from the shipped build.** With
   zid's own Shamir engine, `shamir-vault` and the floor-only `rand`
   dependency are gone from `Cargo.toml`, so no feature set builds rand 0.8
-  or `getrandom` 0.2 any more. `rand_core` 0.6 stays: it is the RNG type of
-  `shamir_split` and `generate_identity` until proposal 8. rand 0.8 remains
-  a dev-dependency for the tests. `BSD-2-Clause` left the `deny.toml` allow
+  or `getrandom` 0.2 any more. `rand_core` 0.6 and the rand 0.8
+  dev-dependency went later, with proposal 8 (above). `BSD-2-Clause` left the `deny.toml` allow
   list, since no crate in the tree needs it now. A dev-dependency floor on
   rand 0.9.5 (proptest's rand) keeps the minimal-versions resolution off
   rand 0.9.0 (RUSTSEC-2026-0097, tests only).

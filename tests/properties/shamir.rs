@@ -1,18 +1,17 @@
 //! Shamir split and combine: any threshold-sized subset of shares, in any
 //! order, recovers the secret, directly and through the shares API.
 //!
-//! Share coefficients come from a `StdRng` seeded by proptest, so each case
-//! is reproducible. That is fine for a test and wrong for real use (code
-//! M3, proposal 8: `shamir_split` should not take a caller RNG at all).
+//! Share coefficients come from `testkit::shamir_split_from_seed` with a
+//! seed drawn by proptest, so each case is reproducible. `shamir_split`
+//! itself draws them from the OS RNG (proposal 8) and is checked for its
+//! parameters here.
 
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
-use rand::rngs::StdRng;
-use rand::SeedableRng;
 use zid::{
     derive_identity_signing_key, derive_machine_keypair, derive_machine_keypair_from_shares,
-    shamir_combine, shamir_split, sign_with_shares, verify_shares, IdentityId, MachineId,
-    NeuralKey, ShamirShare, SigningContext,
+    identity_from_shares, issue_machine_certificate_with_shares, shamir_combine, shamir_split,
+    sign_with_shares, verify_shares, IdentityId, MachineId, NeuralKey, ShamirShare, SigningContext,
 };
 
 use crate::{capabilities, config, epoch, fail, id_bytes, message, root_key, Tier};
@@ -27,12 +26,12 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
-    /// The first `count` shares in this layout's order.
+    /// Copies of the first `count` shares in this layout's order.
     pub(crate) fn pick(&self, shares: &[ShamirShare], count: usize) -> Vec<ShamirShare> {
         self.order
             .iter()
             .take(count)
-            .filter_map(|&i| shares.get(i).cloned())
+            .filter_map(|&i| shares.get(i).and_then(copy))
             .collect()
     }
 }
@@ -57,14 +56,24 @@ pub(crate) fn layout(
         })
 }
 
-/// Split `secret` with coefficients from a seeded RNG.
+/// A copy of a share, made the only way there is: through its encoding
+/// (`ShamirShare` is not `Clone`).
+pub(crate) fn copy(share: &ShamirShare) -> Option<ShamirShare> {
+    ShamirShare::from_bytes(&share.to_bytes()).ok()
+}
+
+/// A seed for the coefficients of a reproducible split.
+pub(crate) fn split_seed() -> impl Strategy<Value = [u8; 32]> + Clone {
+    any::<[u8; 32]>()
+}
+
+/// Split `secret` with coefficients from `seed`.
 pub(crate) fn split(
     secret: &[u8; 32],
     layout: &Layout,
-    rng_seed: u64,
+    seed: &[u8; 32],
 ) -> Result<Vec<ShamirShare>, TestCaseError> {
-    let mut rng = StdRng::seed_from_u64(rng_seed);
-    shamir_split(secret, layout.total, layout.threshold, &mut rng).map_err(fail)
+    zid::testkit::shamir_split_from_seed(secret, layout.total, layout.threshold, seed).map_err(fail)
 }
 
 proptest! {
@@ -76,9 +85,9 @@ proptest! {
     fn every_threshold_subset_recovers_the_secret(
         secret in root_key(),
         layout in layout(2, 5, 8),
-        rng_seed in any::<u64>(),
+        seed in split_seed(),
     ) {
-        let shares = split(&secret, &layout, rng_seed)?;
+        let shares = split(&secret, &layout, &seed)?;
         prop_assert_eq!(shares.len(), layout.total);
         for mask in 0u32..(1 << layout.total) {
             if (mask.count_ones() as usize) < layout.threshold {
@@ -88,7 +97,7 @@ proptest! {
                 .order
                 .iter()
                 .filter(|&&i| mask & (1 << i) != 0)
-                .filter_map(|&i| shares.get(i).cloned())
+                .filter_map(|&i| shares.get(i).and_then(copy))
                 .collect();
             let recovered = shamir_combine(&subset).map_err(fail)?;
             prop_assert_eq!(*recovered, secret, "subset mask {:#b}", mask);
@@ -99,9 +108,9 @@ proptest! {
     fn shares_recover_the_secret_after_hex_transport(
         secret in root_key(),
         layout in layout(2, 5, 8),
-        rng_seed in any::<u64>(),
+        seed in split_seed(),
     ) {
-        let shares = split(&secret, &layout, rng_seed)?;
+        let shares = split(&secret, &layout, &seed)?;
         let decoded = layout
             .pick(&shares, layout.threshold)
             .iter()
@@ -111,17 +120,15 @@ proptest! {
         prop_assert_eq!(*shamir_combine(&decoded).map_err(fail)?, secret);
     }
 
-    /// `split` succeeds exactly when 2 <= threshold <= total <= 255, and
-    /// numbers the shares 1 to total.
+    /// `shamir_split` (OS randomness) succeeds exactly when
+    /// 2 <= threshold <= total <= 255, and numbers the shares 1 to total.
     #[test]
     fn split_accepts_exactly_the_valid_parameters(
         secret in root_key(),
         threshold in 0usize..=8,
         total in prop_oneof![0usize..=10, 250usize..=260],
-        rng_seed in any::<u64>(),
     ) {
-        let mut rng = StdRng::seed_from_u64(rng_seed);
-        let result = shamir_split(&secret, total, threshold, &mut rng);
+        let result = shamir_split(&secret, total, threshold);
         let valid = 2 <= threshold && threshold <= total && total <= 255;
         prop_assert_eq!(result.is_ok(), valid, "threshold {} total {}", threshold, total);
         if let Ok(shares) = result {
@@ -132,37 +139,69 @@ proptest! {
 }
 
 proptest! {
+    #![proptest_config(config(Tier::Bytes))]
+
+    /// The seeded split is reproducible: the same secret, layout and seed
+    /// give the same shares, and they recover the secret.
+    #[test]
+    fn seeded_split_is_reproducible(
+        secret in root_key(),
+        layout in layout(2, 5, 8),
+        seed in split_seed(),
+    ) {
+        let a = split(&secret, &layout, &seed)?;
+        let b = split(&secret, &layout, &seed)?;
+        for (a, b) in a.iter().zip(&b) {
+            prop_assert_eq!(a.to_bytes().to_vec(), b.to_bytes().to_vec());
+        }
+        prop_assert_eq!(*shamir_combine(&layout.pick(&a, layout.threshold)).map_err(fail)?, secret);
+    }
+}
+
+proptest! {
     #![proptest_config(config(Tier::Keys))]
 
-    /// Recovery through the shares API gives the same identity and machine
-    /// keys as deriving them from the root key directly.
+    /// Recovery through the shares API, checked against the expected
+    /// identity in v3 and v2 form, gives the same identity and machine keys
+    /// as deriving them from the root key directly, and so does the
+    /// unchecked `identity_from_shares`.
     #[test]
     fn shares_api_matches_direct_derivation(
         root in root_key(),
         layout in layout(2, 4, 5),
-        rng_seed in any::<u64>(),
+        seed in split_seed(),
         identity in id_bytes(),
         machine in id_bytes(),
         epoch in epoch(),
         caps in capabilities(),
     ) {
-        let shares = layout.pick(&split(&root, &layout, rng_seed)?, layout.threshold);
+        let shares = layout.pick(&split(&root, &layout, &seed)?, layout.threshold);
         let nk = NeuralKey::from_bytes(&root);
         let identity = IdentityId::new(identity);
         let machine = MachineId::new(machine);
 
         let expected = derive_identity_signing_key(&nk, identity).map_err(fail)?.verifying_key();
-        let info = verify_shares(&shares, identity).map_err(fail)?;
-        prop_assert_eq!(&info.verifying_key, &expected);
-        prop_assert_eq!(info.did, expected.did());
+        for fingerprint in [expected.fingerprint(), expected.fingerprint_v2()] {
+            let info = verify_shares(&shares, identity, &fingerprint).map_err(fail)?;
+            prop_assert_eq!(&info.verifying_key, &expected);
+            prop_assert_eq!(info.did, expected.did());
+        }
+        let unchecked = identity_from_shares(&shares, identity).map_err(fail)?;
+        prop_assert_eq!(&unchecked.verifying_key, &expected);
 
         let direct = derive_machine_keypair(&nk, identity, machine, epoch, caps)
             .map_err(fail)?
             .public_key();
-        let from_shares =
-            derive_machine_keypair_from_shares(&shares, identity, machine, epoch, caps)
-                .map_err(fail)?
-                .public_key();
+        let from_shares = derive_machine_keypair_from_shares(
+            &shares,
+            identity,
+            &expected.fingerprint(),
+            machine,
+            epoch,
+            caps,
+        )
+        .map_err(fail)?
+        .public_key();
         prop_assert_eq!(from_shares, direct);
     }
 }
@@ -174,17 +213,51 @@ proptest! {
     fn signature_from_shares_verifies_under_identity_key(
         root in root_key(),
         layout in layout(2, 4, 5),
-        rng_seed in any::<u64>(),
+        seed in split_seed(),
         identity in id_bytes(),
         msg in message(),
     ) {
-        let shares = layout.pick(&split(&root, &layout, rng_seed)?, layout.threshold);
+        let shares = layout.pick(&split(&root, &layout, &seed)?, layout.threshold);
         let identity = IdentityId::new(identity);
         let vk = derive_identity_signing_key(&NeuralKey::from_bytes(&root), identity)
             .map_err(fail)?
             .verifying_key();
         let ctx = SigningContext::identity("property").map_err(fail)?;
-        let sig = sign_with_shares(&shares, identity, &ctx, &msg).map_err(fail)?;
+        let sig = sign_with_shares(&shares, identity, &vk.fingerprint(), &ctx, &msg).map_err(fail)?;
         prop_assert!(vk.verify(&ctx, &msg, &sig).is_ok());
+    }
+
+    /// A certificate issued from shares verifies under the identity key
+    /// and the machine key it names.
+    #[test]
+    fn certificate_from_shares_verifies(
+        root in root_key(),
+        layout in layout(2, 4, 5),
+        seed in split_seed(),
+        (identity, machine) in (id_bytes(), id_bytes()),
+        epoch in epoch(),
+        caps in capabilities(),
+    ) {
+        let shares = layout.pick(&split(&root, &layout, &seed)?, layout.threshold);
+        let nk = NeuralKey::from_bytes(&root);
+        let identity = IdentityId::new(identity);
+        let machine = MachineId::new(machine);
+        let vk = derive_identity_signing_key(&nk, identity).map_err(fail)?.verifying_key();
+        let pk = derive_machine_keypair(&nk, identity, machine, epoch, caps)
+            .map_err(fail)?
+            .public_key();
+        let cert = issue_machine_certificate_with_shares(
+            &shares,
+            identity,
+            &vk.fingerprint(),
+            &pk,
+            machine,
+            epoch,
+            caps,
+        )
+        .map_err(fail)?;
+        prop_assert!(cert.verify(&vk, &pk).is_ok());
+        prop_assert_eq!(cert.epoch(), epoch);
+        prop_assert_eq!(cert.capabilities(), caps);
     }
 }
