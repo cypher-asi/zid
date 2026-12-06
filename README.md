@@ -5,7 +5,8 @@ signing keys and ML-KEM-1024 encapsulation keys with HKDF-SHA-512.
 
 Since 0.4.0 this crate tracks the ZID of
 [the-grid](https://github.com/cypher-asi/the-grid) (`crates/zid`). Its `src/`
-and `tests/it/` are copies of the grid's at grid commit `ce78353`. See
+and `tests/it/` are copies of the grid's at grid commit `ce78353`, except
+`src/sharing/`, which has zid's own Shamir engine. See
 [Tracking the-grid](#tracking-the-grid).
 
 0.4.0 is not compatible with 0.3 or earlier. Ed25519 and X25519 are gone, and
@@ -59,10 +60,15 @@ non-canonical key or DID, or an unknown capability bit is an error.
 | `EncapBundle` | `alg_id (1) ‖ ML-KEM-1024 ciphertext (1568)` | 1569 |
 | `IdentityVerifyingKey` | `alg_id (1) ‖ ML-DSA-87 vk (2592)` | 2593 |
 | `MachinePublicKey` | `version (1) ‖ ML-DSA-87 vk (2592) ‖ ML-KEM-1024 ek (1568) ‖ caps (u32 LE) ‖ epoch (u64 LE)` | 4173 |
-| `ShamirShare` | `index (1, non-zero) ‖ data (non-empty)` (or hex) | variable |
+| `ShamirShare` | `0x01 ‖ x (1, non-zero) ‖ y (32) ‖ checksum (4)` (or hex), written by `shamir_split` | 38 |
+| `ShamirShare` from 0.4.0 | `index (1, non-zero) ‖ y (32) ‖ x (1, non-zero)` (or hex), still read | 34 |
 
 `alg_id` is 1 for ML-DSA-87 (`SignatureAlgorithm`) and 1 for ML-KEM-1024
-(`KemAlgorithm`). `MACHINE_PUBLIC_KEY_VERSION` is 1. With the `serde`
+(`KemAlgorithm`). A share's checksum is the first 4 bytes of
+SHA-512(`"zid:shamir-share:v1" ‖ 0x01 ‖ x ‖ y`); it catches typing and
+storage errors, not tampering. Shares of any other length, or with x = 0,
+are refused. A new share's index is its x-coordinate; a 0.4.0 share's
+index is a label that recovery ignores. `MACHINE_PUBLIC_KEY_VERSION` is 1. With the `serde`
 feature a `Signature` serializes as its tagged bytes and is decoded strictly.
 
 ## Features
@@ -211,7 +217,10 @@ the-grid vendored zid as a post-quantum-only fork in `crates/zid`. From
 0.4.0 this repo follows that fork instead of keeping the hybrid crate:
 
 - `src/` and `tests/it/` are copied unchanged from the-grid's `crates/zid`
-  (`src/` and `tests/`) at grid commit `ce78353` (2026-12-06).
+  (`src/` and `tests/`) at grid commit `ce78353` (2026-12-06), except
+  `src/sharing/`: by the user's decision zid diverges there, with its own
+  Shamir engine in place of `shamir-vault` (proposal 7). A re-sync must
+  keep it.
 - `Cargo.toml` is the grid's, with this repo's version (0.4.0, because this
   repo already released a different 0.3.0) and an empty `[workspace]` table
   so the crate builds inside another workspace.

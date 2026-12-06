@@ -38,7 +38,8 @@ only `it/`; everything else under `tests/` here belongs to this repo.
 
 | File | Here | the-grid |
 | --- | --- | --- |
-| `Cargo.toml` | Grid manifest with `version = "0.4.0"`, an empty `[workspace]` table, and this repo's dependency floors: every requirement at the `Cargo.lock` version, `shamir-vault` 1.3.1, four floor-only dependencies (`rand`, `keccak`, `num-traits`, `zeroize_derive`) and corrected comments on the `ml-dsa` and `ml-kem` pins | `version = "0.3.0"`, a member of the grid workspace, loose minimum versions |
+| `Cargo.toml` | Grid manifest with `version = "0.4.0"`, an empty `[workspace]` table, and this repo's dependency floors: every requirement at the `Cargo.lock` version, no `shamir-vault` (proposal 7), three floor-only dependencies (`keccak`, `num-traits`, `zeroize_derive`) and a rand 0.9 floor for tests and corrected comments on the `ml-dsa` and `ml-kem` pins | `version = "0.3.0"`, a member of the grid workspace, loose minimum versions |
+| `src/sharing/shamir.rs`, `src/sharing/gf256.rs`, `src/sharing/mod.rs` | zid's own constant-time GF(256) Shamir engine (proposal 7, by the user's decision to diverge): x = 0 and wrong lengths refused at decode, new 38-byte checksummed shares numbered by x, 0.4.0 shares still read. Public API unchanged | `shamir-vault` 1.3, any share length from 2 bytes, x = 0 accepted |
 | `deny.toml` | This crate's own policy, including the ban on classical public-key crates | The grid workspace's `deny.toml` |
 | `Cargo.lock` | This crate's own lock file | The grid workspace's lock file |
 | `README.md` | Full README with layouts, examples (compiled and run by `tests/readme.rs`) and this tracking note | Short crate README, example not compiled |
@@ -147,7 +148,9 @@ sync again.
   examples are now compiled and run by `tests/readme.rs`; the grid's are not.
 - **Two `rand_core` versions.** Shamir pulls in rand 0.8 / rand_core 0.6
   through `shamir-vault` next to the rand_core 0.10 of ml-dsa and ml-kem,
-  and that rand 0.8 needs to be at least 0.8.6 (RUSTSEC-2026-0097).
+  and that rand 0.8 needs to be at least 0.8.6 (RUSTSEC-2026-0097). Fixed
+  here for rand 0.8 (proposal 7); rand_core 0.6 stays as the Shamir RNG
+  type until proposal 8.
 
 The post-quantum security review
 ([`security-review-post-quantum.md`](security-review-post-quantum.md))
@@ -155,7 +158,8 @@ added these, as proposals 7 to 10:
 
 - **`shamir-vault` handles the root key unsafely**: variable-time field
   arithmetic, nothing zeroized, and a share with x = 0 that lets one
-  tampered share choose the recovered key.
+  tampered share choose the recovered key. Fixed here in `src/sharing/`
+  (proposal 7); the grid still has it.
 - **Shamir coefficients come from a caller RNG**, and `shamir_split` does
   not require a cryptographic one.
 - **The manifest's minimum versions** allow releases with RustSec
