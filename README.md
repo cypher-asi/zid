@@ -153,6 +153,18 @@ bundle.verifying_key.verify(b"hello", &sig)?;
 The Shamir API takes a `rand` 0.8 (`rand_core` 0.6) RNG for the polynomial
 coefficients.
 
+## Security review
+
+A post-quantum security review of zid 0.4.0 is recorded in
+[`docs/security-review-post-quantum.md`](docs/security-review-post-quantum.md):
+the dependency tree so far, with zid's own code and design to follow. The
+tree contains no classical public-key cryptography, and `deny.toml` keeps
+it that way. zid uses the CNSA 2.0 algorithms ML-DSA-87 and ML-KEM-1024
+through the unaudited, pre-1.0 `ml-dsa` and `ml-kem` crates; it does not
+claim to meet or be validated for CNSA 2.0. Two findings about Shamir
+sharing are open and proposed to the-grid
+([proposals 7 and 8](docs/upstream-proposals.md)).
+
 ## Minimum supported Rust version
 
 Rust 1.87 (`rust-version` in `Cargo.toml`), required by `ml-dsa` 0.1.

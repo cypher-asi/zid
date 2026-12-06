@@ -38,13 +38,14 @@ only `it/`; everything else under `tests/` here belongs to this repo.
 
 | File | Here | the-grid |
 | --- | --- | --- |
-| `Cargo.toml` | Grid manifest with `version = "0.4.0"` and an empty `[workspace]` table | `version = "0.3.0"`, a member of the grid workspace |
+| `Cargo.toml` | Grid manifest with `version = "0.4.0"`, an empty `[workspace]` table, and this repo's dependency floors: every requirement at the `Cargo.lock` version, `shamir-vault` 1.3.1, four floor-only dependencies (`rand`, `keccak`, `num-traits`, `zeroize_derive`) and corrected comments on the `ml-dsa` and `ml-kem` pins | `version = "0.3.0"`, a member of the grid workspace, loose minimum versions |
+| `deny.toml` | This crate's own policy, including the ban on classical public-key crates | The grid workspace's `deny.toml` |
 | `Cargo.lock` | This crate's own lock file | The grid workspace's lock file |
 | `README.md` | Full README with layouts, examples (compiled and run by `tests/readme.rs`) and this tracking note | Short crate README, example not compiled |
 | `tests/readme.rs` | This repo only: compiles and runs every README `rust` example and fails if one no longer matches its copy | Not present |
 | `tests/known_answers.rs` | This repo only: pins seeds, encodings, fingerprints, DIDs, KEM decapsulation, stored signatures and Shamir recombination to recorded bytes | Not present (no known-answer tests) |
 | `tests/vectors/` | This repo only: the large expected values for `tests/known_answers.rs` and how they were made | Not present |
-| `CHANGELOG.md`, `docs/`, `.gitignore`, `.cursor/` | This repo only | Not present |
+| `CHANGELOG.md`, `docs/`, `.gitignore`, `.cursor/` | This repo only, including the security review record `docs/security-review-post-quantum.md` | Not present |
 
 Why the version differs: this repo already released a hybrid 0.3.0, which
 is a different API with different keys. Publishing the grid's crate as
@@ -86,14 +87,24 @@ cp -r /tmp/crates/zid/src src
 cp -r /tmp/crates/zid/tests/it tests/it
 diff -r /tmp/crates/zid/src src            # expect no output
 diff -r /tmp/crates/zid/tests/it tests/it  # expect no output
-diff /tmp/crates/zid/Cargo.toml Cargo.toml # expect only version and [workspace]
+diff /tmp/crates/zid/Cargo.toml Cargo.toml # expect version, [workspace] and this
+                                           # repo's dependency floors (keep them)
 
 # checks: this repo's tests first, then everything
 cargo test --all-features --test known_answers --test readme
 cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-features
+cargo audit
+cargo deny --all-features check
 ```
+
+Do not copy the grid's `Cargo.toml` over this one. Take over only what the
+grid changed (a new dependency, feature or pin), and keep this repo's
+version floors, floor-only dependencies and comments until the grid's
+manifest carries them (proposal 9). After any manifest change, run the
+minimal-versions check in
+[`security-review-post-quantum.md`](security-review-post-quantum.md#commands).
 
 If the grid adds test files outside `crates/zid/tests/it`, copy them under
 `tests/it/` and wire them into `tests/it/main.rs` by hand, and record that
@@ -138,14 +149,30 @@ sync again.
   through `shamir-vault` next to the rand_core 0.10 of ml-dsa and ml-kem,
   and that rand 0.8 needs to be at least 0.8.6 (RUSTSEC-2026-0097).
 
+The post-quantum security review
+([`security-review-post-quantum.md`](security-review-post-quantum.md))
+added these, as proposals 7 to 10:
+
+- **`shamir-vault` handles the root key unsafely**: variable-time field
+  arithmetic, nothing zeroized, and a share with x = 0 that lets one
+  tampered share choose the recovered key.
+- **Shamir coefficients come from a caller RNG**, and `shamir_split` does
+  not require a cryptographic one.
+- **The manifest's minimum versions** allow releases with RustSec
+  advisories and do not build. Fixed in this repo's `Cargo.toml`; the
+  grid's still has them.
+- **Seven crates compiled twice**, because zid's hashing is on the older
+  RustCrypto generation.
+
 ## Decisions
 
 - zid follows the grid's PQ-only fork. The hybrid crate and zero-id
   compatibility end with 0.3.0. Users who need hybrid keys stay on 0.3.
 - `src/` and `tests/it/` are copied unchanged, including the crate-level
   docs, so a later sync is a plain `diff -r`. This repo's additions live
-  only in the README, CHANGELOG, `docs/`, `Cargo.lock`, the two `Cargo.toml`
-  lines and its own tests (`tests/readme.rs`, `tests/known_answers.rs`,
+  only in the README, CHANGELOG, `docs/`, `Cargo.lock`, `deny.toml`,
+  `Cargo.toml` (version, `[workspace]` and the dependency floors) and its
+  own tests (`tests/readme.rs`, `tests/known_answers.rs`,
   `tests/vectors/`).
 - The known-answer vectors were recorded from grid `ce78353` and are never
   regenerated; a mismatch is handled as a compatibility break (see the
