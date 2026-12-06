@@ -3,8 +3,8 @@
 //! Each test is `#[ignore]`d with the Part 2 finding of
 //! `docs/security-review-post-quantum.md` that it checks and the proposal in
 //! `docs/upstream-proposals.md` that fixes it. All of them fail today; run
-//! them with `cargo test --test properties -- --ignored`. When the-grid ships
-//! a fix and it is copied here, remove the `#[ignore]` of its test. Never
+//! them with `cargo test --test properties -- --ignored`. When a fix lands,
+//! remove the `#[ignore]` of its test. Never
 //! change a test so that it passes against the broken behaviour (review
 //! decision 21: no test pins weak behaviour).
 //!
@@ -25,6 +25,7 @@ use zid::{
     derive_identity_signing_key, derive_machine_keypair, derive_machine_keypair_from_shares,
     shamir_combine, sign_with_shares, verify_shares, IdentityId, IdentitySigningKey, MachineId,
     MachineKeyCapabilities, MachineKeyPair, MachinePublicKey, NeuralKey, ShamirShare,
+    SigningContext,
 };
 
 use crate::shamir::{layout, split, Layout};
@@ -182,9 +183,13 @@ proptest! {
 
     /// The same ML-DSA key used as an identity key and as a machine key must
     /// have two different DIDs: the role is part of what a DID names.
+    ///
+    /// The signature half of code M2 is fixed by proposal 13 (signing
+    /// contexts, `tests/it/signatures.rs`); the DID half waits for the v3
+    /// fingerprint of proposal 11.
     #[test]
     #[ignore = "code M2 (docs/security-review-post-quantum.md, Part 2): identity and machine \
-                DIDs do not bind the role; fixed by proposals 11 and 13 (docs/upstream-proposals.md)"]
+                DIDs do not bind the role; fixed by proposal 11 (docs/upstream-proposals.md)"]
     fn machine_did_differs_from_identity_did_of_same_key(
         sign_seed in any::<[u8; 32]>(),
         kem_seed in any::<[u8; 64]>(),
@@ -220,7 +225,7 @@ proptest! {
         let Some(damaged) = damaged_shares(&shares, &layout, &damage)? else {
             return Ok(());
         };
-        let nk = NeuralKey::from_bytes(root);
+        let nk = NeuralKey::from_bytes(&root);
         let identity = IdentityId::new(identity);
         let machine = MachineId::new(machine);
         let caps = MachineKeyCapabilities::FULL_DEVICE;
@@ -229,9 +234,10 @@ proptest! {
         if let Ok(info) = verify_shares(&damaged, identity) {
             prop_assert_eq!(info.did, expected.did(), "verify_shares gave another identity");
         }
-        if let Ok(sig) = sign_with_shares(&damaged, identity, b"recovery") {
+        let ctx = SigningContext::identity("recovery").map_err(fail)?;
+        if let Ok(sig) = sign_with_shares(&damaged, identity, &ctx, b"recovery") {
             prop_assert!(
-                expected.verify(b"recovery", &sig).is_ok(),
+                expected.verify(&ctx, b"recovery", &sig).is_ok(),
                 "sign_with_shares signed with another key"
             );
         }

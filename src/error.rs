@@ -3,7 +3,11 @@
 use thiserror::Error;
 
 /// Errors that can occur during cryptographic operations.
+///
+/// Non-exhaustive: new variants are added in minor releases, so a `match`
+/// on it needs a wildcard arm.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum CryptoError {
     /// HKDF expand produced an invalid output length.
     #[error("HKDF expand failed: output length invalid")]
@@ -77,9 +81,34 @@ pub enum CryptoError {
     ),
 
     /// NeuralKey has insufficient entropy (weak randomness detected).
+    ///
+    /// The message names the check that failed and never carries a
+    /// measurement of the rejected candidate.
     #[error("insufficient entropy: {0}")]
     InsufficientEntropy(
-        /// Detail message.
-        String,
+        /// Which check failed.
+        &'static str,
     ),
+
+    /// A signing context is malformed, or its role does not match the key.
+    #[error("invalid signing context: {0}")]
+    InvalidSigningContext(
+        /// What is wrong with it.
+        &'static str,
+    ),
+
+    /// A key derivation request is malformed (purpose or output length).
+    #[error("invalid key derivation: {0}")]
+    InvalidKeyDerivation(
+        /// What is wrong with it.
+        &'static str,
+    ),
+
+    /// A machine key pair was asked for an operation its capabilities do
+    /// not grant.
+    #[error("machine key lacks the {capability} capability")]
+    CapabilityDenied {
+        /// The missing capability flag.
+        capability: &'static str,
+    },
 }

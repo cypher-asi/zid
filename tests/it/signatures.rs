@@ -1,44 +1,54 @@
 use zid::{
-    CryptoError, IdentitySigningKey, IdentityVerifyingKey, MachinePublicKey, Signature,
-    SignatureAlgorithm, MACHINE_PUBLIC_KEY_VERSION, ML_DSA_87_SIGNATURE_LEN,
-    ML_DSA_87_VERIFYING_KEY_LEN,
+    CryptoError, IdentitySigningKey, IdentityVerifyingKey, MachineKeyCapabilities,
+    MachinePublicKey, Signature, SignatureAlgorithm, SigningContext, SigningRole,
+    MACHINE_PUBLIC_KEY_VERSION, ML_DSA_87_SIGNATURE_LEN, ML_DSA_87_VERIFYING_KEY_LEN,
 };
 
-use crate::{fixed_neural_key, machine_keypair, IDENTITY};
+use crate::{fixed_neural_key, machine_keypair, IDENTITY, MACHINE};
 
 fn identity_key() -> IdentitySigningKey {
     zid::derive_identity_signing_key(&fixed_neural_key(), IDENTITY).unwrap()
+}
+
+fn identity_ctx(purpose: &str) -> SigningContext {
+    SigningContext::identity(purpose).unwrap()
+}
+
+fn machine_ctx(purpose: &str) -> SigningContext {
+    SigningContext::machine(purpose).unwrap()
 }
 
 #[test]
 fn identity_sign_verify_round_trip() {
     let sk = identity_key();
     let vk = sk.verifying_key();
-    let sig = sk.sign(b"hello grid").unwrap();
+    let ctx = identity_ctx("login");
+    let sig = sk.sign(&ctx, b"hello grid").unwrap();
     assert_eq!(sig.algorithm(), SignatureAlgorithm::MlDsa87);
     assert_eq!(sig.as_bytes().len(), ML_DSA_87_SIGNATURE_LEN);
-    assert!(vk.verify(b"hello grid", &sig).is_ok());
+    assert!(vk.verify(&ctx, b"hello grid", &sig).is_ok());
 
     let decoded = Signature::from_bytes(&sig.to_bytes()).unwrap();
     assert_eq!(decoded, sig);
-    assert!(vk.verify(b"hello grid", &decoded).is_ok());
+    assert!(vk.verify(&ctx, b"hello grid", &decoded).is_ok());
 }
 
 #[test]
 fn machine_sign_verify_round_trip() {
     let kp = machine_keypair(&fixed_neural_key(), 0);
     let pk = kp.public_key();
-    let sig = kp.sign(b"machine msg").unwrap();
-    assert!(pk.verify(b"machine msg", &sig).is_ok());
-    assert!(pk.signing_key().verify(b"machine msg", &sig).is_ok());
+    let ctx = machine_ctx("sector-append");
+    let sig = kp.sign(&ctx, b"machine msg").unwrap();
+    assert!(pk.verify(&ctx, b"machine msg", &sig).is_ok());
 }
 
 #[test]
 fn tampered_message_is_rejected() {
     let sk = identity_key();
-    let sig = sk.sign(b"original").unwrap();
+    let ctx = identity_ctx("login");
+    let sig = sk.sign(&ctx, b"original").unwrap();
     assert!(matches!(
-        sk.verifying_key().verify(b"originaL", &sig),
+        sk.verifying_key().verify(&ctx, b"originaL", &sig),
         Err(CryptoError::SignatureVerifyFailed)
     ));
 }
@@ -47,29 +57,117 @@ fn tampered_message_is_rejected() {
 fn tampered_signature_is_rejected() {
     let sk = identity_key();
     let vk = sk.verifying_key();
-    let sig = sk.sign(b"msg").unwrap();
+    let ctx = identity_ctx("login");
+    let sig = sk.sign(&ctx, b"msg").unwrap();
     for pos in [1, 100, ML_DSA_87_SIGNATURE_LEN] {
         let mut bytes = sig.to_bytes();
         bytes[pos] ^= 0x01;
         // Either the encoding is rejected outright or verification fails.
         if let Ok(bad) = Signature::from_bytes(&bytes) {
-            assert!(vk.verify(b"msg", &bad).is_err(), "tamper at {pos} accepted");
+            assert!(
+                vk.verify(&ctx, b"msg", &bad).is_err(),
+                "tamper at {pos} accepted"
+            );
         }
     }
 }
 
 #[test]
 fn signature_from_other_key_is_rejected() {
-    let sig = identity_key().sign(b"msg").unwrap();
+    let ctx = identity_ctx("login");
+    let sig = identity_key().sign(&ctx, b"msg").unwrap();
     let other = IdentitySigningKey::from_seed(&[0x77; 32]).verifying_key();
-    assert!(other.verify(b"msg", &sig).is_err());
+    assert!(other.verify(&ctx, b"msg", &sig).is_err());
     let machine = machine_keypair(&fixed_neural_key(), 0).public_key();
-    assert!(machine.verify(b"msg", &sig).is_err());
+    assert!(machine.verify(&machine_ctx("login"), b"msg", &sig).is_err());
+}
+
+#[test]
+fn signature_is_bound_to_its_purpose() {
+    let sk = identity_key();
+    let vk = sk.verifying_key();
+    let sig = sk.sign(&identity_ctx("login"), b"msg").unwrap();
+    for purpose in ["logout", "login:v2", "logi", "machine-cert"] {
+        assert!(matches!(
+            vk.verify(&identity_ctx(purpose), b"msg", &sig),
+            Err(CryptoError::SignatureVerifyFailed)
+        ));
+    }
+    assert!(vk.verify_legacy(b"msg", &sig).is_err());
+}
+
+/// Code M2: the same ML-DSA key used as a machine key and, re-encoded, as
+/// an identity key. A machine signature must not verify through the
+/// identity view, whatever context the verifier names.
+#[test]
+fn machine_signature_does_not_verify_as_identity() {
+    let kp = machine_keypair(&fixed_neural_key(), 0);
+    let pk = kp.public_key();
+    let identity_view = IdentityVerifyingKey::from_bytes(
+        &[&[SignatureAlgorithm::MlDsa87.id()][..], &pk.ml_dsa_bytes()].concat(),
+    )
+    .unwrap();
+    let sig = kp.sign(&machine_ctx("login"), b"msg").unwrap();
+    assert!(pk.verify(&machine_ctx("login"), b"msg", &sig).is_ok());
+    assert!(matches!(
+        identity_view.verify(&machine_ctx("login"), b"msg", &sig),
+        Err(CryptoError::InvalidSigningContext(_))
+    ));
+    assert!(matches!(
+        identity_view.verify(&identity_ctx("login"), b"msg", &sig),
+        Err(CryptoError::SignatureVerifyFailed)
+    ));
+    assert!(identity_view.verify_legacy(b"msg", &sig).is_err());
+}
+
+#[test]
+fn keys_refuse_contexts_of_the_other_role() {
+    let sk = identity_key();
+    assert!(matches!(
+        sk.sign(&machine_ctx("login"), b"msg"),
+        Err(CryptoError::InvalidSigningContext(_))
+    ));
+    let kp = machine_keypair(&fixed_neural_key(), 0);
+    assert!(matches!(
+        kp.sign(&identity_ctx("login"), b"msg"),
+        Err(CryptoError::InvalidSigningContext(_))
+    ));
+}
+
+#[test]
+fn signing_needs_the_sign_capability() {
+    let nk = fixed_neural_key();
+    let ctx = machine_ctx("login");
+    let caps = MachineKeyCapabilities::FULL_DEVICE - MachineKeyCapabilities::SIGN;
+    let kp = zid::derive_machine_keypair(&nk, IDENTITY, MACHINE, 0, caps).unwrap();
+    assert!(matches!(
+        kp.sign(&ctx, b"msg"),
+        Err(CryptoError::CapabilityDenied { capability: "SIGN" })
+    ));
+}
+
+#[test]
+fn context_construction_is_validated() {
+    let ctx = SigningContext::new(SigningRole::Machine, "sector-append").unwrap();
+    assert_eq!(ctx.as_bytes(), b"zid:v3:machine:sector-append");
+    assert_eq!(ctx.role(), SigningRole::Machine);
+    assert_eq!(ctx.purpose(), "sector-append");
+    for bad in ["", "Upper", "with space", "slash/", "\u{e9}"] {
+        assert!(matches!(
+            SigningContext::identity(bad),
+            Err(CryptoError::InvalidSigningContext(_))
+        ));
+    }
+    let too_long = "a".repeat(zid::MAX_SIGNING_CONTEXT_LEN);
+    assert!(SigningContext::identity(&too_long).is_err());
 }
 
 #[test]
 fn signature_decoding_is_strict() {
-    let bytes = identity_key().sign(b"msg").unwrap().to_bytes();
+    let bytes = identity_key()
+        .sign(&identity_ctx("login"), b"msg")
+        .unwrap()
+        .to_bytes();
     assert_eq!(bytes[0], SignatureAlgorithm::MlDsa87.id());
 
     let mut wrong_tag = bytes.clone();

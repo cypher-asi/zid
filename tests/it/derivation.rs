@@ -85,12 +85,12 @@ fn different_neural_keys_give_different_keys() {
 fn testkit_matches_neural_key_derivation() {
     let nk = fixed_neural_key();
     let seed = *nk.as_bytes();
-    let via_seed = derive_identity_signing_key_from_seed(seed, IDENTITY).unwrap();
+    let via_seed = derive_identity_signing_key_from_seed(&seed, IDENTITY).unwrap();
     let via_nk = zid::derive_identity_signing_key(&nk, IDENTITY).unwrap();
     assert_eq!(via_seed.verifying_key(), via_nk.verifying_key());
 
     let caps = MachineKeyCapabilities::FULL_DEVICE;
-    let m_seed = derive_machine_keypair_from_seed(seed, IDENTITY, MACHINE, 2, caps).unwrap();
+    let m_seed = derive_machine_keypair_from_seed(&seed, IDENTITY, MACHINE, 2, caps).unwrap();
     let m_nk = zid::derive_machine_keypair(&nk, IDENTITY, MACHINE, 2, caps).unwrap();
     assert_eq!(m_seed.public_key(), m_nk.public_key());
 }

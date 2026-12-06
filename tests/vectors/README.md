@@ -15,6 +15,13 @@ per line. Whitespace is ignored.
 | `encap_bundle.hex` | 1569 | Tagged ML-KEM-1024 ciphertext to the machine key |
 | `identity_signature.hex` | 4628 | Tagged signature by the identity key |
 | `machine_signature.hex` | 4628 | Tagged signature by the machine key |
+| `identity_signature_ctx.hex` | 4628 | Tagged signature by the identity key under `zid:v3:identity:known-answer` (added in 0.5.0) |
+| `machine_signature_ctx.hex` | 4628 | Tagged signature by the machine key under `zid:v3:machine:known-answer` (added in 0.5.0) |
+
+The two `_ctx` files were added for zid 0.5.0, which signs only under a
+signing context; they were recorded once from the 0.5.0 code with the same
+inputs. The 0.4.0 signatures (empty context) are kept unchanged and must
+keep verifying through `verify_legacy`. No earlier file was regenerated.
 
 The keys and the encapsulation bundle are deterministic and can be
 reproduced from the inputs. The signatures are hedged (randomized), so they

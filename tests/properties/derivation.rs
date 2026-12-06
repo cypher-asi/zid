@@ -21,7 +21,7 @@ struct MachineInputs {
 
 impl MachineInputs {
     fn public_key(self) -> Result<MachinePublicKey, TestCaseError> {
-        let nk = NeuralKey::from_bytes(self.root);
+        let nk = NeuralKey::from_bytes(&self.root);
         let pair = derive_machine_keypair(
             &nk,
             IdentityId::new(self.identity),
@@ -46,7 +46,7 @@ fn machine_inputs() -> impl Strategy<Value = MachineInputs> {
 }
 
 fn identity_did(root: [u8; 32], identity: [u8; 16]) -> Result<String, TestCaseError> {
-    let nk = NeuralKey::from_bytes(root);
+    let nk = NeuralKey::from_bytes(&root);
     let key = derive_identity_signing_key(&nk, IdentityId::new(identity)).map_err(fail)?;
     Ok(key.did())
 }
@@ -71,10 +71,10 @@ proptest! {
         identity in id_bytes(),
     ) {
         let id = IdentityId::new(identity);
-        let nk = NeuralKey::from_bytes(root);
+        let nk = NeuralKey::from_bytes(&root);
         let first = derive_identity_signing_key(&nk, id).map_err(fail)?.verifying_key();
         let second = derive_identity_signing_key(&nk, id).map_err(fail)?.verifying_key();
-        let testkit = derive_identity_signing_key_from_seed(root, id)
+        let testkit = derive_identity_signing_key_from_seed(&root, id)
             .map_err(fail)?
             .verifying_key();
         prop_assert_eq!(&first, &second);
@@ -102,7 +102,7 @@ proptest! {
         inputs in machine_inputs(),
         caps in capabilities(),
     ) {
-        let nk = NeuralKey::from_bytes(inputs.root);
+        let nk = NeuralKey::from_bytes(&inputs.root);
         let identity = IdentityId::new(inputs.identity);
         let machine = MachineId::new(inputs.machine);
         let first = derive_machine_keypair(&nk, identity, machine, inputs.epoch, caps)
@@ -112,7 +112,7 @@ proptest! {
             .map_err(fail)?
             .public_key();
         let testkit =
-            derive_machine_keypair_from_seed(inputs.root, identity, machine, inputs.epoch, caps)
+            derive_machine_keypair_from_seed(&inputs.root, identity, machine, inputs.epoch, caps)
                 .map_err(fail)?
                 .public_key();
         prop_assert_eq!(&first, &second);
@@ -188,7 +188,7 @@ proptest! {
         inputs in machine_inputs(),
         (caps_a, caps_b) in distinct_pair(capabilities()),
     ) {
-        let nk = NeuralKey::from_bytes(inputs.root);
+        let nk = NeuralKey::from_bytes(&inputs.root);
         let identity = IdentityId::new(inputs.identity);
         let machine = MachineId::new(inputs.machine);
         let pair_a = derive_machine_keypair(&nk, identity, machine, inputs.epoch, caps_a)

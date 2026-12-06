@@ -23,6 +23,19 @@
 //!   hedged and splitting is random), so only their verification and
 //!   recombination are pinned, not how to reproduce them.
 //!
+//! Added for zid 0.5.0 (signing contexts and the shared-secret KDF, review
+//! proposals 13 and 14), recorded once in the same way from the 0.5.0 code
+//! with the same inputs; no earlier value was changed:
+//!
+//! - Signatures under the contexts `zid:v3:identity:known-answer` and
+//!   `zid:v3:machine:known-answer`, over the same two messages
+//!   (`tests/vectors/*_signature_ctx.hex`). The 0.4.0 signatures, made with
+//!   an empty context, are kept and must keep verifying through
+//!   `verify_legacy`.
+//! - `SharedSecret::derive_key::<32>` with purpose `known-answer` for the
+//!   fixed ciphertext, also recomputed independently from the documented
+//!   info layout.
+//!
 //! A mismatch here is a compatibility break: existing keys, DIDs, stored
 //! signatures or ciphertexts would no longer match. Fix the code, or add a
 //! new derivation version on purpose and keep the old one. Never just
@@ -36,8 +49,10 @@ use zid::IdentityId;
 use zid::{
     CryptoError, EncapBundle, Fingerprint, IdentitySigningKey, IdentityVerifyingKey, KemAlgorithm,
     MachineId, MachineKeyCapabilities, MachineKeyPair, MachinePublicKey, NeuralKey, Signature,
-    SignatureAlgorithm, DID_PREFIX, MACHINE_PUBLIC_KEY_VERSION, ML_DSA_87_SIGNATURE_LEN,
-    ML_DSA_87_VERIFYING_KEY_LEN, ML_KEM_1024_CIPHERTEXT_LEN, ML_KEM_1024_ENCAPSULATION_KEY_LEN,
+    SignatureAlgorithm, SigningContext, DID_PREFIX, KEM_DERIVE_KEY_LABEL,
+    MACHINE_PUBLIC_KEY_VERSION, MAX_DERIVED_KEY_LEN, MAX_SIGNING_CONTEXT_LEN, MIN_DERIVED_KEY_LEN,
+    ML_DSA_87_SIGNATURE_LEN, ML_DSA_87_VERIFYING_KEY_LEN, ML_KEM_1024_CIPHERTEXT_LEN,
+    ML_KEM_1024_ENCAPSULATION_KEY_LEN, SIGNING_CONTEXT_PREFIX,
 };
 
 // ---------------------------------------------------------------------------
@@ -51,6 +66,10 @@ const EPOCH: u64 = 0x0102_0304_0506_0708;
 const KEM_MESSAGE: [u8; 32] = *b"zid known-answer kem message 32b";
 const IDENTITY_MESSAGE: &[u8] = b"zid known-answer identity signature";
 const MACHINE_MESSAGE: &[u8] = b"zid known-answer machine signature";
+/// Purpose of the 0.5.0 context signatures and of the derived key.
+const KNOWN_ANSWER_PURPOSE: &str = "known-answer";
+const IDENTITY_CONTEXT: &[u8] = b"zid:v3:identity:known-answer";
+const MACHINE_CONTEXT: &[u8] = b"zid:v3:machine:known-answer";
 
 fn capabilities() -> MachineKeyCapabilities {
     MachineKeyCapabilities::SERVICE_MACHINE | MachineKeyCapabilities::ENCRYPT
@@ -79,11 +98,17 @@ const SHARED_SECRET_HEX: &str = "0d04eb19a4732a0c5e103e3217086834943ea22d997f485
 const REJECTION_SECRET_HEX: &str =
     "24aecdd8b8e26e7ff1519548e8f8c66e8173d1c724c19e7c5ea3550999def013";
 
+/// `derive_key::<32>("known-answer", machine public key, fixed bundle)` of
+/// the fixed shared secret (0.5.0).
+const DERIVED_KEY_HEX: &str = "b43a527f8e7be0dfd367bd6f0a6868ed2e1f123fd718a3d23ed489efd18d0566";
+
 const IDENTITY_VERIFYING_KEY: &str = include_str!("vectors/identity_verifying_key.hex");
 const MACHINE_PUBLIC_KEY: &str = include_str!("vectors/machine_public_key.hex");
 const ENCAP_BUNDLE: &str = include_str!("vectors/encap_bundle.hex");
 const IDENTITY_SIGNATURE: &str = include_str!("vectors/identity_signature.hex");
 const MACHINE_SIGNATURE: &str = include_str!("vectors/machine_signature.hex");
+const IDENTITY_SIGNATURE_CTX: &str = include_str!("vectors/identity_signature_ctx.hex");
+const MACHINE_SIGNATURE_CTX: &str = include_str!("vectors/machine_signature_ctx.hex");
 
 /// Byte offsets of the [`MachinePublicKey`] fields.
 const MPK_DSA: core::ops::Range<usize> = 1..2593;
@@ -118,7 +143,24 @@ fn unhex32(text: &str) -> [u8; 32] {
 }
 
 fn neural_key() -> NeuralKey {
-    NeuralKey::from_bytes(unhex32(NEURAL_KEY_HEX))
+    NeuralKey::from_bytes(&unhex32(NEURAL_KEY_HEX))
+}
+
+fn identity_ctx(purpose: &str) -> SigningContext {
+    SigningContext::identity(purpose).unwrap()
+}
+
+fn machine_ctx(purpose: &str) -> SigningContext {
+    SigningContext::machine(purpose).unwrap()
+}
+
+/// Verify a tagged signature against a tagged or versioned key's ML-DSA-87
+/// bytes with ml-dsa directly, under the FIPS 204 context `ctx`.
+fn ml_dsa_verifies(vk: &[u8], ctx: &[u8], msg: &[u8], tagged_sig: &[u8]) -> bool {
+    let enc = ml_dsa::EncodedVerifyingKey::<ml_dsa::MlDsa87>::try_from(vk).unwrap();
+    let vk = ml_dsa::VerifyingKey::<ml_dsa::MlDsa87>::decode(&enc);
+    let sig = ml_dsa::Signature::<ml_dsa::MlDsa87>::try_from(&tagged_sig[1..]).unwrap();
+    vk.verify_with_context(msg, ctx, &sig)
 }
 
 fn identity_key() -> IdentitySigningKey {
@@ -235,7 +277,7 @@ fn identity_verifying_key_bytes() {
     assert_eq!(IdentityVerifyingKey::from_bytes(&expected).unwrap(), vk);
 
     let via_testkit =
-        derive_identity_signing_key_from_seed(unhex32(NEURAL_KEY_HEX), IDENTITY).unwrap();
+        derive_identity_signing_key_from_seed(&unhex32(NEURAL_KEY_HEX), IDENTITY).unwrap();
     assert_eq!(via_testkit.verifying_key().to_bytes(), expected);
 }
 
@@ -277,7 +319,7 @@ fn machine_public_key_bytes() {
     assert_eq!(pk.to_bytes(), expected);
 
     let via_testkit = derive_machine_keypair_from_seed(
-        unhex32(NEURAL_KEY_HEX),
+        &unhex32(NEURAL_KEY_HEX),
         IDENTITY,
         MACHINE,
         EPOCH,
@@ -312,13 +354,16 @@ fn machine_fingerprint_and_did() {
     let pk = machine_keypair().public_key();
     let fingerprint = unhex32(MACHINE_FINGERPRINT_HEX);
     assert_eq!(pk.fingerprint().as_bytes(), &fingerprint);
-    assert_eq!(pk.signing_key().fingerprint().as_bytes(), &fingerprint);
     assert_eq!(pk.did(), MACHINE_DID);
 
     let bytes = unhex(MACHINE_PUBLIC_KEY);
     assert_eq!(independent_fingerprint(&bytes[MPK_DSA]), fingerprint);
     assert_eq!(independent_did(&fingerprint), MACHINE_DID);
-    assert!(pk.signing_key().matches_did(MACHINE_DID).is_ok());
+    // The same ML-DSA key, tagged as an identity key, has the same v2 DID.
+    let as_identity =
+        IdentityVerifyingKey::from_bytes(&[&[0x01][..], &bytes[MPK_DSA]].concat()).unwrap();
+    assert_eq!(as_identity.fingerprint().as_bytes(), &fingerprint);
+    assert!(as_identity.matches_did(MACHINE_DID).is_ok());
 
     // The fingerprint covers only the ML-DSA key, not caps or epoch.
     let other_caps = zid::derive_machine_keypair(
@@ -375,7 +420,7 @@ fn decapsulates_the_fixed_ciphertext() {
     assert_eq!(bundle.to_bytes(), bytes);
 
     let secret = machine_keypair().decapsulate(&bundle).unwrap();
-    assert_eq!(secret.as_bytes(), &unhex32(SHARED_SECRET_HEX));
+    assert_eq!(secret.expose_raw(), &unhex32(SHARED_SECRET_HEX));
 }
 
 #[test]
@@ -396,7 +441,7 @@ fn tampered_ciphertext_gives_the_pinned_rejection_secret() {
     bytes[1] ^= 0x01;
     let bundle = EncapBundle::from_bytes(&bytes).unwrap();
     let secret = machine_keypair().decapsulate(&bundle).unwrap();
-    assert_eq!(secret.as_bytes(), &unhex32(REJECTION_SECRET_HEX));
+    assert_eq!(secret.expose_raw(), &unhex32(REJECTION_SECRET_HEX));
 }
 
 #[test]
@@ -406,8 +451,42 @@ fn other_key_does_not_recover_the_fixed_secret() {
         zid::derive_machine_keypair(&neural_key(), IDENTITY, MACHINE, EPOCH + 1, capabilities())
             .unwrap();
     let secret = other.decapsulate(&bundle).unwrap();
-    assert_ne!(secret.as_bytes(), &unhex32(SHARED_SECRET_HEX));
-    assert_ne!(secret.as_bytes(), &unhex32(REJECTION_SECRET_HEX));
+    assert_ne!(secret.expose_raw(), &unhex32(SHARED_SECRET_HEX));
+    assert_ne!(secret.expose_raw(), &unhex32(REJECTION_SECRET_HEX));
+}
+
+#[test]
+fn derived_key_of_the_fixed_secret() {
+    let bundle = EncapBundle::from_bytes(&unhex(ENCAP_BUNDLE)).unwrap();
+    let pk = MachinePublicKey::from_bytes(&unhex(MACHINE_PUBLIC_KEY)).unwrap();
+    let secret = machine_keypair().decapsulate(&bundle).unwrap();
+    let key = secret
+        .derive_key::<32>(KNOWN_ANSWER_PURPOSE, &pk, &bundle)
+        .unwrap();
+    assert_eq!(*key, unhex32(DERIVED_KEY_HEX));
+}
+
+/// The derived key from the documented construction: HKDF-SHA-512, no
+/// salt, IKM the shared secret, info of u32 big-endian length-prefixed
+/// fields (label, purpose, recipient keys, bundle) and then the output
+/// length as u32 big-endian.
+#[test]
+fn derived_key_matches_the_documented_construction() {
+    fn lp(bytes: &[u8]) -> Vec<u8> {
+        [&(bytes.len() as u32).to_be_bytes()[..], bytes].concat()
+    }
+    let pk = unhex(MACHINE_PUBLIC_KEY);
+    let recipient = [&[0x01][..], &pk[MPK_DSA], &[0x01][..], &pk[MPK_KEM]].concat();
+    let info = [
+        lp(b"zid:v3:kem-derive-key"),
+        lp(b"known-answer"),
+        lp(&recipient),
+        lp(&unhex(ENCAP_BUNDLE)),
+        32u32.to_be_bytes().to_vec(),
+    ]
+    .concat();
+    let key: [u8; 32] = hkdf_sha512(&unhex32(SHARED_SECRET_HEX), &[&info]);
+    assert_eq!(key, unhex32(DERIVED_KEY_HEX));
 }
 
 // ---------------------------------------------------------------------------
@@ -424,16 +503,27 @@ fn stored_identity_signature_verifies() {
     assert_eq!(sig.as_bytes(), &bytes[1..]);
     assert_eq!(sig.to_bytes(), bytes);
 
-    let vk = IdentityVerifyingKey::from_bytes(&unhex(IDENTITY_VERIFYING_KEY)).unwrap();
-    assert!(vk.verify(IDENTITY_MESSAGE, &sig).is_ok());
+    // A 0.4.0 signature: empty context, so it verifies only as legacy.
+    let vk_bytes = unhex(IDENTITY_VERIFYING_KEY);
+    let vk = IdentityVerifyingKey::from_bytes(&vk_bytes).unwrap();
+    assert!(vk.verify_legacy(IDENTITY_MESSAGE, &sig).is_ok());
     assert!(identity_key()
         .verifying_key()
-        .verify(IDENTITY_MESSAGE, &sig)
+        .verify_legacy(IDENTITY_MESSAGE, &sig)
         .is_ok());
-    assert!(vk.verify(MACHINE_MESSAGE, &sig).is_err());
+    assert!(ml_dsa_verifies(
+        &vk_bytes[1..],
+        &[],
+        IDENTITY_MESSAGE,
+        &bytes
+    ));
+    assert!(vk.verify_legacy(MACHINE_MESSAGE, &sig).is_err());
+    assert!(vk
+        .verify(&identity_ctx(KNOWN_ANSWER_PURPOSE), IDENTITY_MESSAGE, &sig)
+        .is_err());
     assert!(machine_keypair()
         .public_key()
-        .verify(IDENTITY_MESSAGE, &sig)
+        .verify_legacy(IDENTITY_MESSAGE, &sig)
         .is_err());
 }
 
@@ -443,14 +533,109 @@ fn stored_machine_signature_verifies() {
     let sig = Signature::from_bytes(&bytes).unwrap();
     assert_eq!(sig.to_bytes(), bytes);
 
-    let pk = MachinePublicKey::from_bytes(&unhex(MACHINE_PUBLIC_KEY)).unwrap();
-    assert!(pk.verify(MACHINE_MESSAGE, &sig).is_ok());
-    assert!(pk.signing_key().verify(MACHINE_MESSAGE, &sig).is_ok());
-    assert!(pk.verify(IDENTITY_MESSAGE, &sig).is_err());
+    // A 0.4.0 signature: empty context, so it verifies only as legacy.
+    let pk_bytes = unhex(MACHINE_PUBLIC_KEY);
+    let pk = MachinePublicKey::from_bytes(&pk_bytes).unwrap();
+    assert!(pk.verify_legacy(MACHINE_MESSAGE, &sig).is_ok());
+    assert!(ml_dsa_verifies(
+        &pk_bytes[MPK_DSA],
+        &[],
+        MACHINE_MESSAGE,
+        &bytes
+    ));
+    assert!(pk.verify_legacy(IDENTITY_MESSAGE, &sig).is_err());
+    assert!(pk
+        .verify(&machine_ctx(KNOWN_ANSWER_PURPOSE), MACHINE_MESSAGE, &sig)
+        .is_err());
     assert!(identity_key()
         .verifying_key()
-        .verify(MACHINE_MESSAGE, &sig)
+        .verify_legacy(MACHINE_MESSAGE, &sig)
         .is_err());
+}
+
+#[test]
+fn stored_identity_context_signature_verifies() {
+    let bytes = unhex(IDENTITY_SIGNATURE_CTX);
+    assert_eq!(bytes.len(), 1 + ML_DSA_87_SIGNATURE_LEN);
+    assert_eq!(bytes[0], 0x01);
+    let sig = Signature::from_bytes(&bytes).unwrap();
+    assert_eq!(sig.to_bytes(), bytes);
+
+    let ctx = identity_ctx(KNOWN_ANSWER_PURPOSE);
+    assert_eq!(ctx.as_bytes(), IDENTITY_CONTEXT);
+    let vk_bytes = unhex(IDENTITY_VERIFYING_KEY);
+    let vk = IdentityVerifyingKey::from_bytes(&vk_bytes).unwrap();
+    assert!(vk.verify(&ctx, IDENTITY_MESSAGE, &sig).is_ok());
+    assert!(ml_dsa_verifies(
+        &vk_bytes[1..],
+        IDENTITY_CONTEXT,
+        IDENTITY_MESSAGE,
+        &bytes
+    ));
+
+    assert!(!ml_dsa_verifies(
+        &vk_bytes[1..],
+        &[],
+        IDENTITY_MESSAGE,
+        &bytes
+    ));
+    assert!(vk.verify_legacy(IDENTITY_MESSAGE, &sig).is_err());
+    assert!(vk
+        .verify(&identity_ctx("other"), IDENTITY_MESSAGE, &sig)
+        .is_err());
+    assert!(vk.verify(&ctx, MACHINE_MESSAGE, &sig).is_err());
+    assert!(matches!(
+        vk.verify(&machine_ctx(KNOWN_ANSWER_PURPOSE), IDENTITY_MESSAGE, &sig),
+        Err(CryptoError::InvalidSigningContext(_))
+    ));
+}
+
+#[test]
+fn stored_machine_context_signature_verifies() {
+    let bytes = unhex(MACHINE_SIGNATURE_CTX);
+    assert_eq!(bytes.len(), 1 + ML_DSA_87_SIGNATURE_LEN);
+    let sig = Signature::from_bytes(&bytes).unwrap();
+    assert_eq!(sig.to_bytes(), bytes);
+
+    let ctx = machine_ctx(KNOWN_ANSWER_PURPOSE);
+    assert_eq!(ctx.as_bytes(), MACHINE_CONTEXT);
+    let pk_bytes = unhex(MACHINE_PUBLIC_KEY);
+    let pk = MachinePublicKey::from_bytes(&pk_bytes).unwrap();
+    assert!(pk.verify(&ctx, MACHINE_MESSAGE, &sig).is_ok());
+    assert!(ml_dsa_verifies(
+        &pk_bytes[MPK_DSA],
+        MACHINE_CONTEXT,
+        MACHINE_MESSAGE,
+        &bytes
+    ));
+
+    assert!(!ml_dsa_verifies(
+        &pk_bytes[MPK_DSA],
+        &[],
+        MACHINE_MESSAGE,
+        &bytes
+    ));
+    assert!(!ml_dsa_verifies(
+        &pk_bytes[MPK_DSA],
+        IDENTITY_CONTEXT,
+        MACHINE_MESSAGE,
+        &bytes
+    ));
+    assert!(pk.verify_legacy(MACHINE_MESSAGE, &sig).is_err());
+    assert!(pk
+        .verify(&machine_ctx("other"), MACHINE_MESSAGE, &sig)
+        .is_err());
+
+    // The same ML-DSA key taken as an identity key does not accept it.
+    let as_identity =
+        IdentityVerifyingKey::from_bytes(&[&[0x01][..], &pk_bytes[MPK_DSA]].concat()).unwrap();
+    assert!(as_identity
+        .verify(&identity_ctx(KNOWN_ANSWER_PURPOSE), MACHINE_MESSAGE, &sig)
+        .is_err());
+    assert!(matches!(
+        as_identity.verify(&ctx, MACHINE_MESSAGE, &sig),
+        Err(CryptoError::InvalidSigningContext(_))
+    ));
 }
 
 #[test]
@@ -461,7 +646,7 @@ fn stored_signature_with_a_flipped_bit_fails() {
         bytes[pos] ^= 0x01;
         if let Ok(sig) = Signature::from_bytes(&bytes) {
             assert!(
-                vk.verify(IDENTITY_MESSAGE, &sig).is_err(),
+                vk.verify_legacy(IDENTITY_MESSAGE, &sig).is_err(),
                 "flip at {pos} verified"
             );
         }
@@ -471,9 +656,13 @@ fn stored_signature_with_a_flipped_bit_fails() {
 #[test]
 fn signing_is_hedged_but_verifies() {
     let sk = identity_key();
-    let fresh = sk.sign(IDENTITY_MESSAGE).unwrap();
-    assert_ne!(fresh.to_bytes(), unhex(IDENTITY_SIGNATURE));
-    assert!(sk.verifying_key().verify(IDENTITY_MESSAGE, &fresh).is_ok());
+    let ctx = identity_ctx(KNOWN_ANSWER_PURPOSE);
+    let fresh = sk.sign(&ctx, IDENTITY_MESSAGE).unwrap();
+    assert_ne!(fresh.to_bytes(), unhex(IDENTITY_SIGNATURE_CTX));
+    assert!(sk
+        .verifying_key()
+        .verify(&ctx, IDENTITY_MESSAGE, &fresh)
+        .is_ok());
 }
 
 // ---------------------------------------------------------------------------
@@ -531,8 +720,9 @@ mod shamir {
         .unwrap();
         assert_eq!(kp.public_key().to_bytes(), unhex(MACHINE_PUBLIC_KEY));
 
-        let sig = zid::sign_with_shares(&all[..2], IDENTITY, b"m").unwrap();
-        assert!(info.verifying_key.verify(b"m", &sig).is_ok());
+        let ctx = identity_ctx(KNOWN_ANSWER_PURPOSE);
+        let sig = zid::sign_with_shares(&all[..2], IDENTITY, &ctx, b"m").unwrap();
+        assert!(info.verifying_key.verify(&ctx, b"m", &sig).is_ok());
     }
 }
 
@@ -546,6 +736,10 @@ fn wire_constants() {
     assert_eq!(KemAlgorithm::MlKem1024.id(), 1);
     assert_eq!(MACHINE_PUBLIC_KEY_VERSION, 1);
     assert_eq!(DID_PREFIX, "did:zid:");
+    assert_eq!(SIGNING_CONTEXT_PREFIX, "zid:v3:");
+    assert_eq!(MAX_SIGNING_CONTEXT_LEN, 255);
+    assert_eq!(KEM_DERIVE_KEY_LABEL, "zid:v3:kem-derive-key");
+    assert_eq!((MIN_DERIVED_KEY_LEN, MAX_DERIVED_KEY_LEN), (16, 64));
 
     assert_eq!(ML_DSA_87_SIGNATURE_LEN, 4627);
     assert_eq!(ML_DSA_87_VERIFYING_KEY_LEN, 2592);

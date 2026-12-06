@@ -1,6 +1,8 @@
 //! Tagged ML-DSA-87 signatures and the signing / verification helpers.
 //!
-//! Wire layout of a [`Signature`]: `alg_id (1) || signature (4627)`.
+//! Wire layout of a [`Signature`]: `alg_id (1) || signature (4627)`. The
+//! layout does not say which signing context was used: the verifier names
+//! the context it expects (see [`SigningContext`](crate::SigningContext)).
 
 use ml_dsa::MlDsa87;
 
@@ -15,7 +17,8 @@ pub const ML_DSA_87_VERIFYING_KEY_LEN: usize = 2_592;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum SignatureAlgorithm {
-    /// ML-DSA-87 (FIPS 204), hedged signing, empty context.
+    /// ML-DSA-87 (FIPS 204): pure (no pre-hash), hedged, with a signing
+    /// context.
     MlDsa87 = 1,
 }
 
@@ -129,25 +132,50 @@ fn decode_ml_dsa87(bytes: &[u8]) -> Option<ml_dsa::Signature<MlDsa87>> {
     ml_dsa::Signature::<MlDsa87>::try_from(bytes).ok()
 }
 
-/// Hedged (randomized) ML-DSA-87 signing with OS randomness and an empty context.
+/// Hedged (randomized) ML-DSA-87 signing with OS randomness.
+///
+/// `ctx` is the FIPS 204 context string: an encoded
+/// [`SigningContext`](crate::SigningContext) for every new signature.
 pub(crate) fn sign_ml_dsa87(
     key: &ml_dsa::SigningKey<MlDsa87>,
+    ctx: &[u8],
     msg: &[u8],
 ) -> Result<Signature, CryptoError> {
-    let mut rng = getrandom::SysRng;
-    let sig = key
-        .expanded_key()
-        .sign_randomized(msg, &[], &mut rng)
-        .map_err(|_| CryptoError::SigningFailed)?;
+    let sig = hedged_sign(key, ctx, msg)?;
     Ok(Signature {
         alg: SignatureAlgorithm::MlDsa87,
         bytes: sig.encode().to_vec(),
     })
 }
 
-/// Verify an ML-DSA-87 signature (empty context).
+/// Pure ML-DSA-87 `ML-DSA.Sign` (FIPS 204 Algorithm 2), hedged, with a
+/// context string.
+///
+/// Why the hidden API: `ml-dsa` 0.1.2 offers hedged signing with a context
+/// only on `ExpandedSigningKey::sign_randomized`, reached through
+/// `SigningKey::expanded_key()`, which is `#[doc(hidden)]`. The public
+/// `SigningKey` signers are deterministic or fix an empty context. A hidden
+/// function can change in a patch release, so `ml-dsa` is pinned exactly
+/// and `ctx_is_passed_as_fips204_context` below checks this path against
+/// the public verifier. What must hold: `ctx` is at most 255 bytes (checked
+/// by `ml-dsa` too) and the RNG is the OS generator, so `rnd` is fresh for
+/// every signature. Pure ML-DSA, not HashML-DSA: the message is not
+/// pre-hashed. See review finding code L7 and proposal 17.
+fn hedged_sign(
+    key: &ml_dsa::SigningKey<MlDsa87>,
+    ctx: &[u8],
+    msg: &[u8],
+) -> Result<ml_dsa::Signature<MlDsa87>, CryptoError> {
+    let mut rng = getrandom::SysRng;
+    key.expanded_key()
+        .sign_randomized(msg, ctx, &mut rng)
+        .map_err(|_| CryptoError::SigningFailed)
+}
+
+/// Verify an ML-DSA-87 signature under the FIPS 204 context `ctx`.
 pub(crate) fn verify_ml_dsa87(
     key: &ml_dsa::VerifyingKey<MlDsa87>,
+    ctx: &[u8],
     msg: &[u8],
     sig: &Signature,
 ) -> Result<(), CryptoError> {
@@ -155,7 +183,7 @@ pub(crate) fn verify_ml_dsa87(
         return Err(CryptoError::SignatureVerifyFailed);
     }
     let decoded = decode_ml_dsa87(&sig.bytes).ok_or(CryptoError::SignatureVerifyFailed)?;
-    if key.verify_with_context(msg, &[], &decoded) {
+    if key.verify_with_context(msg, ctx, &decoded) {
         Ok(())
     } else {
         Err(CryptoError::SignatureVerifyFailed)
@@ -220,6 +248,34 @@ mod tests {
         assert!(matches!(
             Signature::from_bytes(&buf),
             Err(CryptoError::UnknownAlgorithm { id: 7, .. })
+        ));
+    }
+
+    /// The hidden signing path (proposal 17) must put `ctx` where FIPS 204
+    /// puts the context: ml-dsa's public verifier accepts the signature
+    /// with the same bytes and rejects it with an empty or other context.
+    #[test]
+    fn ctx_is_passed_as_fips204_context() {
+        let key = crate::keys::identity::ml_dsa87_from_seed(&[9u8; 32]);
+        let vk: &ml_dsa::VerifyingKey<MlDsa87> = key.as_ref();
+        let ctx = b"zid:v3:identity:test";
+        let sig = hedged_sign(&key, ctx, b"msg").unwrap();
+        assert!(vk.verify_with_context(b"msg", ctx, &sig));
+        assert!(!vk.verify_with_context(b"msg", &[], &sig));
+        assert!(!vk.verify_with_context(b"msg", b"zid:v3:machine:test", &sig));
+        assert!(!vk.verify_with_context(b"other", ctx, &sig));
+
+        let empty = hedged_sign(&key, &[], b"msg").unwrap();
+        assert!(vk.verify_with_context(b"msg", &[], &empty));
+        assert!(!vk.verify_with_context(b"msg", ctx, &empty));
+    }
+
+    #[test]
+    fn context_over_255_bytes_is_refused() {
+        let key = crate::keys::identity::ml_dsa87_from_seed(&[9u8; 32]);
+        assert!(matches!(
+            hedged_sign(&key, &[b'a'; 256], b"msg"),
+            Err(CryptoError::SigningFailed)
         ));
     }
 }

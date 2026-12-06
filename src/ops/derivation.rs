@@ -61,7 +61,7 @@ pub(crate) fn derive_machine_keypair(
         machine_seed.as_ref(),
         &build_info(LABEL_MACHINE_KEM, &[mid]),
     )?;
-    Ok(MachineKeyPair::from_seeds(
+    Ok(MachineKeyPair::from_derived_seeds(
         &sign_seed,
         &kem_seed,
         capabilities,
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn identity_derivation_is_deterministic_and_id_bound() {
-        let nk = NeuralKey::from_bytes([0xAB; 32]);
+        let nk = NeuralKey::from_bytes(&[0xAB; 32]);
         let id_a = IdentityId::new([1; 16]);
         let id_b = IdentityId::new([2; 16]);
         let k1 = derive_identity_signing_key(&nk, id_a).unwrap();

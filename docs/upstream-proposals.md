@@ -7,9 +7,11 @@ from 7 on come from the post-quantum security review (see
 names the finding behind each). They are written against the-grid commit
 `ce78353`, where `crates/zid` last changed in `42336fa`.
 
-`src/` and `tests/it/` here are copies of the grid's, so none of this is
-patched in this repo. Each change lands in the-grid first and arrives here
-with the next re-sync.
+`src/` and `tests/it/` here were copies of the grid's in 0.4.0, so these
+were written as changes for the-grid to make first. **Since then the user
+decided that zid diverges from the-grid for now:** the proposals are
+implemented in this repo for 0.5.0, and each one says so in a **Status**
+line when it lands. They remain valid proposals for the grid's copy.
 
 Numbers are stable: a proposal keeps its number, and new ones are appended.
 
@@ -110,6 +112,8 @@ the crate is being bumped to 0.4.0 anyway (adding it is itself breaking
 once, then never again). Grid code that matches on it exhaustively needs a
 `_ =>` arm.
 
+**Status.** Done in zid 0.5.0.
+
 ## 4. Rename `MachinePublicKey::signing_key()`
 
 **Problem.** `MachinePublicKey::signing_key()` returns an
@@ -125,6 +129,10 @@ body, mark `signing_key()` as
 `#[deprecated(note = "use verifying_key()")]`, and remove it in the next
 breaking release. Update the callers in `src/keys/machine.rs` and
 `tests/it/` (and this repo's `tests/known_answers.rs` on the next sync).
+
+**Status.** In zid 0.5.0 `signing_key()` was removed outright, with no
+replacement, as part of proposal 13 (the user's decision), so there is
+nothing left to rename here.
 
 ## 5. Compile the README example
 
@@ -629,6 +637,14 @@ proposal 11 land; it fails against 0.4.0.
 signature made with a context does not verify in 0.4.0, and the reverse.
 API: yes, `sign` and `verify` gain a parameter.
 
+**Status.** Done in zid 0.5.0 for signatures: `SigningContext` and
+`SigningRole`, a context on `sign`, `verify` and `sign_with_shares`,
+`verify_legacy` for 0.4.0 signatures, and a role check in each key (a
+machine context on an identity key, or the reverse, is
+`InvalidSigningContext`). `MachinePublicKey::signing_key()` is removed with
+no replacement. The DID part waits for proposal 11, so
+`machine_did_differs_from_identity_did_of_same_key` stays ignored.
+
 ## 14. A KDF helper bound to recipient and purpose
 
 Review finding: code L2.
@@ -651,6 +667,14 @@ meant for this key, and that a sender who must be known signs the bundle
 (with a context, proposal 13).
 
 **Breaks.** DIDs: no. Wire: no. API: additive, plus one deprecation.
+
+**Status.** Done in zid 0.5.0, with one change to the suggestion: the
+recipient is named by its two public keys, each behind its algorithm id,
+not by its fingerprint, because today's fingerprint covers only the ML-DSA
+key (code H1) and proposal 11 changes it. The info string is a list of
+u32 big-endian length-prefixed fields: label `zid:v3:kem-derive-key`,
+purpose, recipient keys, tagged bundle, then the output length. Output
+lengths are 16 to 64 bytes.
 
 ## 15. Enforce capabilities
 
@@ -676,6 +700,8 @@ was handed.
 
 **Breaks.** DIDs: no. Wire: no. API: behaviour of `sign` and `decapsulate`
 for keys without the flag; `from_seeds` needs `testkit`.
+
+**Status.** Done in zid 0.5.0.
 
 ## 16. Smaller hardening: DID input length, entropy errors, secret copies
 
@@ -719,6 +745,13 @@ real build is not known; the changes remove the copies in the source.
 **Breaks.** DIDs: no. Wire: no. API: the parameter type of
 `NeuralKey::from_bytes` and the `testkit` functions.
 
+**Status.** Done in zid 0.5.0: the 44-character cap, fixed entropy
+messages (every check runs; `InsufficientEntropy` holds a `&'static str`),
+`&[u8; 32]` parameters and the in-place `SharedSecret`. Decided: keys
+recovered from shares are not entropy-checked, since refusing a properly
+generated key at recovery would lock its owner out. `ShamirShare::to_hex`
+is left to proposal 7.
+
 ## 17. Guard the hidden and hazmat calls
 
 Review findings: code L7 and dependency L2.
@@ -758,6 +791,12 @@ worse (a panic on a failing generator, or no context parameter):
    they exist.
 
 **Breaks.** DIDs: no. Wire: no. API: no.
+
+**Status.** Points 1 and 2 done in zid 0.5.0, with a unit test of the
+hidden signing path against `ml-dsa`'s public verifier. Point 3: both
+requests are written, ready to file, under code L7 in
+[`security-review-post-quantum.md`](security-review-post-quantum.md);
+filing them needs a GitHub account.
 
 ## 18. Evaluate SLH-DSA for the identity key
 
