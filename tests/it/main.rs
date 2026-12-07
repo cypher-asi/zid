@@ -2,8 +2,8 @@
 
 mod certificates;
 mod derivation;
-mod dids;
 mod encapsulation;
+mod fingerprints;
 mod shares;
 mod signatures;
 

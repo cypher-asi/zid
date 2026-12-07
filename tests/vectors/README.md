@@ -35,11 +35,15 @@ same as in the version 2 file. The certificate is signed with hedged
 ML-DSA, like the signatures, so only its verification and layout are
 pinned.
 
+The identity and machine fingerprint vectors are inline hex constants in
+`tests/known_answers.rs`: 32 untagged bytes for v2 and 49 bytes (including
+`0x03`) for v3. Both are independently recomputed from the pinned keys.
+
 The keys and the encapsulation bundle are deterministic and can be
 reproduced from the inputs. The signatures are hedged (randomized), so they
 were made once and kept; any valid ML-DSA-87 signature would do, but these
 exact bytes must keep decoding and verifying.
 
-**A mismatch is a compatibility break.** Every user's keys, DIDs or stored
+**A mismatch is a compatibility break.** Every user's keys, fingerprints or stored
 data would change. Fix the code, or introduce a new derivation version on
 purpose and keep the old one; never just regenerate these files.

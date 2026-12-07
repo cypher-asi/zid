@@ -55,14 +55,7 @@ pub enum CryptoError {
         &'static str,
     ),
 
-    /// A DID string could not be parsed or is not canonical.
-    #[error("invalid DID: {0}")]
-    InvalidDid(
-        /// Detail message.
-        String,
-    ),
-
-    /// A key's fingerprint does not match the expected DID or fingerprint.
+    /// A key's fingerprint does not match the expected fingerprint.
     #[error("fingerprint mismatch")]
     FingerprintMismatch,
 

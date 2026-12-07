@@ -184,7 +184,7 @@ proptest! {
         for fingerprint in [expected.fingerprint(), expected.fingerprint_v2()] {
             let info = verify_shares(&shares, identity, &fingerprint).map_err(fail)?;
             prop_assert_eq!(&info.verifying_key, &expected);
-            prop_assert_eq!(info.did, expected.did());
+            prop_assert_eq!(info.fingerprint, expected.fingerprint());
         }
         let unchecked = identity_from_shares(&shares, identity).map_err(fail)?;
         prop_assert_eq!(&unchecked.verifying_key, &expected);

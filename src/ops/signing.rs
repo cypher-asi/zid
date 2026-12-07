@@ -16,7 +16,7 @@ pub const ML_DSA_87_VERIFYING_KEY_LEN: usize = 2_592;
 /// Signature algorithm identifier carried in every encoded signature and key.
 ///
 /// Non-exhaustive: a later algorithm is added as a new variant with its own
-/// id, keys and DIDs (proposal 11), so a `match` needs a wildcard arm.
+/// id, keys and fingerprints (proposal 11), so a `match` needs a wildcard arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 #[non_exhaustive]

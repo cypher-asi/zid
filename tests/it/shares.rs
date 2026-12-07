@@ -7,10 +7,10 @@ use zid::{
 
 use crate::{IDENTITY, MACHINE};
 
-/// The expected identity the way a caller holds it: parsed from the DID
+/// The expected identity the way a caller holds it: parsed from the raw bytes
 /// stored with the shares.
 fn expected(bundle: &IdentityBundle) -> Fingerprint {
-    Fingerprint::from_did(&bundle.did).unwrap()
+    Fingerprint::from_bytes(bundle.fingerprint.as_bytes()).unwrap()
 }
 
 #[test]
@@ -74,12 +74,12 @@ fn generate_identity_end_to_end() {
     let identity = expected(&bundle);
     assert_eq!(bundle.shares.len(), 5);
     assert_eq!(bundle.threshold, 3);
-    assert_eq!(bundle.did, bundle.verifying_key.did());
-    assert!(bundle.did.starts_with(zid::DID_PREFIX));
+    assert_eq!(bundle.fingerprint, bundle.verifying_key.fingerprint());
+    assert_eq!(bundle.fingerprint.version(), zid::FingerprintVersion::V3);
 
     let info = verify_shares(&bundle.shares[2..], IDENTITY, &identity).unwrap();
     assert_eq!(info.verifying_key, bundle.verifying_key);
-    assert_eq!(info.did, bundle.did);
+    assert_eq!(info.fingerprint, bundle.fingerprint);
 
     let ctx = zid::SigningContext::identity("threshold").unwrap();
     let sig =
@@ -96,7 +96,7 @@ fn shares_for_other_identity_id_give_other_key() {
     let bundle = generate_identity(2, 3, IDENTITY).unwrap();
     let other_id = zid::IdentityId::new([0x33; 16]);
     let other = identity_from_shares(&bundle.shares, other_id).unwrap();
-    assert_ne!(other.did, bundle.did);
+    assert_ne!(other.fingerprint, bundle.fingerprint);
     assert!(matches!(
         verify_shares(&bundle.shares, other_id, &expected(&bundle)),
         Err(CryptoError::FingerprintMismatch)

@@ -48,8 +48,10 @@ copy still lacks.
 
 ## What differs from the grid's crate
 
-Since 0.5.0 every file of the crate differs from the grid's except
-`src/types.rs`. The table says what each part is here and there.
+The table compares the released 0.5.0 API with the grid's copy. Since
+0.5.0, zid has removed the DID string representation; port callers to
+`Fingerprint` and persist its bytes. For existing records, follow the
+[README migration steps](../README.md#migrating-stored-dids) before upgrading.
 
 | Part | Here (zid 0.5.0) | the-grid (`3bee265`) |
 | --- | --- | --- |
@@ -121,7 +123,7 @@ Rules:
   (`src/`), tests (`tests/it/`), manifest (`Cargo.toml`) or the grid's
   crate README. A patch that does not apply is ported by hand: find the
   same place in zid's code and make the change that the grid meant, in
-  zid's API (v3 DIDs, signing contexts, the expected identity).
+  zid's API (typed fingerprints, signing contexts, the expected identity).
 - **Never copy the grid's `Cargo.toml`.** Take over only what the grid
   changed (a new dependency, feature or pin), at the version in
   `Cargo.lock`, and keep this repo's floors, comments, `rust-version`,
@@ -156,9 +158,9 @@ cargo deny --all-features check
 
 > **Warning: a `known_answers` failure after a port is not a test to
 > fix.** It means the ported change produces different keys, seeds,
-> fingerprints, DIDs, encodings or KEM outputs for the same inputs, or no
-> longer accepts stored signatures or shares. Every user's keys and DIDs
-> would change. Do **not** regenerate `tests/vectors/` or edit the expected
+> fingerprint bytes, encodings or KEM outputs for the same inputs, or no
+> longer accepts stored signatures or shares. Existing identities could stop
+> matching their trusted fingerprints. Do **not** regenerate `tests/vectors/` or edit the expected
 > constants in `tests/known_answers.rs`. Stop the port, find the grid commit
 > that changed the output, and raise it in the-grid. Take it here only as a
 > deliberate new derivation version that keeps the old one, with its own

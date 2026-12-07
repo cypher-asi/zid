@@ -6,13 +6,13 @@
 //! signature, key and encapsulation bundle carries an algorithm tag or
 //! version byte and is decoded strictly.
 //!
-//! Keys are named by `did:zid:` DIDs built from a version 3 [`Fingerprint`]:
+//! Keys are named by a version 3 [`Fingerprint`]:
 //! a version byte, then SHA-384 over the key's role (identity or machine)
-//! and its public keys with their algorithm ids. A machine's DID covers both
+//! and its public keys with their algorithm ids. A machine's fingerprint covers both
 //! of its public keys; its capabilities and epoch, and the fact that it
 //! belongs to an identity, are stated by a [`MachineCertificate`] that the
-//! identity key signs. Version 2 DIDs and machine keys of zid 0.4.0 can
-//! still be read ([`Fingerprint::from_did`],
+//! identity key signs. Version 2 fingerprints and machine keys of zid 0.4.0 can
+//! still be read ([`Fingerprint::from_bytes`],
 //! [`IdentityVerifyingKey::fingerprint_v2`], [`MachinePublicKeyV1`]) until
 //! 0.6.0.
 //!
@@ -41,7 +41,7 @@ pub mod types;
 pub(crate) mod wire;
 
 pub use error::CryptoError;
-pub use fingerprint::{Fingerprint, FingerprintVersion, DID_PREFIX, FINGERPRINT_VERSION};
+pub use fingerprint::{Fingerprint, FingerprintVersion, FINGERPRINT_VERSION};
 pub use keys::capabilities::MachineKeyCapabilities;
 pub use keys::certificate::{
     MachineCertificate, MACHINE_CERTIFICATE_PURPOSE, MACHINE_CERTIFICATE_VERSION,

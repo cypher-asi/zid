@@ -45,20 +45,23 @@ fn machine_inputs() -> impl Strategy<Value = MachineInputs> {
     })
 }
 
-fn identity_did(root: [u8; 32], identity: [u8; 16]) -> Result<String, TestCaseError> {
+fn identity_fingerprint(
+    root: [u8; 32],
+    identity: [u8; 16],
+) -> Result<zid::Fingerprint, TestCaseError> {
     let nk = NeuralKey::from_bytes(&root);
     let key = derive_identity_signing_key(&nk, IdentityId::new(identity)).map_err(fail)?;
-    Ok(key.did())
+    Ok(key.fingerprint())
 }
 
-/// Two machine public keys share neither key nor DID.
+/// Two machine public keys share neither key nor fingerprint.
 fn assert_machine_keys_differ(
     a: &MachinePublicKey,
     b: &MachinePublicKey,
 ) -> Result<(), TestCaseError> {
     prop_assert_ne!(a.ml_dsa_bytes(), b.ml_dsa_bytes(), "ML-DSA keys are equal");
     prop_assert_ne!(a.ml_kem_bytes(), b.ml_kem_bytes(), "ML-KEM keys are equal");
-    prop_assert_ne!(a.did(), b.did(), "DIDs are equal");
+    prop_assert_ne!(a.fingerprint(), b.fingerprint(), "fingerprints are equal");
     Ok(())
 }
 
@@ -82,19 +85,19 @@ proptest! {
     }
 
     #[test]
-    fn distinct_root_keys_give_distinct_identity_dids(
+    fn distinct_root_keys_give_distinct_identity_fingerprints(
         (root_a, root_b) in distinct_pair(root_key()),
         identity in id_bytes(),
     ) {
-        prop_assert_ne!(identity_did(root_a, identity)?, identity_did(root_b, identity)?);
+        prop_assert_ne!(identity_fingerprint(root_a, identity)?, identity_fingerprint(root_b, identity)?);
     }
 
     #[test]
-    fn distinct_identity_ids_give_distinct_identity_dids(
+    fn distinct_identity_ids_give_distinct_identity_fingerprints(
         root in root_key(),
         (id_a, id_b) in distinct_pair(id_bytes()),
     ) {
-        prop_assert_ne!(identity_did(root, id_a)?, identity_did(root, id_b)?);
+        prop_assert_ne!(identity_fingerprint(root, id_a)?, identity_fingerprint(root, id_b)?);
     }
 
     #[test]
@@ -174,14 +177,14 @@ proptest! {
     /// Role separation: the identity key and a machine key derived from the
     /// same root key and identity id are different keys.
     #[test]
-    fn identity_did_differs_from_machine_did(inputs in machine_inputs()) {
+    fn identity_fingerprint_differs_from_machine_fingerprint(inputs in machine_inputs()) {
         let machine = inputs.public_key()?;
-        let identity = identity_did(inputs.root, inputs.identity)?;
-        prop_assert_ne!(machine.did(), identity);
+        let identity = identity_fingerprint(inputs.root, inputs.identity)?;
+        prop_assert_ne!(machine.fingerprint(), identity);
     }
 
     /// Capabilities are policy, not key material: they change neither the
-    /// keys, nor the encoding, nor the DID (proposal 11 moves them into a
+    /// keys, nor the encoding, nor the fingerprint (proposal 11 moves them into a
     /// certificate). The key pair reports back the capabilities and epoch
     /// it was derived with.
     #[test]
@@ -201,7 +204,7 @@ proptest! {
         prop_assert_eq!(a.ml_kem_bytes(), b.ml_kem_bytes());
         prop_assert_eq!(a.to_bytes(), b.to_bytes());
         prop_assert_eq!(a.fingerprint(), b.fingerprint());
-        prop_assert_eq!(a.did(), b.did());
+        prop_assert_eq!(a.fingerprint(), b.fingerprint());
         prop_assert_eq!(pair_a.capabilities(), caps_a);
         prop_assert_eq!(pair_b.capabilities(), caps_b);
         prop_assert_eq!(pair_a.epoch(), inputs.epoch);

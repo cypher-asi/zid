@@ -18,7 +18,7 @@ const THIS_FILE: &str = include_str!("readme.rs");
 const README_RUST_BLOCKS: usize = 3;
 
 #[test]
-fn readme_identity_keys_and_dids() -> Result<(), zid::CryptoError> {
+fn readme_identity_keys_and_fingerprints() -> Result<(), zid::CryptoError> {
     use zid::{
         derive_identity_signing_key, Fingerprint, FingerprintVersion, IdentityId, NeuralKey,
         SigningContext,
@@ -33,14 +33,16 @@ fn readme_identity_keys_and_dids() -> Result<(), zid::CryptoError> {
     let sig = sk.sign(&ctx, b"hello")?;
     vk.verify(&ctx, b"hello", &sig)?;
 
-    let did = vk.did();
-    assert!(did.starts_with("did:zid:"));
-    vk.matches_did(&did)?;
-    assert!(Fingerprint::from_did(&did)? == vk.fingerprint());
+    let fingerprint = vk.fingerprint();
+    assert_eq!(fingerprint.version(), FingerprintVersion::V3);
+    assert_eq!(
+        Fingerprint::from_bytes(fingerprint.as_bytes())?,
+        sk.fingerprint()
+    );
 
-    // A DID stored by zid 0.4.0 is version 2. Read it for migration only.
-    let stored = vk.fingerprint_v2().to_did();
-    let old = Fingerprint::from_did(&stored)?;
+    // Read stored v2 bytes for migration only.
+    let stored = vk.fingerprint_v2();
+    let old = Fingerprint::from_bytes(stored.as_bytes())?;
     assert_eq!(old.version(), FingerprintVersion::V2);
     assert!(old == vk.fingerprint_v2());
     Ok(())
@@ -114,12 +116,12 @@ fn readme_shamir_shares() -> Result<(), zid::CryptoError> {
     let identity_id = IdentityId::new([1; 16]);
     let bundle = generate_identity(3, 5, identity_id)?;
 
-    // Keep the DID with the shares: recovery checks that the shares give
+    // Keep the fingerprint with the shares: recovery checks that the shares give
     // this identity. Any 3 of the 5 shares do; the root secret exists only
     // during the call and is zeroized afterwards.
-    let expected = Fingerprint::from_did(&bundle.did)?;
+    let expected = Fingerprint::from_bytes(bundle.fingerprint.as_bytes())?;
     let info = verify_shares(&bundle.shares[..3], identity_id, &expected)?;
-    assert_eq!(info.did, bundle.did);
+    assert_eq!(info.fingerprint, bundle.fingerprint);
 
     // Too few, mistyped or altered shares give another root secret, and are
     // refused instead of acting for another identity.
