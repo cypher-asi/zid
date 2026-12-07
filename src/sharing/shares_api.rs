@@ -13,7 +13,8 @@
 //!   [`Fingerprint`], and fails with [`CryptoError::FingerprintMismatch`]
 //!   before the key signs, derives or certifies anything. Only
 //!   [`identity_from_shares`] skips the check, and says so in its name.
-//! - **Expected identities of version 2 are accepted until 0.6.0.** A v3
+//! - **Expected identities of version 2 are accepted, for migration only.**
+//!   0.6.0 is the last release that does. A v3
 //!   fingerprint is compared with the recovered key's v3 fingerprint, a v2
 //!   one with its v2 fingerprint.
 //!   Both are constant-time comparisons of [`Fingerprint`] values, and a
@@ -117,7 +118,8 @@ pub fn identity_from_shares(
 /// it.
 ///
 /// `expected` is a trusted identity fingerprint: v3, or v2 from zid 0.4.0
-/// (accepted until 0.6.0). Fails with [`CryptoError::FingerprintMismatch`]
+/// (accepted for migration only; 0.6.0 is the last release that does).
+/// Fails with [`CryptoError::FingerprintMismatch`]
 /// when the shares give another identity.
 pub fn verify_shares(
     shares: &[ShamirShare],
@@ -219,7 +221,8 @@ fn with_checked_neural_key<T>(
 }
 
 /// `expected` must be the key's fingerprint of the same version: v3, or v2
-/// for identities stored by zid 0.4.0 (until 0.6.0).
+/// for identities stored by zid 0.4.0 (migration only; 0.6.0 is the last
+/// release that accepts it).
 fn require_expected_identity(
     key: &IdentitySigningKey,
     expected: &Fingerprint,

@@ -1,6 +1,6 @@
 [package]
 name = "zid"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.87"
 # Resolver 3 picks dependency versions whose rust-version fits ours, so a
@@ -9,7 +9,7 @@ resolver = "3"
 description = "Post-quantum-only identity keys: HKDF-SHA-512 derivation, ML-DSA-87 signing, ML-KEM-1024 encapsulation"
 license = "MIT"
 readme = "README.md"
-keywords = ["cryptography", "post-quantum", "identity", "did"]
+keywords = ["cryptography", "post-quantum", "identity"]
 categories = ["cryptography", "authentication"]
 
 [lib]

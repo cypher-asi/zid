@@ -196,7 +196,7 @@ impl MachinePublicKey {
     /// v2 fingerprint, as zid 0.4.0 computed a machine's: the fingerprint
     /// of the ML-DSA-87 key alone, with no role.
     ///
-    /// **Migration only, removed in 0.6.0.** It does not cover the ML-KEM
+    /// **Migration only; 0.6.0 is the last release that has it.** It does not cover the ML-KEM
     /// key (review finding code H1): use it only to recognise a machine
     /// fingerprint stored before 0.5.0, never to authenticate the machine.
     pub fn fingerprint_v2(&self) -> Fingerprint {

@@ -51,7 +51,8 @@ const V3_LEN: usize = 49;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum FingerprintVersion {
-    /// 32 bytes, SHA3-256, no role (zid 0.4.0). Read only, until 0.6.0.
+    /// 32 bytes, SHA3-256, no role (zid 0.4.0). Read only, for migration:
+    /// 0.6.0 is the last release that has it.
     V2,
     /// 49 bytes, version byte 3 then SHA-384, with role and algorithms.
     V3,

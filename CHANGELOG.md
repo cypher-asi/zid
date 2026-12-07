@@ -1,18 +1,53 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+Removes the `did:zid:` string representation of fingerprints. Keys, key
+derivation, fingerprint bytes, signature, share and certificate encodings
+are unchanged.
 
 ### Breaking changes
 
-- zid no longer issues, parses or matches `did:zid:` strings. Use a key's
-  `fingerprint()` and compare typed `Fingerprint` values. `IdentityBundle`
-  and `IdentityInfo` expose `fingerprint: Fingerprint` instead of `did`.
-  The base58 dependency and `CryptoError::InvalidDid` are gone.
-- Before upgrading, use zid 0.5.0 to parse each trusted stored DID and export
-  its fingerprint bytes. Load those bytes with `Fingerprint::from_bytes`;
-  see [Migrating stored DIDs](README.md#migrating-stored-dids). Fingerprint
-  derivation, v2 migration checks and key, signature, share and certificate
-  encodings are unchanged.
+- **No more DIDs.** zid no longer issues, parses or matches `did:zid:`
+  strings. Use a key's `fingerprint()` and compare typed `Fingerprint`
+  values; persist `Fingerprint::as_bytes()` and load it with
+  `Fingerprint::from_bytes`. `IdentityBundle` and `IdentityInfo` expose
+  `fingerprint: Fingerprint` instead of `did`.
+- **`Fingerprint` `Display` and `Debug` change.** `Display` now prints the
+  fingerprint bytes as lowercase hex, and `Debug` prints
+  `Fingerprint(<hex>)`, where both used to print the `did:zid:` string.
+  Neither is a storage format.
+- **Removed APIs:**
+  - `Fingerprint::to_did`, `Fingerprint::from_did` and
+    `Fingerprint::matches_did`;
+  - the `did()` methods on `IdentityVerifyingKey`, `IdentitySigningKey` and
+    `MachinePublicKey`;
+  - `DID_PREFIX`;
+  - the `matches_did` methods on those keys;
+  - `CryptoError::InvalidDid`;
+  - the `bs58` (base58) dependency.
+- **Migrate stored DIDs before upgrading.**
+  1. Use zid 0.5.0 (git rev `73113c0`) to parse each trusted stored DID with
+     `Fingerprint::from_did` and export `Fingerprint::as_bytes()`.
+  2. After upgrading, load those bytes with `Fingerprint::from_bytes`.
+  See [Migrating stored DIDs](README.md#migrating-stored-dids).
+
+### Still present, migration only
+
+The 0.5.0 deprecation list (below) said these would go in 0.6.0. They do
+not: 0.6.0 keeps them, so records can still be migrated after the DID
+removal, and 0.6.0 is the last release that has them. Their docs say so.
+`from_did` was on that list; it is removed (above).
+
+- `fingerprint_v2()` on `IdentityVerifyingKey`, `IdentitySigningKey` and
+  `MachinePublicKey`; version 2 `Fingerprint` values read with
+  `from_bytes`; and the version 2 expected identity in `verify_shares`,
+  `sign_with_shares`, `derive_machine_keypair_from_shares` and
+  `issue_machine_certificate_with_shares`.
+- `MachinePublicKeyV1`.
+- `SharedSecret::as_bytes` (still `#[deprecated]`).
+
+Reading zid 0.4.0 Shamir shares (34 bytes) stays after 0.6.0 too.
 
 ## 0.5.0
 
@@ -168,17 +203,20 @@ Signatures made by 0.5.0 do not verify in 0.4.0 (proposal 13).
   `MACHINE_CERTIFICATE_PURPOSE` (`machine-cert`),
   `MachinePublicKey::matches_did`, `KemAlgorithm::encapsulation_key_len`.
 
-### Deprecations, removed in 0.6.0
+### Deprecations (planned for removal in 0.6.0; see 0.6.0)
 
 0.5.0 reads what zid 0.4.0 wrote, so stored identities can be migrated.
-These paths go together in 0.6.0; their docs say "Migration only, removed
-in 0.6.0". They carry no `#[deprecated]` attribute, because they are the
+These paths were planned to go together in 0.6.0; 0.6.0 kept all but
+`from_did` (see "Still present, migration only" above). Their docs said
+"Migration only, removed in 0.6.0". They carry no `#[deprecated]`
+attribute (except `SharedSecret::as_bytes`), because they are the
 only migration path and a warning on every migrating call would push
 callers to `allow(deprecated)`.
 
 - Version 2 identifiers: `fingerprint_v2()` on all three key types,
   `Fingerprint` values of version 2 (`FingerprintVersion::V2`,
-  `Fingerprint::V2_LEN`, 32-byte `from_bytes`, v2 `from_did`), and so a v2
+  `Fingerprint::V2_LEN`, 32-byte `from_bytes`, v2 `from_did`, removed in
+  0.6.0 with all DID parsing), and so a v2
   expected identity in `verify_shares`, `sign_with_shares`,
   `derive_machine_keypair_from_shares` and
   `issue_machine_certificate_with_shares`.

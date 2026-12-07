@@ -12,9 +12,9 @@
 //! of its public keys; its capabilities and epoch, and the fact that it
 //! belongs to an identity, are stated by a [`MachineCertificate`] that the
 //! identity key signs. Version 2 fingerprints and machine keys of zid 0.4.0 can
-//! still be read ([`Fingerprint::from_bytes`],
-//! [`IdentityVerifyingKey::fingerprint_v2`], [`MachinePublicKeyV1`]) until
-//! 0.6.0.
+//! still be read, for migration only ([`Fingerprint::from_bytes`],
+//! [`IdentityVerifyingKey::fingerprint_v2`], [`MachinePublicKeyV1`]). 0.6.0
+//! is the last release that has them.
 //!
 //! Every signature is made and checked under a [`SigningContext`]
 //! (`zid:v3:<role>:<purpose>`), so it is bound to the role of its key and

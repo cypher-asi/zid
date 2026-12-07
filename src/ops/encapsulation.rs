@@ -84,6 +84,8 @@ pub struct SharedSecret([u8; 32]);
 
 impl SharedSecret {
     /// Access the 32-byte shared secret.
+    ///
+    /// Deprecated; 0.6.0 is the last release that has it.
     #[deprecated(
         since = "0.5.0",
         note = "use derive_key() to get a key, or expose_raw() for the raw KEM output"

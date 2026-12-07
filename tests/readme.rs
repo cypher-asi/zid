@@ -40,7 +40,7 @@ fn readme_identity_keys_and_fingerprints() -> Result<(), zid::CryptoError> {
         sk.fingerprint()
     );
 
-    // Read stored v2 bytes for migration only.
+    // Read stored v2 bytes for migration only (0.6.0 is the last release with this).
     let stored = vk.fingerprint_v2();
     let old = Fingerprint::from_bytes(stored.as_bytes())?;
     assert_eq!(old.version(), FingerprintVersion::V2);
