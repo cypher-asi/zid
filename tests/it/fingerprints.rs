@@ -43,6 +43,26 @@ fn same_signature_key_has_role_specific_v3_but_shared_v2_fingerprint() {
 }
 
 #[test]
+fn display_is_lowercase_hex_and_debug_wraps_it() {
+    let key = zid::derive_identity_signing_key(&fixed_neural_key(), IDENTITY).unwrap();
+    let fingerprint = key.verifying_key().fingerprint();
+    let hex: String = fingerprint
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(hex.len(), 2 * Fingerprint::LEN);
+    assert!(hex.starts_with("03"));
+    assert_eq!(fingerprint.to_string(), hex);
+    assert_eq!(format!("{fingerprint:?}"), format!("Fingerprint({hex})"));
+    assert!(!fingerprint.to_string().contains("did:zid:"));
+    assert!(fingerprint
+        .to_string()
+        .chars()
+        .all(|c| matches!(c, '0'..='9' | 'a'..='f')));
+}
+
+#[test]
 fn malformed_fingerprint_bytes_are_rejected() {
     for len in [0, 31, 33, 48, 50, 1_000_000] {
         assert!(

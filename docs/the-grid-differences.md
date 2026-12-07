@@ -48,25 +48,27 @@ copy still lacks.
 
 ## What differs from the grid's crate
 
-The table compares the released 0.5.0 API with the grid's copy. Since
-0.5.0, zid has removed the DID string representation; port callers to
-`Fingerprint` and persist its bytes. For existing records, follow the
-[README migration steps](../README.md#migrating-stored-dids) before upgrading.
+The table compares zid 0.6.0 with the grid's copy. zid 0.6.0 no longer
+issues, parses or matches `did:zid:` strings: a key's `fingerprint()` is
+a typed `Fingerprint`, persisted as bytes. The grid's copy still uses DIDs, so
+integrating the two means moving the grid's callers to `Fingerprint`. A
+stored DID is migrated with zid 0.5.0, before upgrading (see the
+[README migration steps](../README.md#migrating-stored-dids)).
 
-| Part | Here (zid 0.5.0) | the-grid (`3bee265`) |
+| Part | Here (zid 0.6.0) | the-grid (`3bee265`) |
 | --- | --- | --- |
-| `src/` | zid's own code: the grid's 0.4.0 code with proposals 3, 4, 7, 8 and 10 to 17. New files `src/keys/certificate.rs`, `src/keys/legacy.rs`, `src/ops/context.rs`, `src/sharing/gf256.rs`, `src/wire.rs`; every other file changed except `src/types.rs`. v3 DIDs, `MachinePublicKey` version 2, machine certificates, signing contexts, `derive_key`, enforced capabilities, zid's own constant-time Shamir engine with OS-random coefficients and identity-checked recovery | The 0.4.0 code: v2 DIDs (SHA3-256), `MachinePublicKey` version 1, empty signing context, `shamir-vault` 1.3 with a caller RNG, no identity check on recovery |
+| `src/` | zid's own code: the grid's 0.4.0 code with proposals 3, 4, 7, 8 and 10 to 17. New files `src/keys/certificate.rs`, `src/keys/legacy.rs`, `src/ops/context.rs`, `src/sharing/gf256.rs`, `src/wire.rs`; every other file changed except `src/types.rs`. v3 fingerprints (0.5.0 also wrote them as DIDs; 0.6.0 removed the DID strings), `MachinePublicKey` version 2, machine certificates, signing contexts, `derive_key`, enforced capabilities, zid's own constant-time Shamir engine with OS-random coefficients and identity-checked recovery | The 0.4.0 code: v2 DIDs (SHA3-256), `MachinePublicKey` version 1, empty signing context, `shamir-vault` 1.3 with a caller RNG, no identity check on recovery |
 | `tests/it/` | The grid's tests, changed for the new API, plus `tests/it/certificates.rs` | The 0.4.0 tests |
 | `tests/readme.rs`, `tests/known_answers.rs`, `tests/vectors/`, `tests/properties/` | This repo only: README examples, known-answer vectors (0.4.0 values unchanged, v3 values added) and property tests | Not present |
-| `Cargo.toml` | `version = "0.5.0"`, `rust-version = "1.87"`, `resolver = "3"`, an empty `[workspace]` table, every requirement at the `Cargo.lock` version, no `shamir-vault` or `rand_core`, `hkdf` 0.13, `sha2` 0.11 (held at 0.11.0 for the MSRV), `sha3` 0.12, two floor-only dependencies (`num-traits`, `zeroize_derive`), a rand 0.9.5 dev floor, proptest and `serde_test` | `version = "0.3.0"`, `rust-version.workspace = true` (1.93), a member of the grid workspace, loose minimum versions, `shamir-vault`, `rand_core` 0.6, `hkdf` 0.12, `sha2` 0.10, `sha3` 0.10 |
+| `Cargo.toml` | `version = "0.6.0"`, `rust-version = "1.87"`, `resolver = "3"`, an empty `[workspace]` table, every requirement at the `Cargo.lock` version, no `shamir-vault` or `rand_core`, `hkdf` 0.13, `sha2` 0.11 (held at 0.11.0 for the MSRV), `sha3` 0.12, two floor-only dependencies (`num-traits`, `zeroize_derive`), a rand 0.9.5 dev floor, proptest and `serde_test` | `version = "0.3.0"`, `rust-version.workspace = true` (1.93), a member of the grid workspace, loose minimum versions, `shamir-vault`, `rand_core` 0.6, `hkdf` 0.12, `sha2` 0.10, `sha3` 0.10 |
 | `README.md` | Full README with layouts, examples (compiled and run by `tests/readme.rs`) and a Security section | Short crate README, example not compiled |
 | `deny.toml`, `Cargo.lock` | This crate's own policy (including the ban on classical public-key crates) and lock file | The grid workspace's |
 | `CHANGELOG.md`, `docs/`, `.gitignore`, `.cursor/` | This repo only, including the security review record | Not present |
 
 Why the versions differ: this repo released a hybrid 0.3.0, so the grid's
-crate became 0.4.0 here, and the review's breaking changes are 0.5.0. If
-the grid takes the proposals, its crate should become 0.5.0 as well
-(proposal 2).
+crate became 0.4.0 here, the review's breaking changes are 0.5.0, and
+0.6.0 removed the DID strings. If the grid takes the proposals, its crate
+should become 0.5.0 as well (proposal 2).
 
 ## Left in the-grid
 
@@ -80,13 +82,14 @@ crate:
 | `crates/zode-bin/src/vault/` | Vault v2: Argon2id-encrypted root key, Shamir shares only on export, keygen on large-stack threads |
 | `crates/grid-programs/interlink` channel keys, `zode-bin` `interlink_auth` | Channel key distribution and authentication built on `Fingerprint` and machine keys |
 | Sector writer signatures and channel modes (`grid-sdk`, `zode`) | Append authentication with ML-DSA-87 |
-| `docs/spec/v0.3.0/z2z.md` | z2z wire protocol spec; uses `did:zid` fingerprints |
+| `docs/spec/v0.3.0/z2z.md` | z2z wire protocol spec; uses `did:zid` strings, which zid 0.6.0 no longer issues |
 | `deny.toml`, workspace wiring | Grid build configuration |
 
-All of them are written against the 0.4.0 API. Moving them to 0.5.0 is
-part of integrating zid back into the-grid: v3 DIDs, signing contexts,
-the expected identity on recovery and `derive_key` change their calls and
-some of their stored formats (see the table in
+All of them are written against the 0.4.0 API. Moving them to the
+current zid is part of integrating zid back into the-grid: typed v3
+fingerprints in place of DID strings, signing contexts, the expected
+identity on recovery and `derive_key` change their calls and some of
+their stored formats (see the table in
 [`upstream-proposals.md`](upstream-proposals.md#what-each-proposal-breaks)).
 
 ## How to port the-grid's changes

@@ -110,7 +110,7 @@ impl IdentityVerifyingKey {
     /// v2 fingerprint of this key, as zid 0.4.0 computed it
     /// (`SHA3-256("zid:fingerprint:v2" ‖ alg_id ‖ vk)`, no role).
     ///
-    /// **Migration only, removed in 0.6.0.** Compare with a trusted v2 fingerprint.
+    /// **Migration only; 0.6.0 is the last release that has it.** Compare with a trusted v2 fingerprint.
     pub fn fingerprint_v2(&self) -> Fingerprint {
         Fingerprint::v2(SignatureAlgorithm::MlDsa87, &encode_ml_dsa87_vk(&self.key))
     }

@@ -9,7 +9,8 @@ releases the fixes of a post-quantum security review as zid's own code:
 signing contexts, a bound KDF for shared secrets, enforced capabilities,
 zid's own Shamir engine with OS-random coefficients and identity-checked
 recovery, and version 3 fingerprints with identity-signed machine certificates.
-Keys did not change. For the changes since 0.5.0, including how to migrate
+Keys did not change. 0.6.0 removes the `did:zid:` strings: use `Fingerprint`.
+For the changes since 0.5.0, including how to migrate
 stored identifiers, see [Migrating stored DIDs](#migrating-stored-dids),
 `CHANGELOG.md` and
 [Tracking the-grid](#tracking-the-grid).
@@ -57,7 +58,8 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
   algorithm ids. A machine fingerprint binds both public keys and is
   distinct from an identity fingerprint even for the same signing key.
   `fingerprint_v2()` computes the legacy 32-byte SHA3-256 fingerprint of
-  the signing key for migration. Fingerprints compare in constant time;
+  the signing key. It is for migration only; 0.6.0 is the last release that
+  has it. Fingerprints compare in constant time;
   fingerprints of different versions never compare equal.
 - **ShamirShare**: a t-of-n share of the NeuralKey (`shamir` feature),
   zeroized on drop and not `Clone`. Recovering from shares always names
@@ -93,9 +95,9 @@ integers have no prefix and are big-endian.
 | `EncapBundle` | `alg_id (1) ‖ ML-KEM-1024 ciphertext (1568)` | 1569 |
 | `IdentityVerifyingKey` | `alg_id (1) ‖ ML-DSA-87 vk (2592)` | 2593 |
 | `Fingerprint` | `version (1) = 3 ‖ SHA-384(input) (48)` | 49 |
-| `Fingerprint` from 0.4.0 | `SHA3-256("zid:fingerprint:v2" ‖ alg_id ‖ vk)`, still read | 32 |
+| `Fingerprint` from 0.4.0 | `SHA3-256("zid:fingerprint:v2" ‖ alg_id ‖ vk)`, still read (migration only; 0.6.0 is the last release that reads it) | 32 |
 | `MachinePublicKey` | `version (1) = 2 ‖ sig_alg (1) ‖ lp(ML-DSA-87 vk (2592)) ‖ kem_alg (1) ‖ lp(ML-KEM-1024 ek (1568))` | 4171 |
-| `MachinePublicKeyV1` (0.4.0, read only) | `version (1) = 1 ‖ ML-DSA-87 vk (2592) ‖ ML-KEM-1024 ek (1568) ‖ caps (u32 LE) ‖ epoch (u64 LE)` | 4173 |
+| `MachinePublicKeyV1` (0.4.0, read only; 0.6.0 is the last release that has it) | `version (1) = 1 ‖ ML-DSA-87 vk (2592) ‖ ML-KEM-1024 ek (1568) ‖ caps (u32 LE) ‖ epoch (u64 LE)` | 4173 |
 | `MachineCertificate` | `version (1) = 1 ‖ lp(identity fingerprint (49)) ‖ identity_id (16) ‖ machine_id (16) ‖ epoch (u64 BE) ‖ caps (u32 BE) ‖ lp(machine fingerprint (49)) ‖ lp(signature (4628))` | 4783 |
 | `ShamirShare` | `0x01 ‖ x (1, non-zero) ‖ y (32) ‖ checksum (4)` (or hex), written by `shamir_split` | 38 |
 | `ShamirShare` from 0.4.0 | `index (1, non-zero) ‖ y (32) ‖ x (1, non-zero)` (or hex), still read | 34 |
@@ -118,8 +120,9 @@ machine:  lp("zid:fingerprint:v3") ‖ lp([2]) ‖ lp([sig_alg]) ‖ lp(vk) ‖ 
 ```
 
 Persist `Fingerprint::as_bytes()` and load with `Fingerprint::from_bytes`.
-Use `version()` to distinguish legacy v2 bytes from v3. Display and debug
-output are not storage formats.
+Use `version()` to distinguish legacy v2 bytes from v3. `Display` prints
+the bytes as lowercase hex and `Debug` as `Fingerprint(<hex>)` (since 0.6.0;
+before, they printed a `did:zid:` string). Neither is a storage format.
 
 `MACHINE_PUBLIC_KEY_VERSION` is 2, and `MachinePublicKey::from_bytes`
 reads only version 2. `MachinePublicKeyV1` reads the 0.4.0 encoding, whose
@@ -182,7 +185,7 @@ assert_eq!(
     sk.fingerprint()
 );
 
-// Read stored v2 bytes for migration only.
+// Read stored v2 bytes for migration only (0.6.0 is the last release with this).
 let stored = vk.fingerprint_v2();
 let old = Fingerprint::from_bytes(stored.as_bytes())?;
 assert_eq!(old.version(), FingerprintVersion::V2);
@@ -294,14 +297,16 @@ returns a `Zeroizing<String>`.
 
 ## Migrating stored DIDs
 
-1. **Before upgrading**, use zid 0.5.0 to parse each already-trusted string
+1. **Before upgrading**, use zid 0.5.0 (git rev `73113c0`) to parse each
+   already-trusted string
    with `let fp = Fingerprint::from_did(&stored_did)?;`. If parsing fails,
    stop migrating that record. Store `fp.as_bytes()` in its place, keeping
    the same identity or machine association and integrity protection.
 2. **After upgrading**, load the bytes with `Fingerprint::from_bytes(&stored_bytes)?`.
    For v3, compare the result with the key's `fingerprint()`. Exporting bytes
    preserves the version; it does not upgrade a v2 fingerprint. **Finish v2
-   migration before 0.6.0**, when v2 fingerprint support ends.
+   migration with zid 0.6.0**: it is the last release that has
+   `fingerprint_v2()` and the v2 fingerprint support.
    - **Identity:** Compare the trusted v2 fingerprint with the verifying key's
      `fingerprint_v2()`. Only on a match, replace the stored bytes with that
      key's `fingerprint().as_bytes()` (v3).
@@ -348,7 +353,7 @@ fix):
   if they use the same purpose. Accept `verify_legacy` (empty context) only
   for data stored before 0.5.0.
 - **Get keys from a `SharedSecret` with `derive_key`**, never from
-  `expose_raw` (`as_bytes` is deprecated and goes in 0.6.0). `decapsulate` returns `Ok` with
+  `expose_raw` (`as_bytes` is deprecated; 0.6.0 is the last release that has it). `decapsulate` returns `Ok` with
   an unrelated secret for a ciphertext made for another key, so only an
   authenticated decryption with the derived key shows it was right; a
   sender who must be known signs the bundle under a signing context.
@@ -359,7 +364,8 @@ fix):
   carries them, and the ones `MachinePublicKeyV1` reads from 0.4.0 bytes
   are unauthenticated claims.
 - **Accept v2 fingerprints only for migration.** A machine's v2 fingerprint
-  covers only its ML-DSA key. Use v3 for new records.
+  covers only its ML-DSA key. Use v3 for new records. zid 0.6.0 is the last
+  release that reads v2 fingerprints.
 - **There is no forward secrecy, and zid is not a session protocol.** Every
   machine KEM key of every epoch derives from the root secret, so whoever
   gets the root secret or enough shares can decrypt everything recorded.
@@ -399,7 +405,7 @@ grid commit `ce78353` (2026-12-06). From 0.5.0 zid diverges from the-grid
   as not taken, with the reason. For 0.5.0 the grid was checked up to
   `3bee265`; its one change since `42336fa`, taking `rust-version` from
   the grid workspace, was not taken.
-- `Cargo.toml` is this crate's own: version 0.5.0 (this repo released a
+- `Cargo.toml` is this crate's own: version 0.6.0 (this repo released a
   different 0.3.0, so the grid's crate became 0.4.0 here), MSRV 1.87,
   dependency floors, and an empty `[workspace]` table so the crate builds
   inside another workspace.

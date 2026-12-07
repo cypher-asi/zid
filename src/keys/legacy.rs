@@ -7,7 +7,7 @@
 //! 4173 bytes. zid no longer writes it: the capabilities and epoch in it
 //! are covered by no hash and no signature (review finding code H1), and
 //! the epoch is little-endian where the key derivation has it big-endian
-//! (note N1). Read only, until 0.6.0.
+//! (note N1). Read only, for migration: 0.6.0 is the last release that has it.
 
 use crate::error::CryptoError;
 use crate::keys::capabilities::{capabilities_from_bits, MachineKeyCapabilities};
@@ -18,7 +18,7 @@ use crate::wire::Reader;
 
 /// A machine public key read from the version 1 encoding of zid 0.4.0.
 ///
-/// **Migration only, removed in 0.6.0.** The keys are the machine's keys
+/// **Migration only; 0.6.0 is the last release that has it.** The keys are the machine's keys
 /// (the same as in version 2); the capabilities and epoch are only what
 /// the encoding claims. Nothing authenticates them: use them at most as
 /// the input of a [`MachineCertificate`](crate::MachineCertificate) that
