@@ -58,17 +58,12 @@ impl IdentitySigningKey {
     pub fn fingerprint_v2(&self) -> Fingerprint {
         self.verifying_key().fingerprint_v2()
     }
-
-    /// `did:zid:` identifier (v3) of the verifying key.
-    pub fn did(&self) -> String {
-        self.fingerprint().to_did()
-    }
 }
 
 impl core::fmt::Debug for IdentitySigningKey {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("IdentitySigningKey")
-            .field("did", &self.did())
+            .field("fingerprint", &self.fingerprint())
             .finish_non_exhaustive()
     }
 }
@@ -115,24 +110,9 @@ impl IdentityVerifyingKey {
     /// v2 fingerprint of this key, as zid 0.4.0 computed it
     /// (`SHA3-256("zid:fingerprint:v2" ‖ alg_id ‖ vk)`, no role).
     ///
-    /// **Migration only, removed in 0.6.0.** Use it to recognise a `did:zid:`
-    /// stored before 0.5.0 (compare with
-    /// [`Fingerprint::from_did`]); zid never issues v2 DIDs, and
-    /// [`did`](Self::did) and [`matches_did`](Self::matches_did) are v3.
+    /// **Migration only, removed in 0.6.0.** Compare with a trusted v2 fingerprint.
     pub fn fingerprint_v2(&self) -> Fingerprint {
         Fingerprint::v2(SignatureAlgorithm::MlDsa87, &encode_ml_dsa87_vk(&self.key))
-    }
-
-    /// `did:zid:` identifier (v3) of this key.
-    pub fn did(&self) -> String {
-        self.fingerprint().to_did()
-    }
-
-    /// Check that `did` is this key's v3 DID. A v2 DID of the same key is
-    /// a [`CryptoError::FingerprintMismatch`]; see
-    /// [`fingerprint_v2`](Self::fingerprint_v2).
-    pub fn matches_did(&self, did: &str) -> Result<(), CryptoError> {
-        self.fingerprint().matches_did(did)
     }
 
     /// The raw ML-DSA-87 verifying key bytes (2592, no tag).
@@ -185,13 +165,9 @@ mod tests {
         let bytes = vk.to_bytes();
         assert_eq!(bytes.len(), IdentityVerifyingKey::ENCODED_LEN);
         assert_eq!(IdentityVerifyingKey::from_bytes(&bytes).unwrap(), vk);
-        assert_eq!(sk.did(), vk.did());
-        assert!(vk.matches_did(&sk.did()).is_ok());
+        assert_eq!(sk.fingerprint(), vk.fingerprint());
         assert_eq!(sk.fingerprint_v2(), vk.fingerprint_v2());
-        assert!(matches!(
-            vk.matches_did(&vk.fingerprint_v2().to_did()),
-            Err(CryptoError::FingerprintMismatch)
-        ));
+        assert_ne!(vk.fingerprint(), vk.fingerprint_v2());
     }
 
     #[test]
@@ -215,6 +191,12 @@ mod tests {
     fn debug_does_not_leak_secret() {
         let sk = IdentitySigningKey::from_seed(&[3u8; 32]);
         let dbg = format!("{sk:?}");
-        assert!(dbg.contains("did:zid:"));
+        assert_eq!(
+            dbg,
+            format!(
+                "IdentitySigningKey {{ fingerprint: {:?}, .. }}",
+                sk.fingerprint()
+            )
+        );
     }
 }

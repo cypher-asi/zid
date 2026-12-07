@@ -1,7 +1,6 @@
-//! Key fingerprints and `did:zid:` identifiers.
+//! Key fingerprints.
 //!
-//! A DID is `did:zid:` followed by the base58 encoding of the fingerprint
-//! bytes. There are two fingerprint versions, told apart by their length.
+//! The two fingerprint versions are distinguished by length.
 //!
 //! **Version 3** (49 bytes, issued since 0.5.0) is `0x03 ‖ SHA-384(input)`,
 //! where every field of the input is `lp(x)`, `x` behind its length as a
@@ -12,18 +11,16 @@
 //! machine:  lp("zid:fingerprint:v3") ‖ lp([2]) ‖ lp([sig_alg]) ‖ lp(vk) ‖ lp([kem_alg]) ‖ lp(ek)
 //! ```
 //!
-//! The role byte (1 identity, 2 machine) means an identity DID and a
-//! machine DID never collide, even for the same ML-DSA key, and a machine
+//! The role byte (1 identity, 2 machine) separates identity and machine
+//! fingerprints even for the same ML-DSA key. A machine
 //! fingerprint covers both of the machine's public keys with their
 //! algorithm ids. The version byte fixes the hash and the input layout: a
 //! later hash is a new version, not a new format.
 //!
 //! **Version 2** (32 bytes, zid 0.4.0) is
 //! `SHA3-256("zid:fingerprint:v2" ‖ alg_id ‖ vk)` of an ML-DSA-87 verifying
-//! key, with no role: a machine's v2 DID is the DID of its ML-DSA key
-//! alone. v2 DIDs still parse, and keys still compute them through
-//! `fingerprint_v2`, so stored identifiers can be read until 0.6.0. zid
-//! never issues them.
+//! key, with no role. Keys still compute this legacy fingerprint through
+//! `fingerprint_v2` for comparison with stored bytes.
 
 use sha2::Sha384;
 use sha3::{Digest, Sha3_256};
@@ -34,16 +31,9 @@ use crate::ops::encapsulation::KemAlgorithm;
 use crate::ops::signing::SignatureAlgorithm;
 use crate::wire::len_prefix;
 
-/// Prefix of every zid DID.
-pub const DID_PREFIX: &str = "did:zid:";
-
 /// Version byte of the fingerprints zid issues (the first byte of a v3
 /// fingerprint).
 pub const FINGERPRINT_VERSION: u8 = 3;
-
-/// Longest DID suffix [`Fingerprint::from_did`] decodes: 49 bytes are at
-/// most 67 base58 characters (32 bytes, a v2 fingerprint, at most 44).
-const MAX_DID_SUFFIX_LEN: usize = 67;
 
 /// Label of v2 fingerprints (zid 0.4.0).
 const FINGERPRINT_LABEL_V2: &[u8] = b"zid:fingerprint:v2";
@@ -172,58 +162,6 @@ impl Fingerprint {
             Inner::V3(_) => FingerprintVersion::V3,
         }
     }
-
-    /// Encode as a `did:zid:` string.
-    pub fn to_did(&self) -> String {
-        format!(
-            "{DID_PREFIX}{}",
-            bs58::encode(self.as_bytes()).into_string()
-        )
-    }
-
-    /// Parse a `did:zid:` string strictly, v3 or v2.
-    ///
-    /// The suffix must decode to a fingerprint ([`Self::from_bytes`]) and
-    /// re-encode to the same string, so every fingerprint has exactly one
-    /// accepted DID. Check [`version`](Self::version) to tell a v2 DID from
-    /// a v3 one.
-    ///
-    /// A suffix longer than 67 characters is rejected before it is decoded:
-    /// base58 decoding takes time quadratic in its input, so an unbounded
-    /// string from outside could tie up a thread for minutes (review finding
-    /// code L6).
-    pub fn from_did(did: &str) -> Result<Self, CryptoError> {
-        let encoded = did
-            .strip_prefix(DID_PREFIX)
-            .ok_or_else(|| CryptoError::InvalidDid(format!("must start with '{DID_PREFIX}'")))?;
-        if encoded.len() > MAX_DID_SUFFIX_LEN {
-            return Err(CryptoError::InvalidDid(format!(
-                "suffix longer than {MAX_DID_SUFFIX_LEN} characters"
-            )));
-        }
-        let decoded = bs58::decode(encoded)
-            .into_vec()
-            .map_err(|e| CryptoError::InvalidDid(format!("base58 decode failed: {e}")))?;
-        let fp = Self::from_bytes(&decoded).map_err(|e| CryptoError::InvalidDid(e.to_string()))?;
-        if fp.to_did() != did {
-            return Err(CryptoError::InvalidDid("non-canonical encoding".into()));
-        }
-        Ok(fp)
-    }
-
-    /// Check that `did` is the DID of this fingerprint.
-    ///
-    /// Fails with [`CryptoError::FingerprintMismatch`] when `did` names
-    /// another fingerprint, including the same key's fingerprint of the
-    /// other version.
-    pub fn matches_did(&self, did: &str) -> Result<(), CryptoError> {
-        let other = Self::from_did(did)?;
-        if *self == other {
-            Ok(())
-        } else {
-            Err(CryptoError::FingerprintMismatch)
-        }
-    }
 }
 
 impl ConstantTimeEq for Fingerprint {
@@ -256,13 +194,16 @@ impl core::hash::Hash for Fingerprint {
 
 impl core::fmt::Debug for Fingerprint {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_tuple("Fingerprint").field(&self.to_did()).finish()
+        write!(f, "Fingerprint({self})")
     }
 }
 
 impl core::fmt::Display for Fingerprint {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(&self.to_did())
+        for byte in self.as_bytes() {
+            write!(f, "{byte:02x}")?;
+        }
+        Ok(())
     }
 }
 
@@ -277,14 +218,18 @@ mod tests {
     }
 
     #[test]
-    fn did_round_trip_both_versions() {
-        for bytes in [&v3_bytes(0x5A)[..], &[0x5A; V2_LEN][..]] {
+    fn bytes_round_trip_and_format_both_versions() {
+        for (bytes, hex) in [
+            (
+                &v3_bytes(0xab)[..],
+                format!("03{}", "ab".repeat(V3_LEN - 1)),
+            ),
+            (&[0x0f; V2_LEN][..], "0f".repeat(V2_LEN)),
+        ] {
             let fp = Fingerprint::from_bytes(bytes).unwrap();
-            let did = fp.to_did();
-            assert!(did.starts_with(DID_PREFIX));
-            assert_eq!(Fingerprint::from_did(&did).unwrap(), fp);
-            assert!(fp.matches_did(&did).is_ok());
             assert_eq!(fp.as_bytes(), bytes);
+            assert_eq!(fp.to_string(), hex);
+            assert_eq!(format!("{fp:?}"), format!("Fingerprint({hex})"));
         }
     }
 
@@ -295,10 +240,6 @@ mod tests {
         assert_eq!(v2.version(), FingerprintVersion::V2);
         assert_eq!(v3.version(), FingerprintVersion::V3);
         assert_ne!(v2, v3);
-        assert!(matches!(
-            v3.matches_did(&v2.to_did()),
-            Err(CryptoError::FingerprintMismatch)
-        ));
     }
 
     #[test]
@@ -373,53 +314,5 @@ mod tests {
                 Err(CryptoError::UnknownAlgorithm { id, .. }) if id == version
             ));
         }
-    }
-
-    #[test]
-    fn from_did_rejects_bad_input() {
-        assert!(Fingerprint::from_did("did:key:z6Mk").is_err());
-        assert!(Fingerprint::from_did("did:zid:0OIl").is_err());
-        let short = format!("{DID_PREFIX}{}", bs58::encode([1u8; 31]).into_string());
-        assert!(Fingerprint::from_did(&short).is_err());
-        let mut wrong_version = v3_bytes(1);
-        wrong_version[0] = 4;
-        let did = format!("{DID_PREFIX}{}", bs58::encode(wrong_version).into_string());
-        assert!(matches!(
-            Fingerprint::from_did(&did),
-            Err(CryptoError::InvalidDid(_))
-        ));
-        // Leading zero bytes: an extra leading '1' adds a byte, so it is rejected.
-        let fp = Fingerprint::from_bytes(&[0u8; 32]).unwrap();
-        let did = fp.to_did();
-        let padded = did.replacen(DID_PREFIX, "did:zid:1", 1);
-        assert!(Fingerprint::from_did(&padded).is_err());
-    }
-
-    #[test]
-    fn from_did_rejects_long_suffix_before_decoding() {
-        // 68 characters that would decode (to more than 49 bytes).
-        let long = format!("{DID_PREFIX}{}", "z".repeat(MAX_DID_SUFFIX_LEN + 1));
-        assert!(matches!(
-            Fingerprint::from_did(&long),
-            Err(CryptoError::InvalidDid(msg)) if msg.contains("longer than 67")
-        ));
-        // A v3 DID never reaches the bound (its first byte is 3), but the
-        // longest 49-byte suffix is 67 characters.
-        assert_eq!(bs58::encode([0xFF; V3_LEN]).into_string().len(), 67);
-        let max = Fingerprint::from_bytes(&v3_bytes(0xFF)).unwrap();
-        assert_eq!(Fingerprint::from_did(&max.to_did()).unwrap(), max);
-        let max_v2 = Fingerprint::from_bytes(&[0xFF; V2_LEN]).unwrap();
-        assert_eq!(max_v2.to_did().len(), DID_PREFIX.len() + 44);
-        assert_eq!(Fingerprint::from_did(&max_v2.to_did()).unwrap(), max_v2);
-    }
-
-    #[test]
-    fn matches_did_mismatch() {
-        let a = Fingerprint::from_bytes(&v3_bytes(1)).unwrap();
-        let b = Fingerprint::from_bytes(&v3_bytes(2)).unwrap();
-        assert!(matches!(
-            a.matches_did(&b.to_did()),
-            Err(CryptoError::FingerprintMismatch)
-        ));
     }
 }

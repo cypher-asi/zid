@@ -5,9 +5,9 @@
 //! diverge and the review's fixes land here.)
 //!
 //! - `derivation`: distinct root keys, identity ids, machine ids, epochs and
-//!   roles give distinct keys and DIDs; capabilities never change key
+//!   roles give distinct keys and fingerprints; capabilities never change key
 //!   material.
-//! - `encoding`: every public encoded type, DIDs included, round-trips
+//! - `encoding`: every public encoded type, fingerprints included, round-trips
 //!   through its encoding and is decoded strictly.
 //! - `shamir`: any threshold-sized subset of shares, in any order, recovers
 //!   the secret, directly and through the shares API.
@@ -30,10 +30,7 @@
 //! derive ML-DSA-87 or ML-KEM-1024 keys run few, and properties that also
 //! sign run fewer.
 //!
-//! **DID length.** Most strings parsed as DIDs are short. `from_did`
-//! refuses a suffix over 67 characters (the longest base58 of a 49-byte v3
-//! fingerprint) before decoding it (code L6, proposal 16), so long ones are
-//! cheap too; `from_did_refuses_long_suffixes` checks that.
+//! Raw fingerprint decoding accepts only the two specified lengths.
 
 mod derivation;
 mod encoding;

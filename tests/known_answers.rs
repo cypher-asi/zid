@@ -1,7 +1,7 @@
 //! Known-answer tests: pin zid's deterministic outputs to fixed bytes.
 //!
 //! Every other test compares the code with itself, so a changed HKDF label,
-//! hash, seed length, byte order, fingerprint label or DID encoding would
+//! hash, seed length, byte order, fingerprint label or fingerprint encoding would
 //! still pass while silently changing every user's keys. These tests compare
 //! with bytes recorded once instead.
 //!
@@ -40,10 +40,10 @@
 //! recorded once in the same way from the 0.5.0 code with the same inputs,
 //! by a throwaway test that was then deleted; no earlier value was changed.
 //! The 0.4.0 identifiers are still checked, read through the migration
-//! API: the v2 fingerprints and DIDs through `fingerprint_v2()`, and the
+//! API: the v2 fingerprints through `fingerprint_v2()`, and the
 //! version 1 machine public key through `MachinePublicKeyV1`.
 //!
-//! - The v3 identity and machine fingerprints and DIDs, also recomputed
+//! - The v3 identity and machine fingerprints, also recomputed
 //!   independently with SHA-384 from the documented layout.
 //! - The version 2 machine public key (`tests/vectors/machine_public_key_v2.hex`),
 //!   deterministic, also checked field by field against the keys in the
@@ -53,9 +53,9 @@
 //!   so only its verification and layout are pinned. Its signed bytes are
 //!   rebuilt by hand and its signature checked with `ml-dsa` directly under
 //!   the literal context.
-//! - The DIDs of three fixed v3 fingerprints.
+//! - Three fixed v3 byte sequences must decode as v3 and round-trip unchanged.
 //!
-//! A mismatch here is a compatibility break: existing keys, DIDs, stored
+//! A mismatch here is a compatibility break: existing keys, fingerprints, stored
 //! signatures or ciphertexts would no longer match. Fix the code, or add a
 //! new derivation version on purpose and keep the old one. Never just
 //! regenerate the vectors to make the test pass.
@@ -69,9 +69,9 @@ use zid::{
     CryptoError, EncapBundle, Fingerprint, FingerprintVersion, IdentitySigningKey,
     IdentityVerifyingKey, KemAlgorithm, MachineCertificate, MachineId, MachineKeyCapabilities,
     MachineKeyPair, MachinePublicKey, MachinePublicKeyV1, NeuralKey, Signature, SignatureAlgorithm,
-    SigningContext, DID_PREFIX, FINGERPRINT_VERSION, KEM_DERIVE_KEY_LABEL,
-    MACHINE_CERTIFICATE_PURPOSE, MACHINE_CERTIFICATE_VERSION, MACHINE_PUBLIC_KEY_VERSION,
-    MAX_DERIVED_KEY_LEN, MAX_SIGNING_CONTEXT_LEN, MIN_DERIVED_KEY_LEN, ML_DSA_87_SIGNATURE_LEN,
+    SigningContext, FINGERPRINT_VERSION, KEM_DERIVE_KEY_LABEL, MACHINE_CERTIFICATE_PURPOSE,
+    MACHINE_CERTIFICATE_VERSION, MACHINE_PUBLIC_KEY_VERSION, MAX_DERIVED_KEY_LEN,
+    MAX_SIGNING_CONTEXT_LEN, MIN_DERIVED_KEY_LEN, ML_DSA_87_SIGNATURE_LEN,
     ML_DSA_87_VERIFYING_KEY_LEN, ML_KEM_1024_CIPHERTEXT_LEN, ML_KEM_1024_ENCAPSULATION_KEY_LEN,
     SIGNING_CONTEXT_PREFIX,
 };
@@ -109,21 +109,15 @@ const MACHINE_KEM_SEED_HEX: &str = "2f70e82a936e1adb75c75f53d2474a90a0d915633335
 
 const IDENTITY_FINGERPRINT_HEX: &str =
     "9cc9778502fa8ec643eb7beae6f17c3f357f3d58a5092c5c69abb95c7065c1f3";
-const IDENTITY_DID: &str = "did:zid:BZ2nC9N8C3UWwT27YbhiyMPhMspdcDWQhz3jwbX5UioC";
 const MACHINE_FINGERPRINT_HEX: &str =
     "c9f4833fc047c30207573ca744d4857748e8ac7919871d7a2dc5a53bb0b023a0";
-const MACHINE_DID: &str = "did:zid:EbMCLi7RiuNUgY5ZmnF6pa9wJz5wXJ9CscwQr51P7Gb1";
 
-/// v3 fingerprints and DIDs (0.5.0). The four values above are the v2 ones
+/// v3 fingerprints (0.5.0). The two values above are the v2 ones
 /// of zid 0.4.0, read through `fingerprint_v2()`.
 const IDENTITY_FINGERPRINT_V3_HEX: &str = "0393793e46ed7886350aeb2ee544597a091274ea4dbb828de5\
                                            dcba1adb79d5567f84d9651e0227266ae9c8ef1455d5700b";
-const IDENTITY_DID_V3: &str =
-    "did:zid:aakLtwdWn5NjF6jez19QnecarAUs3QNoWH5rdyUcRbgASzxsSyxRV4Pwk5Ao42Nr58";
 const MACHINE_FINGERPRINT_V3_HEX: &str = "03d17a877c325c6b0e42b4fac5738766edc6264b6f037f92fe\
                                           a8586ef32b30d785be800b8f8e2bef0402336fa29e3e61f7";
-const MACHINE_DID_V3: &str =
-    "did:zid:crfkrczXKERcmeHzbXtHzxf4NGQHwshWJTLXTjK15aDuJfqURHnSXFqdvW8U5woKhG";
 
 const SHARED_SECRET_HEX: &str = "0d04eb19a4732a0c5e103e3217086834943ea22d997f4859f8889e5bb54cd21f";
 /// Implicit-rejection secret for the bundle with ciphertext byte 0 flipped.
@@ -240,10 +234,6 @@ fn independent_fingerprint(ml_dsa_vk: &[u8]) -> [u8; 32] {
     h.update([0x01]);
     h.update(ml_dsa_vk);
     h.finalize().into()
-}
-
-fn independent_did(fingerprint: &[u8]) -> String {
-    format!("did:zid:{}", bs58::encode(fingerprint).into_string())
 }
 
 /// `x` behind its length as u32 big-endian.
@@ -371,40 +361,21 @@ fn identity_verifying_key_bytes() {
 }
 
 #[test]
-fn identity_fingerprint_and_did() {
+fn identity_fingerprint() {
     // The v2 values of zid 0.4.0, read through the migration API.
     let sk = identity_key();
     let vk = sk.verifying_key();
     let fingerprint = unhex32(IDENTITY_FINGERPRINT_HEX);
     assert_eq!(vk.fingerprint_v2().as_bytes(), &fingerprint);
     assert_eq!(sk.fingerprint_v2().as_bytes(), &fingerprint);
-    assert_eq!(vk.fingerprint_v2().to_did(), IDENTITY_DID);
-    assert_eq!(sk.fingerprint_v2().to_did(), IDENTITY_DID);
-    assert_eq!(vk.fingerprint_v2().to_string(), IDENTITY_DID);
     assert_eq!(vk.fingerprint_v2().version(), FingerprintVersion::V2);
-
+    assert_ne!(vk.fingerprint(), vk.fingerprint_v2());
     let vk_bytes = unhex(IDENTITY_VERIFYING_KEY);
     assert_eq!(independent_fingerprint(&vk_bytes[1..]), fingerprint);
-    assert_eq!(independent_did(&fingerprint), IDENTITY_DID);
-
-    let parsed = Fingerprint::from_did(IDENTITY_DID).unwrap();
-    assert_eq!(parsed.as_bytes(), &fingerprint);
-    assert_eq!(parsed.version(), FingerprintVersion::V2);
-    assert_eq!(parsed, vk.fingerprint_v2());
-    assert!(vk.fingerprint_v2().matches_did(IDENTITY_DID).is_ok());
-    assert!(matches!(
-        vk.fingerprint_v2().matches_did(MACHINE_DID),
-        Err(CryptoError::FingerprintMismatch)
-    ));
-    // `matches_did` is v3 only: the key's own v2 DID does not match it.
-    assert!(matches!(
-        vk.matches_did(IDENTITY_DID),
-        Err(CryptoError::FingerprintMismatch)
-    ));
 }
 
 #[test]
-fn identity_v3_fingerprint_and_did() {
+fn identity_v3_fingerprint() {
     let sk = identity_key();
     let vk = sk.verifying_key();
     let fingerprint = unhex(IDENTITY_FINGERPRINT_V3_HEX);
@@ -412,9 +383,6 @@ fn identity_v3_fingerprint_and_did() {
     assert_eq!(vk.fingerprint().as_bytes(), fingerprint.as_slice());
     assert_eq!(sk.fingerprint().as_bytes(), fingerprint.as_slice());
     assert_eq!(vk.fingerprint().version(), FingerprintVersion::V3);
-    assert_eq!(vk.did(), IDENTITY_DID_V3);
-    assert_eq!(sk.did(), IDENTITY_DID_V3);
-    assert_eq!(vk.fingerprint().to_string(), IDENTITY_DID_V3);
 
     // Role 1 (identity), signature algorithm 1 (ML-DSA-87), the key.
     let vk_bytes = unhex(IDENTITY_VERIFYING_KEY);
@@ -422,16 +390,10 @@ fn identity_v3_fingerprint_and_did() {
         independent_fingerprint_v3(&[&[0x01], &[0x01], &vk_bytes[1..]]),
         fingerprint
     );
-    assert_eq!(independent_did(&fingerprint), IDENTITY_DID_V3);
-
-    let parsed = Fingerprint::from_did(IDENTITY_DID_V3).unwrap();
-    assert_eq!(parsed.as_bytes(), fingerprint.as_slice());
-    assert_eq!(parsed.version(), FingerprintVersion::V3);
-    assert!(vk.matches_did(IDENTITY_DID_V3).is_ok());
-    assert!(matches!(
-        vk.matches_did(MACHINE_DID_V3),
-        Err(CryptoError::FingerprintMismatch)
-    ));
+    assert_eq!(
+        Fingerprint::from_bytes(&fingerprint).unwrap(),
+        vk.fingerprint()
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -527,24 +489,19 @@ fn machine_public_key_v2_bytes() {
 }
 
 #[test]
-fn machine_fingerprint_and_did() {
+fn machine_fingerprint() {
     // The v2 values of zid 0.4.0, read through the migration API.
     let pk = machine_keypair().public_key();
     let fingerprint = unhex32(MACHINE_FINGERPRINT_HEX);
     assert_eq!(pk.fingerprint_v2().as_bytes(), &fingerprint);
-    assert_eq!(pk.fingerprint_v2().to_did(), MACHINE_DID);
+    assert_eq!(pk.fingerprint_v2().version(), FingerprintVersion::V2);
 
     let bytes = unhex(MACHINE_PUBLIC_KEY);
     assert_eq!(independent_fingerprint(&bytes[MPK_DSA]), fingerprint);
-    assert_eq!(independent_did(&fingerprint), MACHINE_DID);
-    // The same ML-DSA key, tagged as an identity key, has the same v2 DID.
+    // The same ML-DSA key, tagged as an identity key, has the same v2 fingerprint.
     let as_identity =
         IdentityVerifyingKey::from_bytes(&[&[0x01][..], &bytes[MPK_DSA]].concat()).unwrap();
     assert_eq!(as_identity.fingerprint_v2().as_bytes(), &fingerprint);
-    assert!(as_identity
-        .fingerprint_v2()
-        .matches_did(MACHINE_DID)
-        .is_ok());
 
     // The v2 fingerprint covers only the ML-DSA key, not caps or epoch.
     let other_caps = zid::derive_machine_keypair(
@@ -556,24 +513,19 @@ fn machine_fingerprint_and_did() {
     )
     .unwrap();
     assert_eq!(
-        other_caps.public_key().fingerprint_v2().to_did(),
-        MACHINE_DID
+        other_caps.public_key().fingerprint_v2().as_bytes(),
+        &fingerprint
     );
 }
 
 #[test]
-fn machine_v3_fingerprint_and_did() {
+fn machine_v3_fingerprint() {
     let pk = machine_keypair().public_key();
     let fingerprint = unhex(MACHINE_FINGERPRINT_V3_HEX);
     assert_eq!(fingerprint.len(), Fingerprint::LEN);
     assert_eq!(pk.fingerprint().as_bytes(), fingerprint.as_slice());
     assert_eq!(pk.fingerprint().version(), FingerprintVersion::V3);
-    assert_eq!(pk.did(), MACHINE_DID_V3);
-    assert!(pk.matches_did(MACHINE_DID_V3).is_ok());
-    assert!(matches!(
-        pk.matches_did(MACHINE_DID),
-        Err(CryptoError::FingerprintMismatch)
-    ));
+    assert_ne!(pk.fingerprint(), pk.fingerprint_v2());
 
     // Role 2 (machine), signature algorithm 1 and the ML-DSA-87 key, KEM
     // algorithm 1 and the ML-KEM-1024 key.
@@ -582,20 +534,18 @@ fn machine_v3_fingerprint_and_did() {
         independent_fingerprint_v3(&[&[0x02], &[0x01], &bytes[MPK_DSA], &[0x01], &bytes[MPK_KEM]]),
         fingerprint
     );
-    assert_eq!(independent_did(&fingerprint), MACHINE_DID_V3);
     assert_eq!(
-        Fingerprint::from_did(MACHINE_DID_V3).unwrap().as_bytes(),
-        fingerprint.as_slice()
+        Fingerprint::from_bytes(&fingerprint).unwrap(),
+        pk.fingerprint()
     );
 
-    // The same ML-DSA key as an identity key has another v3 DID: the role
+    // The same ML-DSA key as an identity key has another v3 fingerprint: the role
     // is part of the fingerprint.
     let as_identity =
         IdentityVerifyingKey::from_bytes(&[&[0x01][..], &bytes[MPK_DSA]].concat()).unwrap();
-    assert_ne!(as_identity.did(), MACHINE_DID_V3);
     assert_ne!(as_identity.fingerprint(), pk.fingerprint());
 
-    // Capabilities and epoch stay out of the DID.
+    // Capabilities and epoch stay out of the fingerprint.
     let other_caps = zid::derive_machine_keypair(
         &neural_key(),
         IDENTITY,
@@ -604,40 +554,31 @@ fn machine_v3_fingerprint_and_did() {
         MachineKeyCapabilities::SIGN,
     )
     .unwrap();
-    assert_eq!(other_caps.public_key().did(), MACHINE_DID_V3);
+    assert_eq!(
+        other_caps.public_key().fingerprint().as_bytes(),
+        fingerprint.as_slice()
+    );
 }
 
 // ---------------------------------------------------------------------------
-// Fingerprints and DIDs without any key
+// Fingerprints without any key
 // ---------------------------------------------------------------------------
 
 #[test]
-fn fixed_fingerprint_dids() {
+fn fixed_fingerprint_bytes() {
     let mut sequential = [0u8; 32];
     for (i, b) in sequential.iter_mut().enumerate() {
         *b = i as u8;
     }
-    let cases: [([u8; 32], &str); 3] = [
-        ([0x00; 32], "did:zid:11111111111111111111111111111111"),
-        (
-            sequential,
-            "did:zid:1thX6LZfHDZZKUs92febYZhYRcXddmzfzF2NvTkPNE",
-        ),
-        (
-            [0xff; 32],
-            "did:zid:JEKNVnkbo3jma5nREBBJCDoXFVeKkD56V3xKrvRmWxFG",
-        ),
-    ];
-    for (bytes, did) in cases {
+    for bytes in [[0; 32], sequential, [0xff; 32]] {
         let fp = Fingerprint::from_bytes(&bytes).unwrap();
         assert_eq!(fp.version(), FingerprintVersion::V2);
-        assert_eq!(fp.to_did(), did);
-        assert_eq!(Fingerprint::from_did(did).unwrap().as_bytes(), &bytes);
+        assert_eq!(fp.as_bytes(), &bytes);
     }
 }
 
 #[test]
-fn fixed_v3_fingerprint_dids() {
+fn fixed_v3_fingerprint_bytes() {
     let v3 = |fill: &dyn Fn(usize) -> u8| -> [u8; 49] {
         let mut bytes = [0u8; 49];
         for (i, b) in bytes.iter_mut().enumerate() {
@@ -646,26 +587,10 @@ fn fixed_v3_fingerprint_dids() {
         bytes[0] = FINGERPRINT_VERSION;
         bytes
     };
-    let cases: [([u8; 49], &str); 3] = [
-        (
-            v3(&|_| 0x00),
-            "did:zid:VAz7jYHaobtCActohq8yTtZ7hSELVsbNvTLvosKBJMjF9rLMy7jLtAQCGWtiXGfibh",
-        ),
-        (
-            v3(&|i| i as u8),
-            "did:zid:VD8VAyga6TddsHaCod1tCZR232BJWoPQYZ8tn9Wwi6WzwVjYaN3WieRwe1HuaKzGsR",
-        ),
-        (
-            v3(&|_| 0xff),
-            "did:zid:eZeVK43n58qvZAC5GmrJHX59vuySzq8AtwTa5VREjUdzY8n9d9yTWYsG2MXHhMtd8a",
-        ),
-    ];
-    for (bytes, did) in cases {
+    for bytes in [v3(&|_| 0), v3(&|i| i as u8), v3(&|_| 0xff)] {
         let fp = Fingerprint::from_bytes(&bytes).unwrap();
         assert_eq!(fp.version(), FingerprintVersion::V3);
-        assert_eq!(fp.to_did(), did);
-        assert_eq!(independent_did(&bytes), did);
-        assert_eq!(Fingerprint::from_did(did).unwrap().as_bytes(), &bytes);
+        assert_eq!(fp.as_bytes(), &bytes);
     }
 }
 
@@ -1098,21 +1023,21 @@ mod shamir {
     }
 
     /// The stored 0.4.0 shares recover the pinned identity, checked
-    /// against its v3 DID and against the v2 DID that 0.4.0 stored with
+    /// against its v3 fingerprint and against the v2 fingerprint that 0.4.0 stored with
     /// them (accepted as the expected identity until 0.6.0).
     #[test]
     fn stored_shares_give_the_pinned_keys() {
         let all = shares();
-        let v3 = Fingerprint::from_did(IDENTITY_DID_V3).unwrap();
-        let v2 = Fingerprint::from_did(IDENTITY_DID).unwrap();
+        let v3 = Fingerprint::from_bytes(&unhex(IDENTITY_FINGERPRINT_V3_HEX)).unwrap();
+        let v2 = Fingerprint::from_bytes(&unhex(IDENTITY_FINGERPRINT_HEX)).unwrap();
         for expected in [&v3, &v2] {
             let info = zid::verify_shares(&all[1..], IDENTITY, expected).unwrap();
-            assert_eq!(info.verifying_key.fingerprint_v2().to_did(), IDENTITY_DID);
-            assert_eq!(info.did, IDENTITY_DID_V3);
+            assert_eq!(info.verifying_key.fingerprint_v2(), v2);
+            assert_eq!(info.fingerprint, v3);
             assert_eq!(info.verifying_key.to_bytes(), unhex(IDENTITY_VERIFYING_KEY));
         }
         let unchecked = zid::identity_from_shares(&all[..2], IDENTITY).unwrap();
-        assert_eq!(unchecked.did, IDENTITY_DID_V3);
+        assert_eq!(unchecked.fingerprint, v3);
 
         let kp = zid::derive_machine_keypair_from_shares(
             &all[..2],
@@ -1135,8 +1060,8 @@ mod shamir {
         assert!(vk.verify(&ctx, b"m", &sig).is_ok());
     }
 
-    /// Any other expected identity is refused: another identity id's DID,
-    /// the machine DID, and the pinned DID with the shares of a different
+    /// Any other expected identity is refused: another identity id's fingerprint,
+    /// the machine fingerprint, and the pinned fingerprint with the shares of a different
     /// identity id.
     #[test]
     fn stored_shares_refuse_other_expected_identities() {
@@ -1150,7 +1075,7 @@ mod shamir {
                 Err(CryptoError::FingerprintMismatch)
             ));
         }
-        let pinned = Fingerprint::from_did(IDENTITY_DID_V3).unwrap();
+        let pinned = Fingerprint::from_bytes(&unhex(IDENTITY_FINGERPRINT_V3_HEX)).unwrap();
         assert!(matches!(
             zid::verify_shares(&all, other_id, &pinned),
             Err(CryptoError::FingerprintMismatch)
@@ -1162,7 +1087,7 @@ mod shamir {
     #[test]
     fn stored_shares_issue_the_pinned_certificate() {
         let all = shares();
-        let expected = Fingerprint::from_did(IDENTITY_DID_V3).unwrap();
+        let expected = Fingerprint::from_bytes(&unhex(IDENTITY_FINGERPRINT_V3_HEX)).unwrap();
         let pk = MachinePublicKey::from_bytes(&unhex(MACHINE_PUBLIC_KEY_V2)).unwrap();
         let cert = zid::issue_machine_certificate_with_shares(
             &all[1..],
@@ -1200,7 +1125,6 @@ fn wire_constants() {
     assert_eq!(MACHINE_CERTIFICATE_PURPOSE, "machine-cert");
     assert_eq!(FINGERPRINT_VERSION, 3);
     assert_eq!((Fingerprint::LEN, Fingerprint::V2_LEN), (49, 32));
-    assert_eq!(DID_PREFIX, "did:zid:");
     assert_eq!(SIGNING_CONTEXT_PREFIX, "zid:v3:");
     assert_eq!(MAX_SIGNING_CONTEXT_LEN, 255);
     assert_eq!(KEM_DERIVE_KEY_LABEL, "zid:v3:kem-derive-key");

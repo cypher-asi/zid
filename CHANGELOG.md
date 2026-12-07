@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Breaking changes
+
+- zid no longer issues, parses or matches `did:zid:` strings. Use a key's
+  `fingerprint()` and compare typed `Fingerprint` values. `IdentityBundle`
+  and `IdentityInfo` expose `fingerprint: Fingerprint` instead of `did`.
+  The base58 dependency and `CryptoError::InvalidDid` are gone.
+- Before upgrading, use zid 0.5.0 to parse each trusted stored DID and export
+  its fingerprint bytes. Load those bytes with `Fingerprint::from_bytes`;
+  see [Migrating stored DIDs](README.md#migrating-stored-dids). Fingerprint
+  derivation, v2 migration checks and key, signature, share and certificate
+  encodings are unchanged.
+
 ## 0.5.0
 
 The security review's release. zid diverges from the-grid: `src/` and

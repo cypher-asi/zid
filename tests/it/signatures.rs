@@ -326,7 +326,7 @@ fn machine_public_key_v1_is_read_separately() {
         MachineKeyCapabilities::FULL_DEVICE
     );
     assert_eq!(read.claimed_epoch(), 3);
-    assert_eq!(read.into_key().did(), pk.did());
+    assert_eq!(read.into_key().fingerprint(), pk.fingerprint());
     assert!(matches!(
         MachinePublicKeyV1::from_bytes(&pk.to_bytes()),
         Err(CryptoError::UnknownAlgorithm { id: 2, .. })

@@ -198,21 +198,9 @@ impl MachinePublicKey {
     ///
     /// **Migration only, removed in 0.6.0.** It does not cover the ML-KEM
     /// key (review finding code H1): use it only to recognise a machine
-    /// `did:zid:` stored before 0.5.0, never to authenticate the machine.
+    /// fingerprint stored before 0.5.0, never to authenticate the machine.
     pub fn fingerprint_v2(&self) -> Fingerprint {
         Fingerprint::v2(SignatureAlgorithm::MlDsa87, &self.ml_dsa_bytes())
-    }
-
-    /// `did:zid:` identifier (v3) of the machine.
-    pub fn did(&self) -> String {
-        self.fingerprint().to_did()
-    }
-
-    /// Check that `did` is this machine's v3 DID. A v2 DID is a
-    /// [`CryptoError::FingerprintMismatch`]; see
-    /// [`fingerprint_v2`](Self::fingerprint_v2).
-    pub fn matches_did(&self, did: &str) -> Result<(), CryptoError> {
-        self.fingerprint().matches_did(did)
     }
 
     /// ML-DSA-87 verifying key bytes (2592).
@@ -340,13 +328,13 @@ mod tests {
         let pk = kp.public_key();
         let back = MachinePublicKey::from_bytes(&pk.to_bytes()).unwrap();
         assert_eq!(back, pk);
-        assert_eq!(back.did(), pk.did());
+        assert_eq!(back.fingerprint(), pk.fingerprint());
         assert_eq!(kp.epoch(), 7);
         assert_eq!(kp.capabilities(), MachineKeyCapabilities::SIGN);
     }
 
     #[test]
-    fn machine_did_is_not_the_identity_did_of_its_ml_dsa_key() {
+    fn machine_fingerprint_is_not_the_identity_fingerprint_of_its_ml_dsa_key() {
         let pk = keypair().public_key();
         let identity_view = crate::IdentityVerifyingKey::from_bytes(
             &[
@@ -357,10 +345,6 @@ mod tests {
         )
         .unwrap();
         assert_ne!(identity_view.fingerprint(), pk.fingerprint());
-        assert!(matches!(
-            pk.matches_did(&identity_view.did()),
-            Err(CryptoError::FingerprintMismatch)
-        ));
         // In v2 they were the same, which is what v3 fixes.
         assert_eq!(identity_view.fingerprint_v2(), pk.fingerprint_v2());
     }

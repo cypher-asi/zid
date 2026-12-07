@@ -61,9 +61,9 @@ fn capabilities_do_not_change_key_material() {
     assert_eq!(a.ml_dsa_bytes(), b.ml_dsa_bytes());
     assert_eq!(a.ml_kem_bytes(), b.ml_kem_bytes());
     // Capabilities are stated by a certificate, not by the key encoding
-    // or the DID.
+    // or the fingerprint.
     assert_eq!(a.to_bytes(), b.to_bytes());
-    assert_eq!(a.did(), b.did());
+    assert_eq!(a.fingerprint(), b.fingerprint());
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn identity_and_machine_labels_are_distinct() {
         identity.verifying_key().ml_dsa_bytes(),
         machine.ml_dsa_bytes()
     );
-    assert_ne!(identity.did(), machine.did());
+    assert_ne!(identity.fingerprint(), machine.fingerprint());
 }
 
 #[test]

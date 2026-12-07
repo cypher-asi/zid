@@ -3,7 +3,7 @@
 //! A [`MachineCertificate`] is the identity's statement that a machine,
 //! named by its v3 fingerprint, belongs to the identity with the given
 //! capabilities and epoch. It is what authenticates capabilities and epoch,
-//! which are not part of the machine's DID, and what ties a machine to its
+//! which are not part of the machine's fingerprint, and what ties a machine to its
 //! identity (review finding code H1).
 //!
 //! Encoding, version 1 (4783 bytes), where `lp(x)` is `x` behind its length

@@ -1,5 +1,5 @@
 //! Encode/decode round trips and strict decoding for every public encoded
-//! type: DIDs, verifying keys, machine public keys, signatures,
+//! type: fingerprints, verifying keys, machine public keys, signatures,
 //! encapsulation bundles, Shamir shares, and the serde implementations.
 
 use proptest::collection::vec;
@@ -11,17 +11,11 @@ use zid::{
     CryptoError, EncapBundle, Fingerprint, FingerprintVersion, IdentityId, IdentitySigningKey,
     IdentityVerifyingKey, KemAlgorithm, MachineId, MachineKeyCapabilities, MachineKeyPair,
     MachinePublicKey, MachinePublicKeyV1, ShamirShare, Signature, SignatureAlgorithm,
-    SigningContext, DID_PREFIX, FINGERPRINT_VERSION, MACHINE_PUBLIC_KEY_VERSION,
-    ML_DSA_87_SIGNATURE_LEN, ML_DSA_87_VERIFYING_KEY_LEN, ML_KEM_1024_CIPHERTEXT_LEN,
-    ML_KEM_1024_ENCAPSULATION_KEY_LEN,
+    SigningContext, FINGERPRINT_VERSION, MACHINE_PUBLIC_KEY_VERSION, ML_DSA_87_SIGNATURE_LEN,
+    ML_DSA_87_VERIFYING_KEY_LEN, ML_KEM_1024_CIPHERTEXT_LEN, ML_KEM_1024_ENCAPSULATION_KEY_LEN,
 };
 
 use crate::{capabilities, config, distinct_pair, epoch, fail, id_bytes, message, Tier};
-
-/// Base58 of 49 bytes (a v3 fingerprint) is at most 67 characters.
-const MAX_DID_LEN: usize = DID_PREFIX.len() + 67;
-/// Base58 of 32 bytes (a v2 fingerprint) is at most 44 characters.
-const MAX_V2_DID_LEN: usize = DID_PREFIX.len() + 44;
 
 /// ML-KEM-1024 modulus.
 const KEM_Q: u16 = 3329;
@@ -102,25 +96,6 @@ fn reencode_v1(key: &MachinePublicKeyV1) -> Vec<u8> {
     )
 }
 
-/// The patterns below use the base58 alphabet of `did:zid:`,
-/// `[1-9A-HJ-NP-Za-km-z]`; suffixes reach 68 characters, one past the 67
-/// that `from_did` decodes.
-///
-/// Strings worth parsing as DIDs, all short: base58 suffixes around the
-/// 32-byte (v2, 44 characters) and 49-byte (v3, 66 to 67 characters)
-/// lengths, leading `1`s, arbitrary text, and wrong prefixes.
-fn did_like() -> impl Strategy<Value = String> {
-    prop_oneof![
-        "[1-9A-HJ-NP-Za-km-z]{42,45}".prop_map(|s| format!("{DID_PREFIX}{s}")),
-        "[1-9A-HJ-NP-Za-km-z]{64,68}".prop_map(|s| format!("{DID_PREFIX}{s}")),
-        "1{1,3}[1-9A-HJ-NP-Za-km-z]{40,44}".prop_map(|s| format!("{DID_PREFIX}{s}")),
-        "1{1,3}[1-9A-HJ-NP-Za-km-z]{62,65}".prop_map(|s| format!("{DID_PREFIX}{s}")),
-        "[1-9A-HJ-NP-Za-km-z]{0,68}".prop_map(|s| format!("{DID_PREFIX}{s}")),
-        "\\PC{0,68}".prop_map(|s| format!("{DID_PREFIX}{s}")),
-        "[a-z:]{0,12}[1-9A-HJ-NP-Za-km-z]{0,68}",
-    ]
-}
-
 /// The error of a decoder that met an unknown tag or version byte.
 fn is_unknown_algorithm<T>(result: &Result<T, CryptoError>) -> bool {
     matches!(result, Err(CryptoError::UnknownAlgorithm { .. }))
@@ -162,82 +137,31 @@ fn assert_wrong_lengths_rejected<T>(
 proptest! {
     #![proptest_config(config(Tier::Bytes))]
 
-    /// A v2 fingerprint (zid 0.4.0): any 32 bytes.
     #[test]
-    fn fingerprint_v2_did_round_trips(bytes in any::<[u8; 32]>()) {
+    fn v2_fingerprint_round_trips(bytes in any::<[u8; 32]>()) {
         let fp = Fingerprint::from_bytes(&bytes).map_err(fail)?;
         prop_assert_eq!(fp.version(), FingerprintVersion::V2);
-        let did = fp.to_did();
-        prop_assert!(did.starts_with(DID_PREFIX));
-        prop_assert!(did.len() <= MAX_V2_DID_LEN, "{} characters", did.len());
-        let parsed = Fingerprint::from_did(&did).map_err(fail)?;
-        prop_assert_eq!(parsed, fp);
-        prop_assert_eq!(parsed.version(), FingerprintVersion::V2);
-        prop_assert_eq!(fp.to_string(), did.clone());
-        prop_assert!(fp.matches_did(&did).is_ok());
         prop_assert_eq!(fp.as_bytes(), &bytes[..]);
     }
 
-    /// A v3 fingerprint: the version byte, then any 48 bytes. It is never
-    /// equal to a v2 fingerprint.
     #[test]
-    fn fingerprint_v3_did_round_trips(hash in any::<[u8; 48]>()) {
-        let fp = v3_fingerprint(&hash)?;
+    fn distinct_v3_hashes_have_distinct_fingerprints((a, b) in distinct_pair(any::<[u8; 48]>())) {
+        let fp = v3_fingerprint(&a)?;
         prop_assert_eq!(fp.version(), FingerprintVersion::V3);
-        prop_assert_eq!(fp.as_bytes().len(), Fingerprint::LEN);
         prop_assert_eq!(fp.as_bytes()[0], FINGERPRINT_VERSION);
-        prop_assert_eq!(&fp.as_bytes()[1..], &hash[..]);
-        let did = fp.to_did();
-        prop_assert!(did.starts_with(DID_PREFIX));
-        prop_assert!(did.len() <= MAX_DID_LEN, "{} characters", did.len());
-        let parsed = Fingerprint::from_did(&did).map_err(fail)?;
-        prop_assert_eq!(parsed, fp);
-        prop_assert_eq!(parsed.version(), FingerprintVersion::V3);
-        prop_assert_eq!(fp.to_string(), did.clone());
-        prop_assert!(fp.matches_did(&did).is_ok());
-
-        let v2 = Fingerprint::from_bytes(&hash[..Fingerprint::V2_LEN]).map_err(fail)?;
-        prop_assert_ne!(fp, v2);
-        prop_assert!(matches!(
-            fp.matches_did(&v2.to_did()),
-            Err(CryptoError::FingerprintMismatch)
-        ));
-        prop_assert!(matches!(
-            v2.matches_did(&did),
-            Err(CryptoError::FingerprintMismatch)
-        ));
-    }
-
-    /// Code L6: a suffix over 67 characters is refused whatever it holds,
-    /// before base58 decoding (which is quadratic in its input).
-    #[test]
-    fn from_did_refuses_long_suffixes(suffix in "[1-9A-HJ-NP-Za-km-z]{68,2000}") {
-        let did = format!("{DID_PREFIX}{suffix}");
-        let refused = matches!(
-            Fingerprint::from_did(&did),
-            Err(CryptoError::InvalidDid(msg)) if msg.contains("longer than 67")
-        );
-        prop_assert!(refused);
+        prop_assert_eq!(&fp.as_bytes()[1..], &a[..]);
+        prop_assert_ne!(fp, v3_fingerprint(&b)?);
+        prop_assert_ne!(fp, Fingerprint::from_bytes(&a[..32]).map_err(fail)?);
     }
 
     #[test]
-    fn distinct_fingerprints_have_distinct_dids(
-        (a, b) in distinct_pair(any::<[u8; 48]>()),
-    ) {
-        let (a, b) = (v3_fingerprint(&a)?, v3_fingerprint(&b)?);
-        prop_assert_ne!(a.to_did(), b.to_did());
-        prop_assert!(matches!(
-            a.matches_did(&b.to_did()),
-            Err(CryptoError::FingerprintMismatch)
-        ));
-    }
-
-    /// Only canonical DIDs parse: whatever `from_did` accepts, `to_did`
-    /// gives back exactly.
-    #[test]
-    fn from_did_accepts_only_canonical_dids(did in did_like()) {
-        if let Ok(fp) = Fingerprint::from_did(&did) {
-            prop_assert_eq!(fp.to_did(), did);
+    fn fingerprint_decoder_is_strict(bytes in vec(any::<u8>(), 0..70)) {
+        let result = Fingerprint::from_bytes(&bytes);
+        match bytes.len() {
+            32 => prop_assert_eq!(result.as_ref().map_err(fail)?.as_bytes(), bytes.as_slice()),
+            49 if bytes[0] == FINGERPRINT_VERSION => prop_assert_eq!(result.as_ref().map_err(fail)?.as_bytes(), bytes.as_slice()),
+            49 => prop_assert!(is_unknown_algorithm(&result)),
+            _ => prop_assert!(result.is_err()),
         }
     }
 
@@ -481,13 +405,12 @@ proptest! {
         prop_assert_eq!(bytes[1..].to_vec(), vk.ml_dsa_bytes());
         let decoded = IdentityVerifyingKey::from_bytes(&bytes).map_err(fail)?;
         prop_assert_eq!(&decoded, &vk);
-        prop_assert_eq!(decoded.did(), vk.did());
-        prop_assert!(decoded.matches_did(&vk.did()).is_ok());
+        prop_assert_eq!(decoded.fingerprint(), vk.fingerprint());
         assert_wrong_lengths_rejected(&bytes, IdentityVerifyingKey::from_bytes, &extra)?;
     }
 
     /// The public key holds only the two keys: capabilities and epoch stay
-    /// with the key pair, and change neither the encoding nor the DID.
+    /// with the key pair, and change neither the encoding nor the fingerprint.
     #[test]
     fn machine_public_key_round_trips(
         pair in machine_key_pair(),
@@ -501,8 +424,7 @@ proptest! {
         prop_assert_eq!(bytes[0], MACHINE_PUBLIC_KEY_VERSION);
         let decoded = MachinePublicKey::from_bytes(&bytes).map_err(fail)?;
         prop_assert_eq!(&decoded, &pk);
-        prop_assert_eq!(decoded.did(), pk.did());
-        prop_assert!(decoded.matches_did(&pk.did()).is_ok());
+        prop_assert_eq!(decoded.fingerprint(), pk.fingerprint());
         assert_wrong_lengths_rejected(&bytes, MachinePublicKey::from_bytes, &extra)?;
 
         // The 0.4.0 encoding of the same keys, with any claims, reads back

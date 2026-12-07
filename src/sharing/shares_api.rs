@@ -15,7 +15,7 @@
 //!   [`identity_from_shares`] skips the check, and says so in its name.
 //! - **Expected identities of version 2 are accepted until 0.6.0.** A v3
 //!   fingerprint is compared with the recovered key's v3 fingerprint, a v2
-//!   one (the DID stored with shares by zid 0.4.0) with its v2 fingerprint.
+//!   one with its v2 fingerprint.
 //!   Both are constant-time comparisons of [`Fingerprint`] values, and a
 //!   machine fingerprint never matches.
 
@@ -34,8 +34,8 @@ use crate::types::{IdentityId, MachineId};
 
 /// Everything returned after generating a new identity.
 ///
-/// Store [`did`](Self::did) next to the shares (it is public), and pass
-/// `Fingerprint::from_did(&did)?` as the expected identity when recovering.
+/// Keep a trusted copy of the public [`fingerprint`](Self::fingerprint)
+/// and pass it as the expected identity when recovering.
 #[derive(Debug)]
 pub struct IdentityBundle {
     /// Shamir shares of the root secret.
@@ -44,8 +44,8 @@ pub struct IdentityBundle {
     pub threshold: usize,
     /// Public verifying key for the identity.
     pub verifying_key: IdentityVerifyingKey,
-    /// `did:zid:` identifier (v3) of the verifying key.
-    pub did: String,
+    /// Version 3 fingerprint of the verifying key.
+    pub fingerprint: Fingerprint,
 }
 
 /// Public identity info recovered from shares (no secret material).
@@ -53,15 +53,18 @@ pub struct IdentityBundle {
 pub struct IdentityInfo {
     /// Public verifying key for the identity.
     pub verifying_key: IdentityVerifyingKey,
-    /// `did:zid:` identifier (v3) of the verifying key.
-    pub did: String,
+    /// Version 3 fingerprint of the verifying key.
+    pub fingerprint: Fingerprint,
 }
 
 impl IdentityInfo {
     fn of(key: &IdentitySigningKey) -> Self {
         let verifying_key = key.verifying_key();
-        let did = verifying_key.did();
-        Self { verifying_key, did }
+        let fingerprint = verifying_key.fingerprint();
+        Self {
+            verifying_key,
+            fingerprint,
+        }
     }
 }
 
@@ -83,12 +86,12 @@ pub fn generate_identity(
     };
     let verifying_key = derive_identity_signing_key(&nk, identity_id)?.verifying_key();
     drop(nk);
-    let did = verifying_key.did();
+    let fingerprint = verifying_key.fingerprint();
     Ok(IdentityBundle {
         shares,
         threshold,
         verifying_key,
-        did,
+        fingerprint,
     })
 }
 
@@ -96,7 +99,7 @@ pub fn generate_identity(
 ///
 /// Wrong, damaged or too few shares give another identity, not an error.
 /// Use this only when there is nothing to compare with yet, and compare the
-/// returned DID with one you already trust before relying on it. Otherwise
+/// returned fingerprint with one you already trust before relying on it. Otherwise
 /// use [`verify_shares`].
 pub fn identity_from_shares(
     shares: &[ShamirShare],
@@ -113,11 +116,9 @@ pub fn identity_from_shares(
 /// Check that the shares recover the identity `expected` names, and return
 /// it.
 ///
-/// `expected` is the identity's fingerprint, usually
-/// `Fingerprint::from_did(&stored_did)?`: v3, or v2 for a DID stored by zid
-/// 0.4.0 (accepted until 0.6.0). Fails with
-/// [`CryptoError::FingerprintMismatch`] when the shares give another
-/// identity.
+/// `expected` is a trusted identity fingerprint: v3, or v2 from zid 0.4.0
+/// (accepted until 0.6.0). Fails with [`CryptoError::FingerprintMismatch`]
+/// when the shares give another identity.
 pub fn verify_shares(
     shares: &[ShamirShare],
     identity_id: IdentityId,
@@ -257,10 +258,6 @@ mod tests {
         SigningContext::identity("test").unwrap()
     }
 
-    fn fingerprint(bundle: &IdentityBundle) -> Fingerprint {
-        Fingerprint::from_did(&bundle.did).unwrap()
-    }
-
     /// Fingerprints that must be refused for `bundle`'s identity: another
     /// identity's (v3 and v2), and the machine fingerprint of the
     /// identity's own ML-DSA key.
@@ -280,12 +277,12 @@ mod tests {
     #[test]
     fn generate_then_verify_and_sign() {
         let bundle = generate_identity(2, 3, ID).unwrap();
-        let expected = fingerprint(&bundle);
+        let expected = bundle.fingerprint;
         assert_eq!(bundle.shares.len(), 3);
-        assert_eq!(bundle.did, bundle.verifying_key.did());
+        assert_eq!(bundle.fingerprint, bundle.verifying_key.fingerprint());
         let info = verify_shares(&bundle.shares[1..], ID, &expected).unwrap();
         assert_eq!(info.verifying_key, bundle.verifying_key);
-        assert_eq!(info.did, bundle.did);
+        assert_eq!(info.fingerprint, bundle.fingerprint);
         let sig = sign_with_shares(&bundle.shares[..2], ID, &expected, &ctx(), b"hello").unwrap();
         assert!(bundle.verifying_key.verify(&ctx(), b"hello", &sig).is_ok());
     }
@@ -316,7 +313,7 @@ mod tests {
         let machine_key = derive_machine_keypair_from_shares(
             &bundle.shares,
             ID,
-            &fingerprint(&bundle),
+            &bundle.fingerprint,
             MACHINE,
             0,
             caps,
@@ -346,7 +343,7 @@ mod tests {
         }
     }
 
-    /// A v2 expected identity (a DID stored by zid 0.4.0) is accepted for
+    /// A v2 expected identity is accepted for
     /// the right key; the v2 fingerprint of another key is not.
     #[test]
     fn v2_expected_identity_of_the_right_key_is_accepted() {
@@ -354,7 +351,7 @@ mod tests {
         let v2 = bundle.verifying_key.fingerprint_v2();
         assert_eq!(v2.version(), FingerprintVersion::V2);
         let info = verify_shares(&bundle.shares[..2], ID, &v2).unwrap();
-        assert_eq!(info.did, bundle.did);
+        assert_eq!(info.fingerprint, bundle.fingerprint);
         let sig = sign_with_shares(&bundle.shares[1..], ID, &v2, &ctx(), b"m").unwrap();
         assert!(bundle.verifying_key.verify(&ctx(), b"m", &sig).is_ok());
     }
@@ -365,11 +362,11 @@ mod tests {
     fn identity_from_shares_does_not_check() {
         let bundle = generate_identity(3, 5, ID).unwrap();
         let unchecked = identity_from_shares(&bundle.shares[..2], ID).unwrap();
-        assert_ne!(unchecked.did, bundle.did);
+        assert_ne!(unchecked.fingerprint, bundle.fingerprint);
         let checked = identity_from_shares(&bundle.shares[..3], ID).unwrap();
-        assert_eq!(checked.did, bundle.did);
+        assert_eq!(checked.fingerprint, bundle.fingerprint);
         assert!(matches!(
-            verify_shares(&bundle.shares[..2], ID, &fingerprint(&bundle)),
+            verify_shares(&bundle.shares[..2], ID, &bundle.fingerprint),
             Err(CryptoError::FingerprintMismatch)
         ));
     }
@@ -377,7 +374,7 @@ mod tests {
     #[test]
     fn certificate_from_shares_verifies() {
         let bundle = generate_identity(2, 3, ID).unwrap();
-        let expected = fingerprint(&bundle);
+        let expected = bundle.fingerprint;
         let caps = MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT;
         let machine = derive_machine_keypair_from_shares(
             &bundle.shares[1..],

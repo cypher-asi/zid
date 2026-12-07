@@ -262,8 +262,8 @@ fn encapsulate_with_os_randomness(
 impl MachinePublicKey {
     /// Encapsulate a fresh shared secret to this key with OS randomness.
     ///
-    /// The bundle is anonymous. Authenticate this public key (all of it,
-    /// not only its DID) before encapsulating to it, and get keys from the
+    /// The bundle is anonymous. Authenticate the full machine public key
+    /// before encapsulating to it, and get keys from the
     /// secret with [`SharedSecret::derive_key`].
     pub fn encapsulate(&self) -> Result<(SharedSecret, EncapBundle), CryptoError> {
         let (ct, mut key) = encapsulate_with_os_randomness(&self.ml_kem)?;

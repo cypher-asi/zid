@@ -9,10 +9,10 @@
 //! the broken behaviour (review decision 21: no test pins weak behaviour).
 //!
 //! On since zid 0.5.0 (proposal 11, version 3 identifiers):
-//! `machine_did_covers_kem_key` (the DID part of code H1),
-//! `machine_did_differs_from_identity_did_of_same_key` (the DID half of
+//! `machine_fingerprint_covers_kem_key` (the fingerprint part of code H1),
+//! `machine_fingerprint_differs_from_identity_fingerprint_of_same_key` (the fingerprint half of
 //! code M2) and `certificate_authenticates_capabilities_and_epoch` (the rest
-//! of code H1: capabilities and epoch stay out of the DID and are
+//! of code H1: capabilities and epoch stay out of the fingerprint and are
 //! authenticated by the identity-signed machine certificate).
 //!
 //! On since the shares API change (proposals 7 and 12, code H2):
@@ -22,9 +22,7 @@
 //! identity to every function that recovers from shares. No test in this
 //! file is ignored any more.
 //!
-//! Not covered:
-//! - Code L6 (`from_did` is quadratic) is about time, which a deterministic
-//!   test cannot measure, and code L8 is intended behaviour under proposal 7.
+//! Code L8 is intended behaviour under proposal 7.
 
 use proptest::prelude::*;
 use proptest::sample::Index;
@@ -117,13 +115,13 @@ fn position(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 proptest! {
     #![proptest_config(config(Tier::Keys))]
 
-    /// A machine's DID must cover its ML-KEM key: put another machine's
+    /// A machine's fingerprint must cover its ML-KEM key: put another machine's
     /// ML-KEM key into a machine's encoding, and the result either fails to
-    /// decode or has a different DID. The key is found by searching for its
+    /// decode or has a different fingerprint. The key is found by searching for its
     /// bytes, so the test keeps working when the encoding changes. Fixed by
     /// proposal 11 (code H1).
     #[test]
-    fn machine_did_covers_kem_key(
+    fn machine_fingerprint_covers_kem_key(
         sign_seed in any::<[u8; 32]>(),
         (kem_seed, other_kem_seed) in distinct_pair(any::<[u8; 64]>()),
     ) {
@@ -135,7 +133,7 @@ proptest! {
             .ok_or_else(|| TestCaseError::fail("ML-KEM key not found in the encoding"))?;
         forged[at..at + kem.len()].copy_from_slice(&other.ml_kem_bytes());
         if let Ok(decoded) = MachinePublicKey::from_bytes(&forged) {
-            prop_assert_ne!(decoded.did(), victim.did());
+            prop_assert_ne!(decoded.fingerprint(), victim.fingerprint());
         }
     }
 
@@ -185,13 +183,13 @@ proptest! {
     }
 
     /// The same ML-DSA key used as an identity key and as a machine key must
-    /// have two different DIDs: the role is part of what a DID names.
+    /// have two different fingerprints: the role is part of what a fingerprint names.
     ///
     /// The signature half of code M2 is fixed by proposal 13 (signing
-    /// contexts, `tests/it/signatures.rs`); the DID half by the role byte in
+    /// contexts, `tests/it/signatures.rs`); the fingerprint half by the role byte in
     /// the v3 fingerprint of proposal 11.
     #[test]
-    fn machine_did_differs_from_identity_did_of_same_key(
+    fn machine_fingerprint_differs_from_identity_fingerprint_of_same_key(
         sign_seed in any::<[u8; 32]>(),
         kem_seed in any::<[u8; 64]>(),
         caps in capabilities(),
@@ -201,10 +199,10 @@ proptest! {
         let identity = IdentitySigningKey::from_seed(&sign_seed).verifying_key();
         // Precondition: both hold the same ML-DSA-87 key.
         prop_assert_eq!(machine.ml_dsa_bytes(), identity.ml_dsa_bytes());
-        prop_assert_ne!(machine.did(), identity.did());
+        prop_assert_ne!(machine.fingerprint(), identity.fingerprint());
     }
 
-    /// Capabilities and epoch are not in the machine's DID; a certificate
+    /// Capabilities and epoch are not in the machine's fingerprint; a certificate
     /// signed by the identity key authenticates them. A certificate whose
     /// encoded capabilities or epoch were changed never verifies, and one
     /// for another machine key never verifies for this one.
@@ -286,7 +284,7 @@ proptest! {
         let fingerprint = expected.fingerprint();
 
         if let Ok(info) = verify_shares(&damaged, identity, &fingerprint) {
-            prop_assert_eq!(info.did, expected.did(), "verify_shares gave another identity");
+            prop_assert_eq!(info.fingerprint, expected.fingerprint(), "verify_shares gave another identity");
         }
         let ctx = SigningContext::identity("recovery").map_err(fail)?;
         if let Ok(sig) = sign_with_shares(&damaged, identity, &fingerprint, &ctx, b"recovery") {

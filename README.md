@@ -8,9 +8,10 @@ zid 0.4.0 was the ZID of [the-grid](https://github.com/cypher-asi/the-grid)
 releases the fixes of a post-quantum security review as zid's own code:
 signing contexts, a bound KDF for shared secrets, enforced capabilities,
 zid's own Shamir engine with OS-random coefficients and identity-checked
-recovery, and version 3 DIDs with identity-signed machine certificates.
-Keys do not change; DIDs and the machine public key encoding do, and the
-0.4.0 forms are read for migration until 0.6.0. See `CHANGELOG.md` and
+recovery, and version 3 fingerprints with identity-signed machine certificates.
+Keys did not change. For the changes since 0.5.0, including how to migrate
+stored identifiers, see [Migrating stored DIDs](#migrating-stored-dids),
+`CHANGELOG.md` and
 [Tracking the-grid](#tracking-the-grid).
 
 0.4.0 is not compatible with 0.3 or earlier. Ed25519 and X25519 are gone, and
@@ -51,14 +52,13 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
   public key. It is anonymous: the bundle does not identify or authenticate
   the sender. `SharedSecret::derive_key` turns the secret into a key bound
   to a purpose, the recipient's public keys and the bundle.
-- **Fingerprint / DID**: a version 3 fingerprint is 49 bytes, `0x03`
-  followed by SHA-384 over the key's role (identity or machine) and its
-  public keys with their algorithm ids, written as `did:zid:` + base58. A
-  machine DID covers both of the machine's public keys and never equals an
-  identity DID. Version 2 DIDs (32 bytes, SHA3-256 of the ML-DSA key alone,
-  from zid 0.4.0) still parse, and keys compute them with
-  `fingerprint_v2()`, for migration until 0.6.0. Fingerprints compare in
-  constant time, and a v2 and a v3 fingerprint are never equal.
+- **Fingerprint**: `fingerprint()` returns a 49-byte v3 fingerprint: `0x03`
+  followed by SHA-384 over the key's role and its public keys with their
+  algorithm ids. A machine fingerprint binds both public keys and is
+  distinct from an identity fingerprint even for the same signing key.
+  `fingerprint_v2()` computes the legacy 32-byte SHA3-256 fingerprint of
+  the signing key for migration. Fingerprints compare in constant time;
+  fingerprints of different versions never compare equal.
 - **ShamirShare**: a t-of-n share of the NeuralKey (`shamir` feature),
   zeroized on drop and not `Clone`. Recovering from shares always names
   the identity the shares must give (its `Fingerprint`), except in
@@ -80,7 +80,7 @@ NeuralKey (32 B)
 ## Wire formats
 
 Every decoder is strict: an unknown tag or version, a wrong length, a
-non-canonical key or DID, or an unknown capability bit is an error.
+non-canonical key, or an unknown capability bit is an error.
 
 In the new formats an algorithm or version byte comes before each key, a
 field whose length depends on an algorithm or version is written as
@@ -117,9 +117,9 @@ identity: lp("zid:fingerprint:v3") ‖ lp([1]) ‖ lp([sig_alg]) ‖ lp(vk)
 machine:  lp("zid:fingerprint:v3") ‖ lp([2]) ‖ lp([sig_alg]) ‖ lp(vk) ‖ lp([kem_alg]) ‖ lp(ek)
 ```
 
-A DID is `did:zid:` + base58 of the 49 bytes (or of the 32 bytes of a v2
-fingerprint). `Fingerprint::from_did` reads both versions; `version()`
-tells them apart. `did()` and `matches_did()` on keys are v3 only.
+Persist `Fingerprint::as_bytes()` and load with `Fingerprint::from_bytes`.
+Use `version()` to distinguish legacy v2 bytes from v3. Display and debug
+output are not storage formats.
 
 `MACHINE_PUBLIC_KEY_VERSION` is 2, and `MachinePublicKey::from_bytes`
 reads only version 2. `MachinePublicKeyV1` reads the 0.4.0 encoding, whose
@@ -130,9 +130,7 @@ context `zid:v3:identity:machine-cert`, over every byte before
 
 A `Signature` does not record its signing context: the verifier names the
 context it expects. A signing context is at most 255 bytes; its purpose is
-non-empty and uses only `a-z`, `0-9`, `-`, `.`, `_` and `:`. A DID suffix
-longer than 67 characters (the longest 49-byte value) is refused before it
-is decoded.
+non-empty and uses only `a-z`, `0-9`, `-`, `.`, `_` and `:`.
 
 `SharedSecret::derive_key::<N>` (N from 16 to 64) is HKDF-SHA-512 with no
 salt, the shared secret as input key material, and this info:
@@ -160,7 +158,7 @@ Enable `testkit` only from `[dev-dependencies]`, never in a shipped build.
 `cargo test`, and fails if an example here no longer matches its copy there.
 Change an example and its test together.
 
-### Identity keys and DIDs
+### Identity keys and fingerprints
 
 ```rust
 use zid::{
@@ -177,14 +175,16 @@ let ctx = SigningContext::identity("login")?;
 let sig = sk.sign(&ctx, b"hello")?;
 vk.verify(&ctx, b"hello", &sig)?;
 
-let did = vk.did();
-assert!(did.starts_with("did:zid:"));
-vk.matches_did(&did)?;
-assert!(Fingerprint::from_did(&did)? == vk.fingerprint());
+let fingerprint = vk.fingerprint();
+assert_eq!(fingerprint.version(), FingerprintVersion::V3);
+assert_eq!(
+    Fingerprint::from_bytes(fingerprint.as_bytes())?,
+    sk.fingerprint()
+);
 
-// A DID stored by zid 0.4.0 is version 2. Read it for migration only.
-let stored = vk.fingerprint_v2().to_did();
-let old = Fingerprint::from_did(&stored)?;
+// Read stored v2 bytes for migration only.
+let stored = vk.fingerprint_v2();
+let old = Fingerprint::from_bytes(stored.as_bytes())?;
 assert_eq!(old.version(), FingerprintVersion::V2);
 assert!(old == vk.fingerprint_v2());
 # Ok::<(), zid::CryptoError>(())
@@ -259,12 +259,12 @@ use zid::{
 let identity_id = IdentityId::new([1; 16]);
 let bundle = generate_identity(3, 5, identity_id)?;
 
-// Keep the DID with the shares: recovery checks that the shares give
+// Keep the fingerprint with the shares: recovery checks that the shares give
 // this identity. Any 3 of the 5 shares do; the root secret exists only
 // during the call and is zeroized afterwards.
-let expected = Fingerprint::from_did(&bundle.did)?;
+let expected = Fingerprint::from_bytes(bundle.fingerprint.as_bytes())?;
 let info = verify_shares(&bundle.shares[..3], identity_id, &expected)?;
-assert_eq!(info.did, bundle.did);
+assert_eq!(info.fingerprint, bundle.fingerprint);
 
 // Too few, mistyped or altered shares give another root secret, and are
 // refused instead of acting for another identity.
@@ -285,19 +285,41 @@ shares (`verify_shares`, `sign_with_shares`,
 `derive_machine_keypair_from_shares` and
 `issue_machine_certificate_with_shares`) takes the expected identity's
 `Fingerprint` and fails with `FingerprintMismatch` before using a key of
-another identity. The expected fingerprint is v3, or the v2 DID that zid
-0.4.0 stored with its shares, accepted until 0.6.0.
+another identity. Pass a trusted v3 fingerprint, or trusted v2 bytes
+exported from an older installation (see [migration](#migrating-stored-dids)).
 `identity_from_shares` returns the recovered identity without checking it,
 for when there is nothing to compare with yet. `ShamirShare` is not
 `Clone` (copy one with `from_bytes(&share.to_bytes())`), and `to_hex`
 returns a `Zeroizing<String>`.
 
+## Migrating stored DIDs
+
+1. **Before upgrading**, use zid 0.5.0 to parse each already-trusted string
+   with `let fp = Fingerprint::from_did(&stored_did)?;`. If parsing fails,
+   stop migrating that record. Store `fp.as_bytes()` in its place, keeping
+   the same identity or machine association and integrity protection.
+2. **After upgrading**, load the bytes with `Fingerprint::from_bytes(&stored_bytes)?`.
+   For v3, compare the result with the key's `fingerprint()`. Exporting bytes
+   preserves the version; it does not upgrade a v2 fingerprint. **Finish v2
+   migration before 0.6.0**, when v2 fingerprint support ends.
+   - **Identity:** Compare the trusted v2 fingerprint with the verifying key's
+     `fingerprint_v2()`. Only on a match, replace the stored bytes with that
+     key's `fingerprint().as_bytes()` (v3).
+   - **Machine:** A `fingerprint_v2()` match authenticates only the signing
+     key. Independently authenticate the KEM key, for example by verifying a
+     certificate for the full public key and expected machine ID against a
+     trusted identity key. Only then store the machine's v3 fingerprint. If
+     you cannot authenticate the KEM key, leave the record unmigrated.
+3. For share recovery, pass the imported fingerprint as the expected identity.
+   Never create that expectation from `identity_from_shares`: even altered
+   shares can yield a key. A successful decode alone does not establish trust.
+
 ## Security
 
 zid is post-quantum only. It uses the CNSA 2.0 algorithms for signatures
-and key establishment (ML-DSA-87 and ML-KEM-1024), with two caveats: new
-(version 3) DIDs use SHA-384, but the version 2 DIDs that zid still reads
-for migration are SHA3-256, which CNSA 2.0 does not approve as a
+and key establishment (ML-DSA-87 and ML-KEM-1024), with two caveats: v3
+fingerprints use SHA-384, but the v2 fingerprints accepted for migration
+use SHA3-256, which CNSA 2.0 does not approve as a
 general-purpose hash; and the implementations (the pre-1.0 `ml-dsa` and
 `ml-kem` crates) are neither audited nor validated. zid does not claim to
 comply with CNSA 2.0.
@@ -309,18 +331,17 @@ are what is left (see
 [`docs/upstream-proposals.md`](docs/upstream-proposals.md) for each
 fix):
 
-- **Check a machine's certificate before using its key.** Since 0.5.0 a
-  machine DID covers both public keys, so a swapped KEM key changes it.
-  The DID still does not say which identity the machine belongs to or what
+- **Check a machine's certificate before using its key.** A v3 machine
+  fingerprint covers both public keys, so a swapped KEM key changes it.
+  The fingerprint does not say which identity the machine belongs to or what
   it may do: verify its `MachineCertificate` with the identity key you
   trust before you encapsulate to the machine or accept its signatures.
 - **Pass the identity you expect when recovering from shares.** A wrong,
   altered or missing share interpolates to a different root secret.
   Since 0.5.0 every function that uses the recovered key takes the
   expected `Fingerprint` and refuses another identity; pass one you
-  already trust (the DID stored with the shares), never one computed
-  from the same shares. `identity_from_shares` does not check: compare
-  its `did` yourself.
+  already trust, never one computed from the same shares. `identity_from_shares`
+  does not check: compare the returned `fingerprint` with a trusted value.
 - **Give every protocol message its own signing purpose.** Since 0.5.0
   each signature is bound to a `SigningContext`, and a key accepts only
   contexts of its own role, but zid cannot tell two of your protocols apart
@@ -337,12 +358,8 @@ fix):
   from a `MachineCertificate` that verified. `MachinePublicKey` no longer
   carries them, and the ones `MachinePublicKeyV1` reads from 0.4.0 bytes
   are unauthenticated claims.
-- **Accept version 2 DIDs only for migration.** `did()` and
-  `matches_did()` are v3. A DID stored by 0.4.0 parses with
-  `Fingerprint::from_did` (check `version()`) and compares with
-  `fingerprint_v2()`; a machine's v2 DID covers only its ML-DSA key. v2
-  DIDs, `fingerprint_v2()`, a v2 expected identity for shares and
-  `MachinePublicKeyV1` are removed in 0.6.0.
+- **Accept v2 fingerprints only for migration.** A machine's v2 fingerprint
+  covers only its ML-DSA key. Use v3 for new records.
 - **There is no forward secrecy, and zid is not a session protocol.** Every
   machine KEM key of every epoch derives from the root secret, so whoever
   gets the root secret or enough shares can decrypt everything recorded.
@@ -388,7 +405,7 @@ grid commit `ce78353` (2026-12-06). From 0.5.0 zid diverges from the-grid
   inside another workspace.
 - This README, `tests/readme.rs` (the README example tests),
   `tests/known_answers.rs` and `tests/vectors/` (known-answer tests that
-  pin keys, DIDs and encodings, first recorded from grid `ce78353`),
+  pin keys, fingerprint bytes and encodings, first recorded from grid `ce78353`),
   `tests/properties/`, `CHANGELOG.md`, `Cargo.lock`, `deny.toml` and
   `docs/` belong to this repo. Every ported change must pass the
   known-answer tests unchanged.
