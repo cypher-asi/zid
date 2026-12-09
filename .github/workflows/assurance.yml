@@ -97,7 +97,7 @@ jobs:
             tests: >-
               sharing::gf256::tests::mul_matches_reference_for_every_product
               sharing::gf256::tests::mul_is_commutative_and_has_identity
-              sharing::shamir::tests::every_bit_flip_of_a_version_1_share_is_refused
+              sharing::shamir::tests::every_bit_flip_of_a_share_is_refused
               sharing::shamir::tests::every_threshold_subset_of_255_shares_recovers
               sharing::shares_api::tests::generate_then_verify_and_sign
               ops::derivation::tests::hkdf_expand_into_limits

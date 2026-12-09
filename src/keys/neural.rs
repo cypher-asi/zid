@@ -380,9 +380,14 @@ mod tests {
         }
     }
 
-    /// Entropy exactly at the threshold passes, as with the 0.7.0 formula:
-    /// two values eight times each and sixteen values once give
+    /// Entropy exactly at the threshold is not low: two values eight times
+    /// each and sixteen values once give
     /// `2 * (8/32) * 2 + 16 * (1/32) * 5 = 3.5` bits.
+    ///
+    /// The integer check decides this exactly. The 0.7.0 formula sums
+    /// `log2` results, which Rust does not promise are correctly rounded
+    /// (and Miri varies them on purpose), so it gives 3.5 only to within
+    /// rounding, and is compared that way here.
     #[test]
     fn entropy_exactly_at_the_threshold_is_not_low() {
         let mut key = [0u8; 32];
@@ -396,7 +401,7 @@ mod tests {
             };
         }
         let counts = occurrence_counts(&key);
-        assert_eq!(reference::shannon_entropy(&key), 3.5);
+        assert!((reference::shannon_entropy(&key) - 3.5).abs() < 1e-12);
         assert!(!has_low_shannon_entropy(&counts));
         // One more repeat tips it over.
         key[16] = 0xa0;

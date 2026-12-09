@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+Tests and CI only; the library's code is that of 0.9.0.
+
+### Fixed
+
+- **The Miri job failed on `main`.** A unit test compared the 0.7.0
+  entropy formula, a sum of `log2` results, with 3.5 for exact equality.
+  Rust does not promise that `log2` is correctly rounded, and Miri varies
+  it on purpose, so the sum came out as 3.499999999999999 once the set of
+  tests changed in 0.9.0. The test now compares within rounding. The
+  library's own check is in integers and was not affected.
+- **The daily Miri job named a test that 0.9.0 renamed**
+  (`every_bit_flip_of_a_share_is_refused`), and would have failed on its
+  count of tests.
+
 ## 0.9.0
 
 The first release on `main` since 0.7.0. It brings the hardening work of
