@@ -66,10 +66,13 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
   ML-KEM-1024 (KEM `0x0042`, draft-ietf-hpke-pq), HKDF-SHA384 (`0x0002`)
   and AES-256-GCM (`0x0002`). `MachineKeyPair::open` decrypts (it needs
   `ENCRYPT`). `send_export` / `receive_export` establish a shared secret
-  without a payload. HPKE's `enc` is the raw ML-KEM ciphertext and the
-  recipient key the raw ML-KEM key, so other HPKE implementations of the
-  suite interoperate. Prefer it to building your own envelope from
-  `encapsulate` and `derive_key`.
+  without a payload. Every call takes a non-empty application context;
+  zid binds the envelope to it and to the recipient's v3 fingerprint, so
+  it opens only for that machine key (both of its public keys) and that
+  context. HPKE's `enc` is the raw ML-KEM ciphertext and the recipient key
+  the raw ML-KEM key, so other HPKE implementations of the suite
+  interoperate when they build the same `info`. Prefer it to building your
+  own envelope from `encapsulate` and `derive_key`.
 - **Transcript**: a list of fields, each behind its length as u32
   big-endian, to build the messages you sign (or pass as HPKE `info` or
   `aad`) without ambiguity.
@@ -119,7 +122,7 @@ integers have no prefix and are big-endian.
 | `MachinePublicKey` | `version (1) = 2 ‖ sig_alg (1) ‖ lp(ML-DSA-87 vk (2592)) ‖ kem_alg (1) ‖ lp(ML-KEM-1024 ek (1568))` | 4171 |
 | `MachinePublicKeyV1` (0.4.0, read only; 0.6.0 is the last release that has it) | `version (1) = 1 ‖ ML-DSA-87 vk (2592) ‖ ML-KEM-1024 ek (1568) ‖ caps (u32 LE) ‖ epoch (u64 LE)` | 4173 |
 | `MachineCertificate` | `version (1) = 2 ‖ lp(identity fingerprint (49)) ‖ identity_id (16) ‖ machine_id (16) ‖ epoch (u64 BE) ‖ caps (u32 BE) ‖ serial (u64 BE) ‖ not_before (u64 BE) ‖ not_after (u64 BE) ‖ lp(machine fingerprint (49)) ‖ lp(signature (4628))` | 4807 |
-| `SealedEnvelope` | `version (1) = 1 ‖ enc: ML-KEM-1024 ciphertext (1568) ‖ AES-256-GCM ciphertext and tag (plaintext + 16)` | 1585 + plaintext |
+| `SealedEnvelope` | `version (1) = 2 ‖ enc: ML-KEM-1024 ciphertext (1568) ‖ AES-256-GCM ciphertext and tag (plaintext + 16)` | 1585 + plaintext |
 | `Transcript` | `lp(field_1) ‖ lp(field_2) ‖ …` | 4 per field + fields |
 | `ShamirShare` | `0x01 ‖ x (1, non-zero) ‖ y (32) ‖ checksum (4)` (or hex), written by `shamir_split` | 38 |
 | `ShamirShare` from 0.4.0 | `index (1, non-zero) ‖ y (32) ‖ x (1, non-zero)` (or hex), still read | 34 |
@@ -171,11 +174,21 @@ lp("zid:v3:kem-derive-key") ‖ lp(purpose)
   ‖ N as u32 big-endian
 ```
 
-`SealedEnvelope` version 1 is HPKE base mode with suite id
+`SealedEnvelope` version 2 is HPKE base mode with suite id
 `"HPKE" ‖ 0x0042 ‖ 0x0002 ‖ 0x0002`, sequence number 0 (one message per
-encapsulation), and `info`, `aad` passed through unchanged. It is checked
-against the test vectors of draft-ietf-hpke-pq (appendix A.3) and the key
-schedule against RFC 9180. Exported secrets are 16 to 64 bytes.
+encapsulation), `aad` passed through unchanged, and
+
+```text
+info = lp(label) ‖ lp(recipient fingerprint, v3 (49)) ‖ lp(context)
+```
+
+with the label `zid:v3:hpke-seal` for `seal` and `open`, and
+`zid:v3:hpke-export` for `send_export` and `receive_export`. The context is
+the caller's and must not be empty. The construction under `info` is
+checked against the test vectors of draft-ietf-hpke-pq (appendix A.3) and
+Wycheproof, the key schedule against RFC 9180, and the `info` layout by a
+known answer recomputed outside zid. Exported secrets are 16 to 64 bytes.
+Version 1 envelopes (zid 0.7, `info` passed through unchanged) are refused.
 
 ## Features
 
@@ -320,17 +333,18 @@ let machine = derive_machine_keypair(
 // Check the machine's certificate before sealing to its public key.
 let public = machine.public_key();
 
-// Bind the envelope to the protocol and purpose with HPKE `info`.
-let info = Transcript::from_fields(&[b"example-protocol/v1", b"backup-delivery"])?;
-let envelope = public.seal(info.as_bytes(), b"request-42", b"secret payload")?;
+// Name the protocol and the purpose in the context (it must not be empty).
+// zid binds the envelope to it and to the recipient's fingerprint.
+let context = Transcript::from_fields(&[b"example-protocol/v1", b"backup-delivery"])?;
+let envelope = public.seal(context.as_bytes(), b"request-42", b"secret payload")?;
 
 let received = SealedEnvelope::from_bytes(&envelope.to_bytes())?;
-let plaintext = machine.open(info.as_bytes(), b"request-42", &received)?;
+let plaintext = machine.open(context.as_bytes(), b"request-42", &received)?;
 assert_eq!(plaintext.as_slice(), b"secret payload");
 
 // A shared secret without a payload: send the bundle, keep the key.
-let (bundle, sender_key) = public.send_export::<32>(info.as_bytes(), b"session")?;
-let receiver_key = machine.receive_export::<32>(&bundle, info.as_bytes(), b"session")?;
+let (bundle, sender_key) = public.send_export::<32>(context.as_bytes(), b"session")?;
+let receiver_key = machine.receive_export::<32>(&bundle, context.as_bytes(), b"session")?;
 assert_eq!(*sender_key, *receiver_key);
 # Ok::<(), zid::CryptoError>(())
 ```
@@ -469,9 +483,10 @@ fix):
   authenticated decryption with the derived key shows it was right; a
   sender who must be known signs the bundle under a signing context.
 - **HPKE envelopes are anonymous.** `seal` proves nothing about the
-  sender, and `open` fails with `DecryptionFailed` for any wrong key,
-  `info`, `aad` or byte. Sign the envelope (or a transcript naming it)
-  when the sender must be known. `receive_export` cannot detect a wrong
+  sender, and `open` fails with `DecryptionFailed` for any wrong machine
+  key, context, `aad` or byte. Sign the envelope (or a transcript naming
+  it) when the sender must be known. There is no forward secrecy: whoever
+  later gets the recipient's key opens every envelope sealed to it. `receive_export` cannot detect a wrong
   bundle (ML-KEM implicit rejection): confirm the exported key before
   relying on it.
 - **Capabilities guard the holder, not the verifier.** `sign` refuses

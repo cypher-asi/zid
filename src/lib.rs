@@ -67,8 +67,8 @@ pub use ops::encapsulation::{
     ML_KEM_1024_ENCAPSULATION_KEY_LEN,
 };
 pub use ops::hpke::{
-    SealedEnvelope, AES_256_GCM_TAG_LEN, HPKE_AEAD_ID, HPKE_KDF_ID, HPKE_KEM_ID,
-    SEALED_ENVELOPE_VERSION,
+    SealedEnvelope, AES_256_GCM_TAG_LEN, HPKE_AEAD_ID, HPKE_EXPORT_LABEL, HPKE_KDF_ID, HPKE_KEM_ID,
+    HPKE_SEAL_LABEL, SEALED_ENVELOPE_VERSION,
 };
 pub use ops::signing::{
     Signature, SignatureAlgorithm, ML_DSA_87_SIGNATURE_LEN, ML_DSA_87_VERIFYING_KEY_LEN,

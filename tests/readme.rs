@@ -141,17 +141,18 @@ fn readme_encrypting_to_a_machine_key() -> Result<(), zid::CryptoError> {
     // Check the machine's certificate before sealing to its public key.
     let public = machine.public_key();
 
-    // Bind the envelope to the protocol and purpose with HPKE `info`.
-    let info = Transcript::from_fields(&[b"example-protocol/v1", b"backup-delivery"])?;
-    let envelope = public.seal(info.as_bytes(), b"request-42", b"secret payload")?;
+    // Name the protocol and the purpose in the context (it must not be empty).
+    // zid binds the envelope to it and to the recipient's fingerprint.
+    let context = Transcript::from_fields(&[b"example-protocol/v1", b"backup-delivery"])?;
+    let envelope = public.seal(context.as_bytes(), b"request-42", b"secret payload")?;
 
     let received = SealedEnvelope::from_bytes(&envelope.to_bytes())?;
-    let plaintext = machine.open(info.as_bytes(), b"request-42", &received)?;
+    let plaintext = machine.open(context.as_bytes(), b"request-42", &received)?;
     assert_eq!(plaintext.as_slice(), b"secret payload");
 
     // A shared secret without a payload: send the bundle, keep the key.
-    let (bundle, sender_key) = public.send_export::<32>(info.as_bytes(), b"session")?;
-    let receiver_key = machine.receive_export::<32>(&bundle, info.as_bytes(), b"session")?;
+    let (bundle, sender_key) = public.send_export::<32>(context.as_bytes(), b"session")?;
+    let receiver_key = machine.receive_export::<32>(&bundle, context.as_bytes(), b"session")?;
     assert_eq!(*sender_key, *receiver_key);
     Ok(())
 }

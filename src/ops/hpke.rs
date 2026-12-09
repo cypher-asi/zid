@@ -16,19 +16,49 @@
 //! (section 6.2). Each call runs a fresh encapsulation, so the one AEAD
 //! nonce used per key is `base_nonce` itself (sequence number 0).
 //!
+//! # What is bound
+//!
+//! The caller gives an application `context`, which must not be empty
+//! (name the protocol and the purpose, for example with a
+//! [`Transcript`](crate::Transcript)). zid builds HPKE's `info` from it
+//! and from the recipient's version 3 machine fingerprint:
+//!
+//! ```text
+//! info = lp(label) ‖ lp(recipient fingerprint, v3 (49)) ‖ lp(context)
+//! ```
+//!
+//! where `lp(x)` is `x` behind its length as a u32 big-endian, and `label`
+//! is `zid:v3:hpke-seal` for `seal` / `open` and `zid:v3:hpke-export` for
+//! `send_export` / `receive_export`.
+//!
+//! The fingerprint covers both of the machine's public keys. HPKE alone
+//! binds a ciphertext to the ML-KEM key only, so before 0.8.0 an envelope
+//! opened under any machine key that held the same ML-KEM key, whatever
+//! its signing key, and under an empty `info` it was bound to no protocol
+//! at all. Now an envelope opens only for the machine key it was sealed
+//! to, in the context it was sealed for, and a `seal` encapsulation cannot
+//! be used as an export or the reverse.
+//!
+//! # Interoperation
+//!
 //! `enc` is the raw ML-KEM-1024 ciphertext and the recipient's public key
 //! is its raw ML-KEM-1024 encapsulation key
 //! ([`MachinePublicKey::ml_kem_bytes`]), so any implementation of this
-//! suite interoperates given the same `info` and `aad`. The test vectors of
-//! draft-ietf-hpke-pq (appendix A.3) pin the construction.
+//! suite interoperates when it passes the `info` above and the same `aad`.
+//! The test vectors of draft-ietf-hpke-pq (appendix A.3) and Wycheproof
+//! pin the construction under it.
 //!
-//! What HPKE base mode gives: confidentiality and integrity of the
-//! plaintext for the holder of the recipient's decapsulation key, bound to
-//! `info` and `aad`. What it does not give: the recipient learns nothing
-//! about the sender. A sender who must be known signs the envelope (or a
-//! transcript naming it) under a [`SigningContext`](crate::SigningContext).
-//! Authenticate the recipient's full public key (for example through its
+//! # What it does not give
+//!
+//! HPKE base mode gives confidentiality and integrity of the plaintext for
+//! the holder of the recipient's decapsulation key, bound to `info` and
+//! `aad`. The recipient learns nothing about the sender. A sender who must
+//! be known signs the envelope (or a transcript naming it) under a
+//! [`SigningContext`](crate::SigningContext). Authenticate the recipient's
+//! full public key (through its
 //! [`MachineCertificate`](crate::MachineCertificate)) before sealing to it.
+//! There is no forward secrecy: whoever later gets the recipient's key
+//! opens every envelope sealed to it.
 
 use aes_gcm::aead::consts::U12;
 use aes_gcm::aead::{Aead, AeadInOut, KeyInit, Payload};
@@ -43,6 +73,7 @@ use crate::ops::encapsulation::{
     EncapBundle, KemAlgorithm, SharedSecret, MAX_DERIVED_KEY_LEN, MIN_DERIVED_KEY_LEN,
     ML_KEM_1024_CIPHERTEXT_LEN,
 };
+use crate::transcript::Transcript;
 
 /// HPKE KEM id of ML-KEM-1024 (IANA HPKE registry, draft-ietf-hpke-pq).
 pub const HPKE_KEM_ID: u16 = 0x0042;
@@ -51,8 +82,29 @@ pub const HPKE_KDF_ID: u16 = 0x0002;
 /// HPKE AEAD id of AES-256-GCM (RFC 9180).
 pub const HPKE_AEAD_ID: u16 = 0x0002;
 /// Version byte of the [`SealedEnvelope`] encoding: HPKE base mode with
-/// ML-KEM-1024, HKDF-SHA384 and AES-256-GCM.
-pub const SEALED_ENVELOPE_VERSION: u8 = 1;
+/// ML-KEM-1024, HKDF-SHA384 and AES-256-GCM, with `info` built from the
+/// recipient's fingerprint and the application context (see
+/// [`HPKE_SEAL_LABEL`]). Version 1 (zid 0.7, `info` passed through) is
+/// refused.
+pub const SEALED_ENVELOPE_VERSION: u8 = 2;
+/// First field of the HPKE `info` of [`MachinePublicKey::seal`] and
+/// [`MachineKeyPair::open`]:
+///
+/// ```text
+/// info = lp(label) ‖ lp(recipient fingerprint, v3 (49)) ‖ lp(context)
+/// ```
+///
+/// where `lp(x)` is `x` behind its length as a u32 big-endian, the
+/// fingerprint is [`MachinePublicKey::fingerprint`] of the recipient
+/// (it covers both of the machine's public keys) and `context` is the
+/// caller's, not empty. Another HPKE implementation of the suite
+/// interoperates when it passes this `info`.
+pub const HPKE_SEAL_LABEL: &str = "zid:v3:hpke-seal";
+/// First field of the HPKE `info` of [`MachinePublicKey::send_export`] and
+/// [`MachineKeyPair::receive_export`], laid out like the one of
+/// [`HPKE_SEAL_LABEL`]. The two labels keep an envelope's encapsulation
+/// from being used as an export and the reverse.
+pub const HPKE_EXPORT_LABEL: &str = "zid:v3:hpke-export";
 /// AES-256-GCM tag length in bytes; every sealed ciphertext is the
 /// plaintext plus this.
 pub const AES_256_GCM_TAG_LEN: usize = 16;
@@ -222,6 +274,28 @@ impl KeySchedule {
     }
 }
 
+/// HPKE's `info` for `recipient` and the application `context` under
+/// `label`: `lp(label) ‖ lp(recipient fingerprint) ‖ lp(context)`.
+///
+/// Fails with [`CryptoError::InvalidKeyDerivation`] for an empty context.
+fn bound_info(
+    label: &str,
+    recipient: &MachinePublicKey,
+    context: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    if context.is_empty() {
+        return Err(CryptoError::InvalidKeyDerivation(
+            "HPKE application context must not be empty",
+        ));
+    }
+    Ok(Transcript::from_fields(&[
+        label.as_bytes(),
+        recipient.fingerprint().as_bytes(),
+        context,
+    ])?
+    .into_bytes())
+}
+
 /// An HPKE single-shot ciphertext: the KEM output `enc` and the AEAD
 /// ciphertext (plaintext plus a 16-byte tag).
 ///
@@ -229,7 +303,8 @@ impl KeySchedule {
 /// [`SEALED_ENVELOPE_VERSION`]. To exchange the two parts with another
 /// HPKE implementation, use [`enc`](Self::enc) (whose
 /// [`ciphertext`](EncapBundle::ciphertext) is HPKE's `enc`),
-/// [`ciphertext`](Self::ciphertext) and [`from_parts`](Self::from_parts).
+/// [`ciphertext`](Self::ciphertext) and [`from_parts`](Self::from_parts);
+/// the other side builds the `info` of [`HPKE_SEAL_LABEL`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SealedEnvelope {
     enc: EncapBundle,
@@ -317,7 +392,7 @@ impl SealedEnvelope {
     }
 }
 
-/// `SealBase` after the encapsulation.
+/// `SealBase` after the encapsulation, with HPKE's `info` as given.
 pub(crate) fn seal_encapsulated(
     encapsulated: (SharedSecret, EncapBundle),
     info: &[u8],
@@ -330,8 +405,20 @@ pub(crate) fn seal_encapsulated(
     SealedEnvelope::from_parts(enc, ciphertext)
 }
 
-/// `OpenBase` on the raw parts another implementation exchanges, for the
-/// published vectors in `standard_vectors`.
+/// `OpenBase` with HPKE's `info` as given.
+fn open_with_info(
+    recipient: &MachineKeyPair,
+    info: &[u8],
+    aad: &[u8],
+    envelope: &SealedEnvelope,
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    let shared = recipient.decapsulate(&envelope.enc)?;
+    key_schedule(&SUITE, shared.expose_raw(), info)?.open(aad, &envelope.ciphertext)
+}
+
+/// `OpenBase` on the raw parts another implementation exchanges, with
+/// HPKE's `info` as given, for the published vectors in
+/// `standard_vectors`.
 #[cfg(test)]
 pub(crate) fn open_parts(
     recipient: &MachineKeyPair,
@@ -342,7 +429,7 @@ pub(crate) fn open_parts(
 ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     let enc = EncapBundle::new(KemAlgorithm::MlKem1024, enc.to_vec())?;
     let envelope = SealedEnvelope::from_parts(enc, ciphertext.to_vec())?;
-    recipient.open(info, aad, &envelope)
+    open_with_info(recipient, info, aad, &envelope)
 }
 
 impl MachinePublicKey {
@@ -350,21 +437,26 @@ impl MachinePublicKey {
     /// with ML-KEM-1024 (HPKE KEM `0x0042`), HKDF-SHA384 (`0x0002`) and
     /// AES-256-GCM (`0x0002`), single shot (sequence number 0).
     ///
-    /// `info` binds the envelope to the application context (name the
-    /// protocol and the purpose, for example with a
-    /// [`Transcript`](crate::Transcript)); `aad` is authenticated but not
-    /// encrypted. The recipient must pass the same `info` and `aad` to
+    /// `context` names the application's protocol and purpose and must not
+    /// be empty. HPKE's `info` is built from it and this key's fingerprint
+    /// (see [`HPKE_SEAL_LABEL`]), so the envelope opens only for this
+    /// machine key and this context. `aad` is authenticated but not
+    /// encrypted. The recipient must pass the same `context` and `aad` to
     /// [`MachineKeyPair::open`].
     ///
     /// Anonymous: the envelope says nothing about the sender. Authenticate
     /// this public key before sealing to it.
+    ///
+    /// Fails with [`CryptoError::InvalidKeyDerivation`] for an empty
+    /// `context`.
     pub fn seal(
         &self,
-        info: &[u8],
+        context: &[u8],
         aad: &[u8],
         plaintext: &[u8],
     ) -> Result<SealedEnvelope, CryptoError> {
-        seal_encapsulated(self.encapsulate()?, info, aad, plaintext)
+        let info = bound_info(HPKE_SEAL_LABEL, self, context)?;
+        seal_encapsulated(self.encapsulate()?, &info, aad, plaintext)
     }
 
     /// HPKE `SendExport(pkR, info, exporter_context, N)`: a fresh `N`-byte
@@ -372,15 +464,21 @@ impl MachinePublicKey {
     /// carries it. The recipient gets the same secret from
     /// [`MachineKeyPair::receive_export`].
     ///
-    /// Fails with [`CryptoError::InvalidKeyDerivation`] unless `N` is
-    /// between 16 and 64.
+    /// `context` is bound with this key's fingerprint like in
+    /// [`seal`](Self::seal), under another label, and must not be empty.
+    /// `exporter_context` tells apart several secrets of one bundle and
+    /// may be empty.
+    ///
+    /// Fails with [`CryptoError::InvalidKeyDerivation`] for an empty
+    /// `context` or unless `N` is between 16 and 64.
     pub fn send_export<const N: usize>(
         &self,
-        info: &[u8],
+        context: &[u8],
         exporter_context: &[u8],
     ) -> Result<(EncapBundle, Zeroizing<[u8; N]>), CryptoError> {
+        let info = bound_info(HPKE_EXPORT_LABEL, self, context)?;
         let (shared, enc) = self.encapsulate()?;
-        let secret = key_schedule(&SUITE, shared.expose_raw(), info)?
+        let secret = key_schedule(&SUITE, shared.expose_raw(), &info)?
             .export::<N>(&SUITE, exporter_context)?;
         Ok((enc, secret))
     }
@@ -388,40 +486,46 @@ impl MachinePublicKey {
 
 impl MachineKeyPair {
     /// HPKE `OpenBase(enc, skR, info, aad, ct)`: decrypt an envelope made
-    /// by [`MachinePublicKey::seal`] (or any implementation of the suite)
-    /// to this key pair.
+    /// by [`MachinePublicKey::seal`] to this key pair (or by any
+    /// implementation of the suite that builds the same `info`).
     ///
     /// Fails with [`CryptoError::CapabilityDenied`] without the
-    /// [`ENCRYPT`](crate::MachineKeyCapabilities::ENCRYPT) capability, and
-    /// with [`CryptoError::DecryptionFailed`] when the envelope was made for
-    /// another key, another `info` or `aad`, or was changed. The plaintext
-    /// is zeroized on drop.
+    /// [`ENCRYPT`](crate::MachineKeyCapabilities::ENCRYPT) capability,
+    /// with [`CryptoError::InvalidKeyDerivation`] for an empty `context`,
+    /// and with [`CryptoError::DecryptionFailed`] when the envelope was
+    /// made for another machine key (another ML-KEM key or another signing
+    /// key), another `context` or `aad`, or was changed. The plaintext is
+    /// zeroized on drop.
     pub fn open(
         &self,
-        info: &[u8],
+        context: &[u8],
         aad: &[u8],
         envelope: &SealedEnvelope,
     ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-        let shared = self.decapsulate(&envelope.enc)?;
-        key_schedule(&SUITE, shared.expose_raw(), info)?.open(aad, &envelope.ciphertext)
+        self.require(crate::MachineKeyCapabilities::ENCRYPT, "ENCRYPT")?;
+        let info = bound_info(HPKE_SEAL_LABEL, &self.public_key(), context)?;
+        open_with_info(self, &info, aad, envelope)
     }
 
     /// HPKE `ReceiveExport(enc, skR, info, exporter_context, N)`: the
     /// secret of [`MachinePublicKey::send_export`].
     ///
     /// Fails with [`CryptoError::CapabilityDenied`] without the
-    /// [`ENCRYPT`](crate::MachineKeyCapabilities::ENCRYPT) capability.
+    /// [`ENCRYPT`](crate::MachineKeyCapabilities::ENCRYPT) capability and
+    /// with [`CryptoError::InvalidKeyDerivation`] for an empty `context`.
     /// **A wrong bundle is not an error**: ML-KEM's implicit rejection
     /// yields an unrelated secret. Confirm the secret (for example with an
     /// AEAD or a MAC under it) before relying on it.
     pub fn receive_export<const N: usize>(
         &self,
         enc: &EncapBundle,
-        info: &[u8],
+        context: &[u8],
         exporter_context: &[u8],
     ) -> Result<Zeroizing<[u8; N]>, CryptoError> {
+        self.require(crate::MachineKeyCapabilities::ENCRYPT, "ENCRYPT")?;
+        let info = bound_info(HPKE_EXPORT_LABEL, &self.public_key(), context)?;
         let shared = self.decapsulate(enc)?;
-        key_schedule(&SUITE, shared.expose_raw(), info)?.export::<N>(&SUITE, exporter_context)
+        key_schedule(&SUITE, shared.expose_raw(), &info)?.export::<N>(&SUITE, exporter_context)
     }
 }
 
@@ -556,6 +660,217 @@ mod tests {
         .unwrap();
         assert_eq!(envelope.enc().ciphertext(), unhex(PQ_ENC).as_slice());
         assert_eq!(envelope.ciphertext(), unhex(PQ_CT_0).as_slice());
+    }
+
+    /// The recipient of the draft vector: its 64-byte ML-KEM seed `d ‖ z`
+    /// as zid's KEM seed, and the ML-DSA key of `vector_public_key`.
+    const PQ_SK_R: &str = "73a9ffe155d39edcc023b11171ad6cf541ff85eff68c33b521ba25cbb1b7079bf848b63f5b8ca53f809255b51f1bef24b342d706a77cb460981e16b2ce737552";
+    /// `(exporter_context, exported_value)` of the draft vector, `L = 32`.
+    const PQ_EXPORTS: [(&str, &str); 5] = [
+        (PQ_EXPORT_CONTEXT_0, PQ_EXPORT_0),
+        (
+            "70736575646f72616e646f6d31",
+            "b9074bc3442b61a9d528f26685d741a37b7fae652c726a69f2f4a8d75c2dbfcb",
+        ),
+        (
+            "70736575646f72616e646f6d32",
+            "c324cc1566312c5ed6d24d96a6c318efcf735828dacd615a2bcfb1a287d4f6d2",
+        ),
+        (
+            "70736575646f72616e646f6d33",
+            "d5678af261a32206a4171563145aee2b1ff2265a4ca02c2d736c575872eaee64",
+        ),
+        (
+            "70736575646f72616e646f6d34",
+            "e73be02bb01d7c3ac63ef11e04bda6e3d6a7de507f89574f803236c8c954dc3f",
+        ),
+    ];
+
+    fn vector_pair() -> MachineKeyPair {
+        let kem_seed: [u8; 64] = unhex(PQ_SK_R).try_into().unwrap();
+        MachineKeyPair::from_derived_seeds(
+            &[1u8; 32],
+            &kem_seed,
+            crate::MachineKeyCapabilities::ENCRYPT,
+            0,
+        )
+    }
+
+    /// The recipient side of the draft vector, with HPKE's `info` as the
+    /// vector gives it.
+    #[test]
+    fn opens_the_hpke_pq_vector() {
+        let pair = vector_pair();
+        assert_eq!(pair.public_key().ml_kem_bytes(), unhex(PQ_PK_R));
+        let plaintext = open_parts(
+            &pair,
+            &unhex(PQ_ENC),
+            &unhex(PQ_INFO),
+            &unhex(PQ_AAD_0),
+            &unhex(PQ_CT_0),
+        )
+        .unwrap();
+        assert_eq!(*plaintext, unhex(PQ_PT));
+
+        let enc = EncapBundle::new(KemAlgorithm::MlKem1024, unhex(PQ_ENC)).unwrap();
+        let shared = pair.decapsulate(&enc).unwrap();
+        let ks = key_schedule(&SUITE, shared.expose_raw(), &unhex(PQ_INFO)).unwrap();
+        for (context, expected) in PQ_EXPORTS {
+            assert_eq!(
+                ks.export::<32>(&SUITE, &unhex(context)).unwrap().to_vec(),
+                unhex(expected),
+                "context {context}"
+            );
+        }
+    }
+
+    /// The `info` zid builds, byte for byte.
+    #[test]
+    fn bound_info_layout() {
+        let recipient = vector_pair().public_key();
+        let fingerprint = recipient.fingerprint();
+        assert_eq!(fingerprint.as_bytes().len(), 49);
+        assert_eq!(fingerprint.as_bytes()[0], 3);
+        for (label, literal) in [
+            (HPKE_SEAL_LABEL, &b"zid:v3:hpke-seal"[..]),
+            (HPKE_EXPORT_LABEL, &b"zid:v3:hpke-export"[..]),
+        ] {
+            let expected = [
+                &(literal.len() as u32).to_be_bytes()[..],
+                literal,
+                &[0, 0, 0, 49],
+                fingerprint.as_bytes(),
+                &[0, 0, 0, 7],
+                b"context",
+            ]
+            .concat();
+            assert_eq!(bound_info(label, &recipient, b"context").unwrap(), expected);
+        }
+        assert!(matches!(
+            bound_info(HPKE_SEAL_LABEL, &recipient, b""),
+            Err(CryptoError::InvalidKeyDerivation(_))
+        ));
+        // Another signing key with the same ML-KEM key is another recipient.
+        let kem_seed: [u8; 64] = unhex(PQ_SK_R).try_into().unwrap();
+        let other = MachineKeyPair::from_derived_seeds(
+            &[2u8; 32],
+            &kem_seed,
+            crate::MachineKeyCapabilities::ENCRYPT,
+            0,
+        )
+        .public_key();
+        assert_eq!(other.ml_kem_bytes(), recipient.ml_kem_bytes());
+        assert_ne!(
+            bound_info(HPKE_SEAL_LABEL, &other, b"context").unwrap(),
+            bound_info(HPKE_SEAL_LABEL, &recipient, b"context").unwrap()
+        );
+    }
+
+    /// Known answer for envelope version 2: the draft vector's recipient
+    /// key, encapsulation randomness, `aad` and plaintext, sealed in the
+    /// context `zid-kat:hpke`. The ciphertext was recorded once from zid
+    /// 0.8.0 and recomputed outside zid (HKDF-SHA384 and AES-256-GCM in
+    /// Python, from the vector's shared secret and the `info` below).
+    /// `enc` is the draft vector's, since `info` does not enter the
+    /// encapsulation.
+    #[test]
+    fn version_2_seal_known_answer() {
+        const CT: &str = "94191d029293fdb2a5f439201e3d041352000416a912b822dc9f1b51c1d7eb1893a681fcbdfadae95cc83336f81bcbdaedd838a347b2757383b66bbbe6fa2b089b23d56e945fd9382370";
+        // v3 fingerprint of the recipient: ML-DSA-87 key of seed 0x01 * 32
+        // and the vector's ML-KEM-1024 key.
+        const RECIPIENT: &str = "03529061b13d5e09ea4b9c7c1719f21f6719f7f84fde9d8d59150f6becd8e916322df0367ccfa0e9d1e9f136a912667fb6";
+        let pair = vector_pair();
+        let recipient = pair.public_key();
+        assert_eq!(recipient.fingerprint().as_bytes(), unhex(RECIPIENT));
+        // `info`, written out.
+        let literal_info = [
+            &[0, 0, 0, 16][..],
+            b"zid:v3:hpke-seal",
+            &[0, 0, 0, 49],
+            &unhex(RECIPIENT),
+            &[0, 0, 0, 12],
+            b"zid-kat:hpke",
+        ]
+        .concat();
+        let ikm_e: [u8; 32] = unhex(PQ_IKM_E).try_into().unwrap();
+        let info = bound_info(HPKE_SEAL_LABEL, &recipient, b"zid-kat:hpke").unwrap();
+        assert_eq!(info, literal_info);
+        let envelope = seal_encapsulated(
+            recipient.encapsulate_with_m(&ikm_e).unwrap(),
+            &info,
+            &unhex(PQ_AAD_0),
+            &unhex(PQ_PT),
+        )
+        .unwrap();
+        assert_eq!(envelope.enc().ciphertext(), unhex(PQ_ENC).as_slice());
+        assert_eq!(envelope.ciphertext(), unhex(CT).as_slice());
+        assert_ne!(envelope.ciphertext(), unhex(PQ_CT_0).as_slice());
+
+        let bytes = envelope.to_bytes();
+        assert_eq!(bytes[0], 2);
+        let decoded = SealedEnvelope::from_bytes(&bytes).unwrap();
+        assert_eq!(
+            *pair
+                .open(b"zid-kat:hpke", &unhex(PQ_AAD_0), &decoded)
+                .unwrap(),
+            unhex(PQ_PT)
+        );
+    }
+
+    /// `seal` and `send_export` put different labels in `info`: an
+    /// envelope made under the export label, for the same recipient and
+    /// context, does not open.
+    #[test]
+    fn seal_and_export_are_separated() {
+        let pair = vector_pair();
+        let recipient = pair.public_key();
+        let ikm_e: [u8; 32] = unhex(PQ_IKM_E).try_into().unwrap();
+        let seal = |label: &str| {
+            let info = bound_info(label, &recipient, b"context").unwrap();
+            seal_encapsulated(
+                recipient.encapsulate_with_m(&ikm_e).unwrap(),
+                &info,
+                b"",
+                b"payload",
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            pair.open(b"context", b"", &seal(HPKE_SEAL_LABEL))
+                .unwrap()
+                .as_slice(),
+            b"payload"
+        );
+        assert!(matches!(
+            pair.open(b"context", b"", &seal(HPKE_EXPORT_LABEL)),
+            Err(CryptoError::DecryptionFailed)
+        ));
+    }
+
+    /// A version 1 envelope (zid 0.7: `info` passed through) is refused by
+    /// its version byte, and its parts do not open as version 2 with the
+    /// old `info` as the context.
+    #[test]
+    fn version_1_envelopes_do_not_open() {
+        let pair = vector_pair();
+        let v1 = SealedEnvelope::from_parts(
+            EncapBundle::new(KemAlgorithm::MlKem1024, unhex(PQ_ENC)).unwrap(),
+            unhex(PQ_CT_0),
+        )
+        .unwrap();
+        let mut bytes = v1.to_bytes();
+        bytes[0] = 1;
+        assert!(matches!(
+            SealedEnvelope::from_bytes(&bytes),
+            Err(CryptoError::UnknownAlgorithm {
+                kind: "sealed envelope",
+                id: 1
+            })
+        ));
+        assert!(matches!(
+            pair.open(&unhex(PQ_INFO), &unhex(PQ_AAD_0), &v1),
+            Err(CryptoError::DecryptionFailed)
+        ));
     }
 
     #[test]
