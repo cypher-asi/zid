@@ -123,6 +123,7 @@ deny = [
 # ledger (base64ct, der, pkcs8, spki) are left out on purpose: they are in
 # Cargo.lock only as optional dependencies that zid does not enable, so
 # they are not in this graph, and this check fails if one ever is.
+# `tests/dependency_ledger.rs` fails when this list and the ledger differ.
 allow = [
     "aead",
     "aes",
@@ -130,7 +131,6 @@ allow = [
     "autocfg",
     "bitflags",
     "block-buffer",
-    "build",
     "cfg-if",
     "cipher",
     "cmov",
@@ -150,7 +150,6 @@ allow = [
     "keccak",
     "kem",
     "libc",
-    "lock-only",
     "ml-dsa",
     "ml-kem",
     "module-lattice",
@@ -174,14 +173,10 @@ allow = [
     "sha2",
     "sha3",
     "shake",
-    "shipped",
-    "shipped (serde)",
-    "shipped (target)",
     "signature",
     "sponge-cursor",
     "subtle",
     "syn",
-    "tests",
     "thiserror",
     "thiserror-impl",
     "typenum",

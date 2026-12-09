@@ -8,11 +8,15 @@
 //! review happens (changelog read, advisories checked, vectors rerun).
 //! It checks names, versions and roles; the judgement in the other columns
 //! is the reviewer's.
+//!
+//! The allowlist of crate names in `deny.toml` must be the ledger's crates
+//! too, so that `cargo deny` admits exactly what the ledger describes.
 
 use std::collections::BTreeSet;
 
 const LOCK: &str = include_str!("../Cargo.lock");
 const LEDGER: &str = include_str!("../docs/dependency-ledger.md");
+const DENY: &str = include_str!("../deny.toml");
 
 const ROLES: [&str; 6] = [
     "shipped",
@@ -63,6 +67,44 @@ fn ledger_rows() -> Vec<Vec<String>> {
                 .collect()
         })
         .collect()
+}
+
+/// The quoted names of the `allow = [...]` list that follows `marker` in
+/// a cargo-deny configuration.
+fn allowlist(config: &str, marker: &str) -> BTreeSet<String> {
+    let (_, rest) = config.split_once(marker).expect("allowlist marker");
+    let (_, rest) = rest.split_once("\nallow = [\n").expect("allow list");
+    let (list, _) = rest.split_once("\n]\n").expect("end of the allow list");
+    list.lines()
+        .map(|line| {
+            line.trim()
+                .strip_prefix('"')
+                .and_then(|name| name.strip_suffix("\","))
+                .unwrap_or_else(|| panic!("allow list: not a quoted name: {line}"))
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn allowlist_in_deny_toml_is_the_ledger() {
+    // `lock-only` crates are never in the graph that cargo-deny checks.
+    let mut expected: BTreeSet<String> = ledger_rows()
+        .into_iter()
+        .filter(|row| row[2] != "lock-only")
+        .map(|row| row[0].trim_matches('`').to_owned())
+        .collect();
+    expected.insert("zid".to_owned());
+
+    let allowed = allowlist(DENY, "\n[bans]\n");
+    let missing: Vec<_> = expected.difference(&allowed).collect();
+    let extra: Vec<_> = allowed.difference(&expected).collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "the allowlist in deny.toml is not the crates of the ledger.\n\
+         In the ledger but not allowed: {missing:?}\n\
+         Allowed but not in the ledger: {extra:?}"
+    );
 }
 
 #[test]
