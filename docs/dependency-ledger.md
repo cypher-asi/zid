@@ -129,19 +129,28 @@ filed against the crate, and no security fix is known in any release.
 
 Versions that are not the newest, and why. Rule 2 applies to each.
 
+A new release is taken at once when it carries a fix that reaches zid.
+Otherwise it waits until it is at least 14 days old and its source diff
+has been read: a release that fixes nothing for zid can only add risk,
+and a compromised upload is most likely to be found in its first days.
+`ml-kem` 0.3.7 (one day old, timing fixes) and `sha2` 0.11.3 (nine days
+old, AArch64 fixes) were taken under the first sentence.
+
 | Crate | Locked | Newest | Why held | Does a missing fix reach zid? |
 | --- | --- | --- | --- | --- |
-| `aes` | 0.9.1 | 0.9.4 | 0.9.3 and later need Rust 1.89 | No: performance and backend selection only |
-| `proptest` | 1.11.0 | 1.12.0 | Needs Rust 1.88; tests only | No |
+| `aes` | 0.9.1 | 0.9.4 | 0.9.3 and later need Rust 1.89. 0.9.2 builds on 1.88 but moves and rewrites every backend (about 10,000 changed lines), and has not been read | No: performance and backend selection only |
+| `proptest` | 1.11.0 | 1.12.0 | Tests only; not read | No |
 | `rand` | 0.9.5 | 0.10.4 | proptest 1.11 uses 0.9; tests only | No: 0.9.5 is past RUSTSEC-2026-0097 |
-| `ctutils` | 0.4.8 | 0.4.9 | Not yet reviewed | No: the fix is in `CtLookup`, which nothing here calls |
-| `getrandom` | 0.4.3 | 0.4.4 | Not yet reviewed | No: new targets, and fixes for ESP-IDF and WASI preview 1 |
-| `block-buffer` | 0.12.1 | 0.12.2 | Not yet reviewed | No: marks an internal trait method `unsafe` |
+| `ctutils` | 0.4.8 | 0.4.9 | Published 2026-12-06. Diff read on 2026-12-09: a new `CtIndex` trait bounds the index type of `CtLookup` and stops its counter from overflowing; nothing else changes. Waiting out the 14 days | No: the fix is in `CtLookup`, which nothing here calls |
+| `getrandom` | 0.4.3 | 0.4.4 | Published 2026-12-07. Diff read on 2026-12-09: the Linux backend is unchanged; macOS moves from `getentropy` to `CCRandomGenerateBytes`; `r-efi` goes to 7 (UEFI only); new targets. Waiting out the 14 days | No: the fixes are for ESP-IDF, WASI preview 1 error codes and custom backends |
+| `block-buffer` | 0.12.1 | 0.12.2 | Published 2026-12-07. Diff read on 2026-12-09: an internal trait method is marked `unsafe`, with no change in behaviour. Waiting out the 14 days | No |
 
 Other packages behind their newest patch release (`bitflags`, `cfg-if`,
-`libc`, `serde`, `thiserror`, `r-efi` and the procedural-macro crates) have
-no security content in the newer releases; they move at the next refresh,
-each with its row here.
+`libc`, `serde`, `thiserror`, `r-efi`, `zerocopy` and the
+procedural-macro crates) have no security content in the newer releases
+and have not been read. Moving all of them at once would also add a
+second major version of `syn`. They move one at a time, each with its
+row here.
 
 ## Not in the tree, on purpose
 

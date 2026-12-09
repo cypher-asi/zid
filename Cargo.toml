@@ -93,10 +93,10 @@ serde_bytes = { version = "0.11.19", optional = true }
 num-traits = { version = "0.2.19", default-features = false }
 
 [dev-dependencies]
-# Property tests (`tests/properties/`). Held below 1.12, which needs Rust
-# 1.88, above this crate's MSRV. Default features off: no `fork` or
-# `timeout`, so no subprocesses and no tempfiles; `std` gives the OS-seeded
-# runner that the tests replace with a fixed seed.
+# Property tests (`tests/properties/`). Held at 1.11: 1.12 has not been
+# read (see "Held versions" in docs/dependency-ledger.md). Default features
+# off: no `fork` or `timeout`, so no subprocesses and no tempfiles; `std`
+# gives the OS-seeded runner that the tests replace with a fixed seed.
 proptest = { version = "~1.11.0", default-features = false, features = ["std"] }
 # Floor only, like the ones above: proptest asks for `rand = "0.9"`, and
 # rand 0.9.0 to 0.9.2 carry RUSTSEC-2026-0097. zid's tests do not use rand:
