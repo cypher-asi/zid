@@ -23,7 +23,9 @@
 //!   from reasoning about their value; `black_box` is a hint, not a
 //!   guarantee, so the argument order above stays the rule. The builds
 //!   that were disassembled are listed in
-//!   `docs/security-review-post-quantum.md`. No timing has been measured.
+//!   `docs/security-review-post-quantum.md`. `tests/timing.rs` measures
+//!   the callers (split, combine, share hex) for a dependence on the
+//!   secret bytes; the daily workflow runs it.
 
 use core::hint::black_box;
 

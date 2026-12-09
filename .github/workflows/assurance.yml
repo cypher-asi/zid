@@ -42,3 +42,21 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --no-self-update
       - run: echo "PROPTEST_RNG_SEED=$PROPTEST_RNG_SEED"
       - run: cargo +stable test --release --all-features --locked --test properties
+
+  timing:
+    # tests/timing.rs: is the time of Shamir split, combine and share hex
+    # the same for all-0x00, all-0xff and random secret bytes? A shared
+    # runner is noisy, which the test allows for: it fails only when three
+    # attempts in a row show a difference. Its output says how small a
+    # difference each attempt could have shown.
+    name: timing of the Shamir code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ZID_TIMING_SEED: ${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: cargo +stable test --release --all-features --locked --test timing -- --ignored --test-threads 1 --nocapture
