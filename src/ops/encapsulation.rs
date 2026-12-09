@@ -241,7 +241,7 @@ fn shared_secret(key: &mut ml_kem::SharedKey) -> SharedSecret {
 /// ML-KEM-1024 `Encaps` (FIPS 203 Algorithm 20) with `m` drawn from the
 /// OS generator.
 ///
-/// Why the hazmat API: `ml-kem` 0.3.4 offers randomized encapsulation only
+/// Why the hazmat API: `ml-kem` 0.3.7 offers randomized encapsulation only
 /// through `Encapsulate::encapsulate_with_rng`, which takes an infallible
 /// `CryptoRng`, so a failing OS generator could only panic there. zid draws
 /// `m` itself with `getrandom::fill`, which returns an error, and calls

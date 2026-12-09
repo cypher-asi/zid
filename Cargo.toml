@@ -37,8 +37,13 @@ testkit = []
 ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
 # Pinned exactly. 0.3.3 "Eliminate secret-dependent CBD table lookups"
 # (RustCrypto/KEMs#386) and 0.3.4 hardened reduction, equality and
-# zeroization; none of these has a RustSec advisory. Same rule as ml-dsa.
-ml-kem = { version = "=0.3.4", default-features = false, features = ["alloc", "hazmat", "zeroize"] }
+# zeroization. 0.3.5 and 0.3.7 removed operand-dependent multiplication
+# timing on Arm Cortex-M3 and plain RV32I; 0.3.5 also replaced the NTT
+# arithmetic, and 0.3.7 needs module-lattice 0.2.6, which ml-dsa uses too.
+# None of these has a RustSec advisory. Same rule as ml-dsa, and one more:
+# move this pin only when `cargo test --lib standard_vectors` (NIST ACVP and
+# Wycheproof) and `tests/known_answers.rs` pass before and after.
+ml-kem = { version = "=0.3.7", default-features = false, features = ["alloc", "hazmat", "zeroize"] }
 # OS randomness in the rand_core 0.10 API that ml-dsa and ml-kem expect.
 getrandom = { version = "0.4.3", features = ["sys_rng"] }
 # digest 0.11 generation (proposal 10), the same as ml-dsa and ml-kem use.
@@ -71,7 +76,7 @@ serde_bytes = { version = "0.11.19", optional = true }
 # for a version old enough to carry a RustSec advisory or to break the
 # build. Listing them here only raises the minimum. Remove one when the crate that pulls it in sets
 # the floor itself.
-# Not an advisory, a build failure: module-lattice 0.2.4 (under ml-dsa and
+# Not an advisory, a build failure: module-lattice 0.2.6 (under ml-dsa and
 # ml-kem) asks for `num-traits = "0.2"`, but ml-dsa does not compile with
 # num-traits 0.2.0 (`u128: PrimInt` is missing).
 num-traits = { version = "0.2.19", default-features = false }
