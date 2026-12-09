@@ -53,15 +53,13 @@ pub(crate) fn encode(bytes: &[u8]) -> Zeroizing<String> {
 /// On error `out` holds partly decoded data: the caller must treat it as
 /// secret and zeroize it, as it does on success.
 pub(crate) fn decode(text: &[u8], out: &mut [u8]) -> Result<(), HexError> {
-    if text.len() != out.len() * 2 {
+    let (pairs, rest) = text.as_chunks::<2>();
+    if pairs.len() != out.len() || !rest.is_empty() {
         return Err(HexError::Length);
     }
     // Stays non-negative as long as every character was a hex digit.
     let mut invalid = 0i16;
-    for (byte, pair) in out.iter_mut().zip(text.chunks_exact(2)) {
-        let &[high, low] = pair else {
-            return Err(HexError::Length);
-        };
+    for (byte, &[high, low]) in out.iter_mut().zip(pairs) {
         let high = decode_nibble(high);
         let low = decode_nibble(low);
         invalid |= high | low;

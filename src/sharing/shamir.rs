@@ -316,7 +316,9 @@ pub fn combine(shares: &[ShamirShare]) -> Result<Zeroizing<[u8; 32]>, CryptoErro
 /// lowest first) into `y`, by Horner's rule.
 fn evaluate(secret: &[u8; SECRET_LEN], coefficients: &[u8], x: u8, y: &mut [u8; SECRET_LEN]) {
     y.fill(0);
-    for block in coefficients.chunks_exact(SECRET_LEN).rev() {
+    // `split` passes whole blocks, so the remainder is empty.
+    let (blocks, _) = coefficients.as_chunks::<SECRET_LEN>();
+    for block in blocks.iter().rev() {
         for (value, &coefficient) in y.iter_mut().zip(block) {
             *value = gf256::mul(*value, x) ^ coefficient;
         }

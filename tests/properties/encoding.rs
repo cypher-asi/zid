@@ -54,8 +54,7 @@ fn kem_key_bytes() -> impl Strategy<Value = (Vec<u8>, bool)> {
         vec(any::<u8>(), ML_KEM_1024_ENCAPSULATION_KEY_LEN).prop_map(|bytes| (bytes, false)),
         (vec(0..KEM_Q, 1024), any::<[u8; 32]>()).prop_map(|(coefficients, rho)| {
             let mut bytes = Vec::with_capacity(ML_KEM_1024_ENCAPSULATION_KEY_LEN);
-            for pair in coefficients.chunks_exact(2) {
-                let (a, b) = (pair[0], pair[1]);
+            for &[a, b] in coefficients.as_chunks::<2>().0 {
                 bytes.push((a & 0xFF) as u8);
                 bytes.push(((a >> 8) | ((b & 0x0F) << 4)) as u8);
                 bytes.push((b >> 4) as u8);
