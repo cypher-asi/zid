@@ -1,0 +1,44 @@
+name: Assurance
+
+# Daily checks that take too long, or vary too much from run to run, to
+# gate every change: they look for a failure nobody has seen yet. ci.yml
+# runs a short, fixed form of each one on every change.
+#
+# A failure here is a finding. Reproduce it with the command and the seed
+# or input that the job printed, fix it or record it in
+# docs/security-review-post-quantum.md, and add the failing case to the
+# tests that run on every change.
+#
+# Same supply chain rules as ci.yml: one action, pinned to a commit;
+# toolchains from the runner's rustup; no caches.
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  properties:
+    # Every property in tests/properties, 1024 cases each, from a seed that
+    # differs on every run. ci.yml runs 32 to 256 cases from a fixed seed.
+    # To reproduce a failure: the same command with the seed printed below.
+    name: property tests, 1024 cases, new seed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PROPTEST_CASES: "1024"
+      PROPTEST_RNG_SEED: ${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: echo "PROPTEST_RNG_SEED=$PROPTEST_RNG_SEED"
+      - run: cargo +stable test --release --all-features --locked --test properties
