@@ -30,8 +30,7 @@
 //! - Signatures under the contexts `zid:v3:identity:known-answer` and
 //!   `zid:v3:machine:known-answer`, over the same two messages
 //!   (`tests/vectors/*_signature_ctx.hex`). The 0.4.0 signatures, made with
-//!   an empty context, are kept and must keep verifying through
-//!   `verify_legacy`.
+//!   an empty context, are kept (see 0.8.0 below).
 //! - `SharedSecret::derive_key::<32>` with purpose `known-answer` for the
 //!   fixed ciphertext, also recomputed independently from the documented
 //!   info layout.
@@ -39,9 +38,6 @@
 //! Added for zid 0.5.0 (version 3 identifiers, review proposal 11),
 //! recorded once in the same way from the 0.5.0 code with the same inputs,
 //! by a throwaway test that was then deleted; no earlier value was changed.
-//! The 0.4.0 identifiers are still checked, read through the migration
-//! API: the v2 fingerprints through `fingerprint_v2()`, and the
-//! version 1 machine public key through `MachinePublicKeyV1`.
 //!
 //! - The v3 identity and machine fingerprints, also recomputed
 //!   independently with SHA-384 from the documented layout.
@@ -79,24 +75,37 @@
 //!   to the machine key of the next epoch, with the same context, aad and
 //!   plaintext.
 //!
+//! Changed for zid 0.8.0 (the legacy readers are removed). No stored value
+//! was changed or deleted; what zid does with four of them is now the
+//! opposite:
+//!
+//! - The 0.4.0 signatures (`identity_signature.hex`,
+//!   `machine_signature.hex`) are still valid ML-DSA-87 signatures with an
+//!   empty context, which is checked with `ml-dsa` directly. zid must
+//!   verify them under no context.
+//! - The version 1 machine public key (`machine_public_key.hex`) still pins
+//!   the derived keys: the test rebuilds that layout by hand from the
+//!   derived key pair and takes the two keys out of it by offset. zid must
+//!   refuse to decode it.
+//! - The two version 2 fingerprints of 0.4.0 (32 bytes) must not decode.
+//!   Their SHA3-256 recomputation was dropped with zid's use of `sha3`.
+//!
 //! A mismatch here is a compatibility break: existing keys, fingerprints, stored
 //! signatures or ciphertexts would no longer match. Fix the code, or add a
 //! new derivation version on purpose and keep the old one. Never just
 //! regenerate the vectors to make the test pass.
 
 use hkdf::Hkdf;
-use sha2::{Sha384, Sha512};
-use sha3::{Digest, Sha3_256};
+use sha2::{Digest, Sha384, Sha512};
 use zid::testkit::{derive_identity_signing_key_from_seed, derive_machine_keypair_from_seed};
 use zid::IdentityId;
 use zid::{
     CertificateClaims, CertificateExpectations, CertificateRejection, CryptoError, EncapBundle,
-    Fingerprint, FingerprintVersion, IdentitySigningKey, IdentityVerifyingKey, KemAlgorithm,
-    MachineCertificate, MachineId, MachineKeyCapabilities, MachineKeyPair, MachinePublicKey,
-    MachinePublicKeyV1, NeuralKey, Signature, SignatureAlgorithm, SigningContext,
-    FINGERPRINT_VERSION, KEM_DERIVE_KEY_LABEL, MACHINE_CERTIFICATE_PURPOSE,
-    MACHINE_CERTIFICATE_VERSION, MACHINE_PUBLIC_KEY_VERSION, MAX_DERIVED_KEY_LEN,
-    MAX_SIGNING_CONTEXT_LEN, MIN_DERIVED_KEY_LEN, ML_DSA_87_SIGNATURE_LEN,
+    Fingerprint, IdentitySigningKey, IdentityVerifyingKey, KemAlgorithm, MachineCertificate,
+    MachineId, MachineKeyCapabilities, MachineKeyPair, MachinePublicKey, NeuralKey, Signature,
+    SignatureAlgorithm, SigningContext, FINGERPRINT_VERSION, KEM_DERIVE_KEY_LABEL,
+    MACHINE_CERTIFICATE_PURPOSE, MACHINE_CERTIFICATE_VERSION, MACHINE_PUBLIC_KEY_VERSION,
+    MAX_DERIVED_KEY_LEN, MAX_SIGNING_CONTEXT_LEN, MIN_DERIVED_KEY_LEN, ML_DSA_87_SIGNATURE_LEN,
     ML_DSA_87_VERIFYING_KEY_LEN, ML_KEM_1024_CIPHERTEXT_LEN, ML_KEM_1024_ENCAPSULATION_KEY_LEN,
     SIGNING_CONTEXT_PREFIX,
 };
@@ -137,13 +146,15 @@ const MACHINE_SIGN_SEED_HEX: &str =
 const MACHINE_KEM_SEED_HEX: &str = "2f70e82a936e1adb75c75f53d2474a90a0d915633335ca78ce7beadb8cbabb51\
                                     459f4f73eb39124a3a4b8c74e83c66c4e77ed563c85c0acaa90f77675a0b4446";
 
-const IDENTITY_FINGERPRINT_HEX: &str =
+/// The version 2 fingerprints that zid 0.4.0 computed for these keys
+/// (`SHA3-256("zid:fingerprint:v2" ‖ 0x01 ‖ ML-DSA-87 vk)`). zid 0.8.0
+/// neither computes nor decodes them.
+const IDENTITY_FINGERPRINT_V2_HEX: &str =
     "9cc9778502fa8ec643eb7beae6f17c3f357f3d58a5092c5c69abb95c7065c1f3";
-const MACHINE_FINGERPRINT_HEX: &str =
+const MACHINE_FINGERPRINT_V2_HEX: &str =
     "c9f4833fc047c30207573ca744d4857748e8ac7919871d7a2dc5a53bb0b023a0";
 
-/// v3 fingerprints (0.5.0). The two values above are the v2 ones
-/// of zid 0.4.0, read through `fingerprint_v2()`.
+/// v3 fingerprints (0.5.0).
 const IDENTITY_FINGERPRINT_V3_HEX: &str = "0393793e46ed7886350aeb2ee544597a091274ea4dbb828de5\
                                            dcba1adb79d5567f84d9651e0227266ae9c8ef1455d5700b";
 const MACHINE_FINGERPRINT_V3_HEX: &str = "03d17a877c325c6b0e42b4fac5738766edc6264b6f037f92fe\
@@ -171,11 +182,13 @@ const MACHINE_CERTIFICATE_V1: &str = include_str!("vectors/machine_certificate_v
 const SEALED_ENVELOPE: &str = include_str!("vectors/sealed_envelope.hex");
 const SIGNED_ENVELOPE: &str = include_str!("vectors/signed_envelope.hex");
 
-/// Byte offsets of the version 1 [`MachinePublicKeyV1`] fields.
+/// Byte offsets of the fields of the version 1 machine public key
+/// (zid 0.4.0).
 const MPK_DSA: core::ops::Range<usize> = 1..2593;
 const MPK_KEM: core::ops::Range<usize> = 2593..4161;
 const MPK_CAPS: core::ops::Range<usize> = 4161..4165;
 const MPK_EPOCH: core::ops::Range<usize> = 4165..4173;
+const MPK_V1_LEN: usize = 4173;
 
 /// Byte offsets of the version 2 [`MachinePublicKey`] fields.
 const MPK2_DSA_LEN: core::ops::Range<usize> = 2..6;
@@ -312,15 +325,6 @@ fn hkdf_sha512<const N: usize>(ikm: &[u8], info_parts: &[&[u8]]) -> [u8; N] {
     out
 }
 
-/// `SHA3-256("zid:fingerprint:v2" || 0x01 || vk)`, as documented.
-fn independent_fingerprint(ml_dsa_vk: &[u8]) -> [u8; 32] {
-    let mut h = Sha3_256::new();
-    h.update(b"zid:fingerprint:v2");
-    h.update([0x01]);
-    h.update(ml_dsa_vk);
-    h.finalize().into()
-}
-
 /// `x` behind its length as u32 big-endian.
 fn lp(bytes: &[u8]) -> Vec<u8> {
     [&(bytes.len() as u32).to_be_bytes()[..], bytes].concat()
@@ -349,11 +353,20 @@ fn v1_layout(pk: &MachinePublicKey, caps: MachineKeyCapabilities, epoch: u64) ->
     .concat()
 }
 
-/// The machine key as zid 0.4.0 stored it, read through the migration API.
+/// The machine key as zid 0.4.0 stored it. zid no longer reads that
+/// encoding, so the two keys are taken out of it by offset and put into
+/// the version 2 layout.
 fn v1_machine_key() -> MachinePublicKey {
-    MachinePublicKeyV1::from_bytes(&unhex(MACHINE_PUBLIC_KEY))
-        .unwrap()
-        .into_key()
+    let v1 = unhex(MACHINE_PUBLIC_KEY);
+    assert_eq!(v1.len(), MPK_V1_LEN);
+    let v2 = [
+        &[0x02, 0x01][..],
+        &lp(&v1[MPK_DSA]),
+        &[0x01],
+        &lp(&v1[MPK_KEM]),
+    ]
+    .concat();
+    MachinePublicKey::from_bytes(&v2).unwrap()
 }
 
 fn assert_invalid_length<T: core::fmt::Debug>(
@@ -445,18 +458,13 @@ fn identity_verifying_key_bytes() {
     assert_eq!(via_testkit.verifying_key().to_bytes(), expected);
 }
 
+/// The 32-byte version 2 fingerprints that zid 0.4.0 stored for these keys
+/// do not decode, so they cannot be passed as an expected identity.
 #[test]
-fn identity_fingerprint() {
-    // The v2 values of zid 0.4.0, read through the migration API.
-    let sk = identity_key();
-    let vk = sk.verifying_key();
-    let fingerprint = unhex32(IDENTITY_FINGERPRINT_HEX);
-    assert_eq!(vk.fingerprint_v2().as_bytes(), &fingerprint);
-    assert_eq!(sk.fingerprint_v2().as_bytes(), &fingerprint);
-    assert_eq!(vk.fingerprint_v2().version(), FingerprintVersion::V2);
-    assert_ne!(vk.fingerprint(), vk.fingerprint_v2());
-    let vk_bytes = unhex(IDENTITY_VERIFYING_KEY);
-    assert_eq!(independent_fingerprint(&vk_bytes[1..]), fingerprint);
+fn stored_version_2_fingerprints_are_refused() {
+    for hex in [IDENTITY_FINGERPRINT_V2_HEX, MACHINE_FINGERPRINT_V2_HEX] {
+        assert_invalid_length(Fingerprint::from_bytes(&unhex32(hex)), 49, 32);
+    }
 }
 
 #[test]
@@ -467,7 +475,7 @@ fn identity_v3_fingerprint() {
     assert_eq!(fingerprint.len(), Fingerprint::LEN);
     assert_eq!(vk.fingerprint().as_bytes(), fingerprint.as_slice());
     assert_eq!(sk.fingerprint().as_bytes(), fingerprint.as_slice());
-    assert_eq!(vk.fingerprint().version(), FingerprintVersion::V3);
+    assert_eq!(fingerprint[0], 0x03);
 
     // Role 1 (identity), signature algorithm 1 (ML-DSA-87), the key.
     let vk_bytes = unhex(IDENTITY_VERIFYING_KEY);
@@ -487,10 +495,11 @@ fn identity_v3_fingerprint() {
 
 #[test]
 fn machine_public_key_bytes() {
-    // The version 1 encoding of zid 0.4.0: zid no longer writes it, so it
-    // is rebuilt from the derived keys and checked byte for byte.
+    // The version 1 encoding of zid 0.4.0: zid neither writes nor reads
+    // it, so it is rebuilt from the derived keys and checked byte for
+    // byte. This is what pins the derived machine keys to 0.4.0.
     let expected = unhex(MACHINE_PUBLIC_KEY);
-    assert_eq!(expected.len(), MachinePublicKeyV1::ENCODED_LEN);
+    assert_eq!(expected.len(), MPK_V1_LEN);
     let pk = machine_keypair().public_key();
     assert_eq!(v1_layout(&pk, capabilities(), EPOCH), expected);
 
@@ -509,16 +518,13 @@ fn machine_public_key_bytes() {
     assert_eq!(via_testkit.epoch(), EPOCH);
     assert_eq!(via_testkit.capabilities(), capabilities());
 
-    let decoded = MachinePublicKeyV1::from_bytes(&expected).unwrap();
-    assert_eq!(decoded.key(), &pk);
-    assert_eq!(decoded.claimed_epoch(), EPOCH);
-    assert_eq!(decoded.claimed_capabilities(), capabilities());
+    assert_eq!(v1_machine_key(), pk);
 }
 
 #[test]
 fn machine_public_key_layout() {
     let bytes = unhex(MACHINE_PUBLIC_KEY);
-    let pk = MachinePublicKeyV1::from_bytes(&bytes).unwrap().into_key();
+    let pk = machine_keypair().public_key();
     assert_eq!(bytes[0], 0x01);
     assert_eq!(pk.ml_dsa_bytes(), bytes[MPK_DSA]);
     assert_eq!(pk.ml_kem_bytes(), bytes[MPK_KEM]);
@@ -527,7 +533,30 @@ fn machine_public_key_layout() {
         bytes[MPK_EPOCH],
         [0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01]
     );
-    assert_eq!(MPK_EPOCH.end, MachinePublicKeyV1::ENCODED_LEN);
+    assert_eq!(MPK_EPOCH.end, MPK_V1_LEN);
+}
+
+/// The version 1 machine public key carried capabilities and an epoch that
+/// nothing authenticated. The stored one is refused by its version byte,
+/// whatever its claims.
+#[test]
+fn stored_version_1_machine_public_key_is_refused() {
+    let bytes = unhex(MACHINE_PUBLIC_KEY);
+    assert!(matches!(
+        MachinePublicKey::from_bytes(&bytes),
+        Err(CryptoError::UnknownAlgorithm { id: 1, .. })
+    ));
+    let mut other_claims = bytes.clone();
+    other_claims[MPK_CAPS].copy_from_slice(&0xffu32.to_le_bytes());
+    other_claims[MPK_EPOCH].copy_from_slice(&u64::MAX.to_le_bytes());
+    assert!(matches!(
+        MachinePublicKey::from_bytes(&other_claims),
+        Err(CryptoError::UnknownAlgorithm { id: 1, .. })
+    ));
+    // Relabelled as version 2 it has the wrong length and layout.
+    let mut relabelled = bytes;
+    relabelled[0] = MACHINE_PUBLIC_KEY_VERSION;
+    assert!(MachinePublicKey::from_bytes(&relabelled).is_err());
 }
 
 #[test]
@@ -562,45 +591,10 @@ fn machine_public_key_v2_bytes() {
     .unwrap();
     assert_eq!(other_caps.public_key().to_bytes(), expected);
 
-    // Each version is read only by its own decoder.
     assert!(matches!(
         MachinePublicKey::from_bytes(&v1),
         Err(CryptoError::UnknownAlgorithm { id: 1, .. })
     ));
-    assert!(matches!(
-        MachinePublicKeyV1::from_bytes(&expected),
-        Err(CryptoError::UnknownAlgorithm { id: 2, .. })
-    ));
-}
-
-#[test]
-fn machine_fingerprint() {
-    // The v2 values of zid 0.4.0, read through the migration API.
-    let pk = machine_keypair().public_key();
-    let fingerprint = unhex32(MACHINE_FINGERPRINT_HEX);
-    assert_eq!(pk.fingerprint_v2().as_bytes(), &fingerprint);
-    assert_eq!(pk.fingerprint_v2().version(), FingerprintVersion::V2);
-
-    let bytes = unhex(MACHINE_PUBLIC_KEY);
-    assert_eq!(independent_fingerprint(&bytes[MPK_DSA]), fingerprint);
-    // The same ML-DSA key, tagged as an identity key, has the same v2 fingerprint.
-    let as_identity =
-        IdentityVerifyingKey::from_bytes(&[&[0x01][..], &bytes[MPK_DSA]].concat()).unwrap();
-    assert_eq!(as_identity.fingerprint_v2().as_bytes(), &fingerprint);
-
-    // The v2 fingerprint covers only the ML-DSA key, not caps or epoch.
-    let other_caps = zid::derive_machine_keypair(
-        &neural_key(),
-        IDENTITY,
-        MACHINE,
-        EPOCH,
-        MachineKeyCapabilities::SIGN,
-    )
-    .unwrap();
-    assert_eq!(
-        other_caps.public_key().fingerprint_v2().as_bytes(),
-        &fingerprint
-    );
 }
 
 #[test]
@@ -609,8 +603,7 @@ fn machine_v3_fingerprint() {
     let fingerprint = unhex(MACHINE_FINGERPRINT_V3_HEX);
     assert_eq!(fingerprint.len(), Fingerprint::LEN);
     assert_eq!(pk.fingerprint().as_bytes(), fingerprint.as_slice());
-    assert_eq!(pk.fingerprint().version(), FingerprintVersion::V3);
-    assert_ne!(pk.fingerprint(), pk.fingerprint_v2());
+    assert_eq!(fingerprint[0], 0x03);
 
     // Role 2 (machine), signature algorithm 1 and the ML-DSA-87 key, KEM
     // algorithm 1 and the ML-KEM-1024 key.
@@ -650,15 +643,14 @@ fn machine_v3_fingerprint() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn fixed_fingerprint_bytes() {
+fn fixed_32_byte_sequences_are_not_fingerprints() {
     let mut sequential = [0u8; 32];
     for (i, b) in sequential.iter_mut().enumerate() {
         *b = i as u8;
     }
-    for bytes in [[0; 32], sequential, [0xff; 32]] {
-        let fp = Fingerprint::from_bytes(&bytes).unwrap();
-        assert_eq!(fp.version(), FingerprintVersion::V2);
-        assert_eq!(fp.as_bytes(), &bytes);
+    // Before 0.8.0 each of these decoded as a version 2 fingerprint.
+    for bytes in [[0; 32], sequential, [0xff; 32], [0x03; 32]] {
+        assert_invalid_length(Fingerprint::from_bytes(&bytes), 49, 32);
     }
 }
 
@@ -674,7 +666,6 @@ fn fixed_v3_fingerprint_bytes() {
     };
     for bytes in [v3(&|_| 0), v3(&|i| i as u8), v3(&|_| 0xff)] {
         let fp = Fingerprint::from_bytes(&bytes).unwrap();
-        assert_eq!(fp.version(), FingerprintVersion::V3);
         assert_eq!(fp.as_bytes(), &bytes);
     }
 }
@@ -733,7 +724,8 @@ fn other_key_does_not_recover_the_fixed_secret() {
 fn derived_key_of_the_fixed_secret() {
     let bundle = EncapBundle::from_bytes(&unhex(ENCAP_BUNDLE)).unwrap();
     let secret = machine_keypair().decapsulate(&bundle).unwrap();
-    // The recipient read from either encoding gives the same key.
+    // The recipient built from the keys in either vector gives the same
+    // key.
     let from_v1 = v1_machine_key();
     let from_v2 = MachinePublicKey::from_bytes(&unhex(MACHINE_PUBLIC_KEY_V2)).unwrap();
     for pk in [&from_v1, &from_v2] {
@@ -768,8 +760,21 @@ fn derived_key_matches_the_documented_construction() {
 // Stored signatures
 // ---------------------------------------------------------------------------
 
+/// Every signing context a verifier could name, for the checks that a
+/// 0.4.0 signature verifies under none of them.
+fn some_contexts(role: fn(&str) -> SigningContext) -> Vec<SigningContext> {
+    [KNOWN_ANSWER_PURPOSE, "machine-cert", "hpke-envelope", "a"]
+        .into_iter()
+        .map(role)
+        .collect()
+}
+
+/// A 0.4.0 identity signature was made with an empty context, bound to no
+/// role or purpose. It is still a valid ML-DSA-87 signature (checked with
+/// ml-dsa directly), and zid verifies it under no context: there is no
+/// empty context and no legacy verifier any more.
 #[test]
-fn stored_identity_signature_verifies() {
+fn stored_legacy_identity_signature_is_refused() {
     let bytes = unhex(IDENTITY_SIGNATURE);
     assert_eq!(bytes.len(), 1 + ML_DSA_87_SIGNATURE_LEN);
     assert_eq!(bytes[0], 0x01);
@@ -778,54 +783,77 @@ fn stored_identity_signature_verifies() {
     assert_eq!(sig.as_bytes(), &bytes[1..]);
     assert_eq!(sig.to_bytes(), bytes);
 
-    // A 0.4.0 signature: empty context, so it verifies only as legacy.
     let vk_bytes = unhex(IDENTITY_VERIFYING_KEY);
-    let vk = IdentityVerifyingKey::from_bytes(&vk_bytes).unwrap();
-    assert!(vk.verify_legacy(IDENTITY_MESSAGE, &sig).is_ok());
-    assert!(identity_key()
-        .verifying_key()
-        .verify_legacy(IDENTITY_MESSAGE, &sig)
-        .is_ok());
     assert!(ml_dsa_verifies(
         &vk_bytes[1..],
         &[],
         IDENTITY_MESSAGE,
         &bytes
     ));
-    assert!(vk.verify_legacy(MACHINE_MESSAGE, &sig).is_err());
-    assert!(vk
-        .verify(&identity_ctx(KNOWN_ANSWER_PURPOSE), IDENTITY_MESSAGE, &sig)
-        .is_err());
-    assert!(machine_keypair()
-        .public_key()
-        .verify_legacy(IDENTITY_MESSAGE, &sig)
-        .is_err());
+    assert!(!ml_dsa_verifies(
+        &vk_bytes[1..],
+        &[],
+        MACHINE_MESSAGE,
+        &bytes
+    ));
+
+    let vk = IdentityVerifyingKey::from_bytes(&vk_bytes).unwrap();
+    for ctx in some_contexts(identity_ctx) {
+        assert!(matches!(
+            vk.verify(&ctx, IDENTITY_MESSAGE, &sig),
+            Err(CryptoError::SignatureVerifyFailed)
+        ));
+    }
+    for ctx in some_contexts(machine_ctx) {
+        assert!(matches!(
+            vk.verify(&ctx, IDENTITY_MESSAGE, &sig),
+            Err(CryptoError::InvalidSigningContext(_))
+        ));
+        assert!(machine_keypair()
+            .public_key()
+            .verify(&ctx, IDENTITY_MESSAGE, &sig)
+            .is_err());
+    }
 }
 
+/// The same for the 0.4.0 machine signature.
 #[test]
-fn stored_machine_signature_verifies() {
+fn stored_legacy_machine_signature_is_refused() {
     let bytes = unhex(MACHINE_SIGNATURE);
     let sig = Signature::from_bytes(&bytes).unwrap();
     assert_eq!(sig.to_bytes(), bytes);
 
-    // A 0.4.0 signature: empty context, so it verifies only as legacy.
     let pk_bytes = unhex(MACHINE_PUBLIC_KEY);
-    let pk = v1_machine_key();
-    assert!(pk.verify_legacy(MACHINE_MESSAGE, &sig).is_ok());
     assert!(ml_dsa_verifies(
         &pk_bytes[MPK_DSA],
         &[],
         MACHINE_MESSAGE,
         &bytes
     ));
-    assert!(pk.verify_legacy(IDENTITY_MESSAGE, &sig).is_err());
-    assert!(pk
-        .verify(&machine_ctx(KNOWN_ANSWER_PURPOSE), MACHINE_MESSAGE, &sig)
-        .is_err());
-    assert!(identity_key()
-        .verifying_key()
-        .verify_legacy(MACHINE_MESSAGE, &sig)
-        .is_err());
+    assert!(!ml_dsa_verifies(
+        &pk_bytes[MPK_DSA],
+        &[],
+        IDENTITY_MESSAGE,
+        &bytes
+    ));
+
+    let pk = v1_machine_key();
+    for ctx in some_contexts(machine_ctx) {
+        assert!(matches!(
+            pk.verify(&ctx, MACHINE_MESSAGE, &sig),
+            Err(CryptoError::SignatureVerifyFailed)
+        ));
+    }
+    for ctx in some_contexts(identity_ctx) {
+        assert!(matches!(
+            pk.verify(&ctx, MACHINE_MESSAGE, &sig),
+            Err(CryptoError::InvalidSigningContext(_))
+        ));
+        assert!(identity_key()
+            .verifying_key()
+            .verify(&ctx, MACHINE_MESSAGE, &sig)
+            .is_err());
+    }
 }
 
 #[test]
@@ -854,7 +882,6 @@ fn stored_identity_context_signature_verifies() {
         IDENTITY_MESSAGE,
         &bytes
     ));
-    assert!(vk.verify_legacy(IDENTITY_MESSAGE, &sig).is_err());
     assert!(vk
         .verify(&identity_ctx("other"), IDENTITY_MESSAGE, &sig)
         .is_err());
@@ -896,7 +923,6 @@ fn stored_machine_context_signature_verifies() {
         MACHINE_MESSAGE,
         &bytes
     ));
-    assert!(pk.verify_legacy(MACHINE_MESSAGE, &sig).is_err());
     assert!(pk
         .verify(&machine_ctx("other"), MACHINE_MESSAGE, &sig)
         .is_err());
@@ -916,12 +942,15 @@ fn stored_machine_context_signature_verifies() {
 #[test]
 fn stored_signature_with_a_flipped_bit_fails() {
     let vk = identity_key().verifying_key();
+    let ctx = identity_ctx(KNOWN_ANSWER_PURPOSE);
+    let stored = Signature::from_bytes(&unhex(IDENTITY_SIGNATURE_CTX)).unwrap();
+    assert!(vk.verify(&ctx, IDENTITY_MESSAGE, &stored).is_ok());
     for pos in [1, 64, 2000, ML_DSA_87_SIGNATURE_LEN - 100] {
-        let mut bytes = unhex(IDENTITY_SIGNATURE);
+        let mut bytes = unhex(IDENTITY_SIGNATURE_CTX);
         bytes[pos] ^= 0x01;
         if let Ok(sig) = Signature::from_bytes(&bytes) {
             assert!(
-                vk.verify_legacy(IDENTITY_MESSAGE, &sig).is_err(),
+                vk.verify(&ctx, IDENTITY_MESSAGE, &sig).is_err(),
                 "flip at {pos} verified"
             );
         }
@@ -1448,19 +1477,17 @@ mod shamir {
     }
 
     /// The stored 0.4.0 shares recover the pinned identity, checked
-    /// against its v3 fingerprint and against the v2 fingerprint that 0.4.0 stored with
-    /// them (accepted as the expected identity until 0.6.0).
+    /// against its fingerprint. The version 2 fingerprint that 0.4.0
+    /// stored with them does not decode, so it cannot be the expected
+    /// identity.
     #[test]
     fn stored_shares_give_the_pinned_keys() {
         let all = shares();
         let v3 = Fingerprint::from_bytes(&unhex(IDENTITY_FINGERPRINT_V3_HEX)).unwrap();
-        let v2 = Fingerprint::from_bytes(&unhex(IDENTITY_FINGERPRINT_HEX)).unwrap();
-        for expected in [&v3, &v2] {
-            let info = zid::verify_shares(&all[1..], IDENTITY, expected).unwrap();
-            assert_eq!(info.verifying_key.fingerprint_v2(), v2);
-            assert_eq!(info.fingerprint, v3);
-            assert_eq!(info.verifying_key.to_bytes(), unhex(IDENTITY_VERIFYING_KEY));
-        }
+        assert!(Fingerprint::from_bytes(&unhex(IDENTITY_FINGERPRINT_V2_HEX)).is_err());
+        let info = zid::verify_shares(&all[1..], IDENTITY, &v3).unwrap();
+        assert_eq!(info.fingerprint, v3);
+        assert_eq!(info.verifying_key.to_bytes(), unhex(IDENTITY_VERIFYING_KEY));
         let unchecked = zid::identity_from_shares(&all[..2], IDENTITY).unwrap();
         assert_eq!(unchecked.fingerprint, v3);
 
@@ -1480,7 +1507,7 @@ mod shamir {
         assert_eq!(kp.public_key().to_bytes(), unhex(MACHINE_PUBLIC_KEY_V2));
 
         let ctx = identity_ctx(KNOWN_ANSWER_PURPOSE);
-        let sig = zid::sign_with_shares(&all[..2], IDENTITY, &v2, &ctx, b"m").unwrap();
+        let sig = zid::sign_with_shares(&all[..2], IDENTITY, &v3, &ctx, b"m").unwrap();
         let vk = IdentityVerifyingKey::from_bytes(&unhex(IDENTITY_VERIFYING_KEY)).unwrap();
         assert!(vk.verify(&ctx, b"m", &sig).is_ok());
     }
@@ -1494,7 +1521,7 @@ mod shamir {
         let other_id = IdentityId::new(*b"zid-kat-other-id");
         let other = zid::derive_identity_signing_key(&neural_key(), other_id).unwrap();
         let machine = Fingerprint::from_bytes(&unhex(MACHINE_FINGERPRINT_V3_HEX)).unwrap();
-        for wrong in [other.fingerprint(), other.fingerprint_v2(), machine] {
+        for wrong in [other.fingerprint(), machine] {
             assert!(matches!(
                 zid::verify_shares(&all, IDENTITY, &wrong),
                 Err(CryptoError::FingerprintMismatch)
@@ -1537,16 +1564,15 @@ mod shamir {
 fn wire_constants() {
     assert_eq!(SignatureAlgorithm::MlDsa87.id(), 1);
     assert_eq!(KemAlgorithm::MlKem1024.id(), 1);
-    assert_eq!(MachinePublicKeyV1::VERSION, 1);
     assert_eq!(MACHINE_PUBLIC_KEY_VERSION, 2);
     assert_eq!(MACHINE_CERTIFICATE_VERSION, 2);
     assert_eq!(MACHINE_CERTIFICATE_PURPOSE, "machine-cert");
     assert_eq!(FINGERPRINT_VERSION, 3);
-    assert_eq!((Fingerprint::LEN, Fingerprint::V2_LEN), (49, 32));
+    assert_eq!(Fingerprint::LEN, 49);
     assert_eq!(SIGNING_CONTEXT_PREFIX, "zid:v3:");
     assert_eq!(MAX_SIGNING_CONTEXT_LEN, 255);
     assert_eq!(KEM_DERIVE_KEY_LABEL, "zid:v3:kem-derive-key");
-    assert_eq!((MIN_DERIVED_KEY_LEN, MAX_DERIVED_KEY_LEN), (16, 64));
+    assert_eq!((MIN_DERIVED_KEY_LEN, MAX_DERIVED_KEY_LEN), (32, 64));
 
     assert_eq!(ML_DSA_87_SIGNATURE_LEN, 4627);
     assert_eq!(ML_DSA_87_VERIFYING_KEY_LEN, 2592);
@@ -1557,7 +1583,6 @@ fn wire_constants() {
     assert_eq!(KemAlgorithm::MlKem1024.ciphertext_len(), 1568);
     assert_eq!(KemAlgorithm::MlKem1024.encapsulation_key_len(), 1568);
     assert_eq!(IdentityVerifyingKey::ENCODED_LEN, 2593);
-    assert_eq!(MachinePublicKeyV1::ENCODED_LEN, 4173);
     assert_eq!(MachinePublicKey::ENCODED_LEN, 4171);
     assert_eq!(MachineCertificate::ENCODED_LEN, 4807);
 }
@@ -1601,7 +1626,6 @@ fn decoders_reject_unknown_tags() {
         unhex(IDENTITY_SIGNATURE),
         unhex(IDENTITY_VERIFYING_KEY),
         unhex(ENCAP_BUNDLE),
-        unhex(MACHINE_PUBLIC_KEY),
     ];
     for tag in (0..=u8::MAX).filter(|&t| t != 1) {
         let retag = |v: &[u8]| {
@@ -1618,7 +1642,6 @@ fn decoders_reject_unknown_tags() {
         unknown(Signature::from_bytes(&retag(&vectors[0])).map(drop));
         unknown(IdentityVerifyingKey::from_bytes(&retag(&vectors[1])).map(drop));
         unknown(EncapBundle::from_bytes(&retag(&vectors[2])).map(drop));
-        unknown(MachinePublicKeyV1::from_bytes(&retag(&vectors[3])).map(drop));
     }
 }
 
@@ -1743,18 +1766,6 @@ fn encap_bundle_rejects_bad_lengths() {
 }
 
 #[test]
-fn machine_public_key_rejects_bad_lengths() {
-    let bytes = unhex(MACHINE_PUBLIC_KEY);
-    let n = bytes.len();
-    assert_invalid_length(MachinePublicKeyV1::from_bytes(&[]), n, 0);
-    assert_invalid_length(MachinePublicKeyV1::from_bytes(&bytes[..1]), n, 1);
-    assert_invalid_length(MachinePublicKeyV1::from_bytes(&bytes[..n - 1]), n, n - 1);
-    let mut long = bytes.clone();
-    long.push(0);
-    assert_invalid_length(MachinePublicKeyV1::from_bytes(&long), n, n + 1);
-}
-
-#[test]
 fn machine_public_key_v2_and_certificate_reject_bad_lengths() {
     let bytes = unhex(MACHINE_PUBLIC_KEY_V2);
     let n = bytes.len();
@@ -1776,20 +1787,10 @@ fn machine_public_key_v2_and_certificate_reject_bad_lengths() {
 }
 
 #[test]
-fn machine_public_key_rejects_unknown_capability_bits() {
-    let bytes = unhex(MACHINE_PUBLIC_KEY);
+fn certificate_rejects_unknown_capability_bits() {
     let cert = unhex(MACHINE_CERTIFICATE);
     for bit in 8..32 {
         let caps = 0x27u32 | (1 << bit);
-        let mut bad = bytes.clone();
-        bad[MPK_CAPS].copy_from_slice(&caps.to_le_bytes());
-        assert!(
-            matches!(
-                MachinePublicKeyV1::from_bytes(&bad),
-                Err(CryptoError::InvalidEncoding(_))
-            ),
-            "capability bit {bit} accepted"
-        );
         let mut bad = cert.clone();
         bad[CERT_CAPS].copy_from_slice(&caps.to_be_bytes());
         assert!(
@@ -1805,13 +1806,6 @@ fn machine_public_key_rejects_unknown_capability_bits() {
 #[test]
 fn machine_public_key_rejects_non_canonical_kem_key() {
     // First 12-bit ML-KEM coefficient set to 0xfff, which is not below q.
-    let mut bytes = unhex(MACHINE_PUBLIC_KEY);
-    bytes[MPK_KEM.start] = 0xff;
-    bytes[MPK_KEM.start + 1] |= 0x0f;
-    assert!(matches!(
-        MachinePublicKeyV1::from_bytes(&bytes),
-        Err(CryptoError::InvalidEncoding(_))
-    ));
     let mut bytes = unhex(MACHINE_PUBLIC_KEY_V2);
     bytes[MPK2_KEM.start] = 0xff;
     bytes[MPK2_KEM.start + 1] |= 0x0f;

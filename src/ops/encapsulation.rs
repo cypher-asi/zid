@@ -67,8 +67,10 @@ impl KemAlgorithm {
 
 /// HKDF info label of [`SharedSecret::derive_key`].
 pub const KEM_DERIVE_KEY_LABEL: &str = "zid:v3:kem-derive-key";
-/// Shortest key [`SharedSecret::derive_key`] produces, in bytes.
-pub const MIN_DERIVED_KEY_LEN: usize = 16;
+/// Shortest key [`SharedSecret::derive_key`] and the HPKE exports produce,
+/// in bytes: 256 bits, the strength of everything else in zid. (It was 16
+/// before 0.8.0.)
+pub const MIN_DERIVED_KEY_LEN: usize = 32;
 /// Longest key [`SharedSecret::derive_key`] produces, in bytes (one
 /// SHA-512 output).
 pub const MAX_DERIVED_KEY_LEN: usize = 64;
@@ -83,17 +85,6 @@ pub const MAX_DERIVE_KEY_PURPOSE_LEN: usize = 255;
 pub struct SharedSecret([u8; 32]);
 
 impl SharedSecret {
-    /// Access the 32-byte shared secret.
-    ///
-    /// Deprecated; 0.6.0 is the last release that has it.
-    #[deprecated(
-        since = "0.5.0",
-        note = "use derive_key() to get a key, or expose_raw() for the raw KEM output"
-    )]
-    pub fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
-    }
-
     /// The raw ML-KEM-1024 shared secret.
     ///
     /// It is bound to no recipient, bundle or purpose; prefer
@@ -132,7 +123,7 @@ impl SharedSecret {
     ) -> Result<Zeroizing<[u8; N]>, CryptoError> {
         if !(MIN_DERIVED_KEY_LEN..=MAX_DERIVED_KEY_LEN).contains(&N) {
             return Err(CryptoError::InvalidKeyDerivation(
-                "key length must be 16 to 64 bytes",
+                "key length must be 32 to 64 bytes",
             ));
         }
         check_purpose(purpose, MAX_DERIVE_KEY_PURPOSE_LEN)

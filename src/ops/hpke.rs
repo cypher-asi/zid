@@ -317,7 +317,7 @@ impl KeySchedule {
     ) -> Result<Zeroizing<[u8; N]>, CryptoError> {
         if !(MIN_DERIVED_KEY_LEN..=MAX_DERIVED_KEY_LEN).contains(&N) {
             return Err(CryptoError::InvalidKeyDerivation(
-                "exported secret length must be 16 to 64 bytes",
+                "exported secret length must be 32 to 64 bytes",
             ));
         }
         let mut out = Zeroizing::new([0u8; N]);
@@ -528,7 +528,7 @@ impl MachinePublicKey {
     /// may be empty.
     ///
     /// Fails with [`CryptoError::InvalidKeyDerivation`] for an empty
-    /// `context` or unless `N` is between 16 and 64.
+    /// `context` or unless `N` is between 32 and 64.
     pub fn send_export<const N: usize>(
         &self,
         context: &[u8],
@@ -1397,9 +1397,14 @@ mod tests {
     fn export_length_is_checked() {
         let ks = key_schedule(&SUITE, &[7u8; 32], b"").unwrap();
         assert!(matches!(
-            ks.export::<8>(&SUITE, b""),
+            ks.export::<16>(&SUITE, b""),
             Err(CryptoError::InvalidKeyDerivation(_))
         ));
+        assert!(matches!(
+            ks.export::<31>(&SUITE, b""),
+            Err(CryptoError::InvalidKeyDerivation(_))
+        ));
+        assert!(ks.export::<32>(&SUITE, b"").is_ok());
         assert!(matches!(
             ks.export::<65>(&SUITE, b""),
             Err(CryptoError::InvalidKeyDerivation(_))

@@ -6,16 +6,13 @@
 //! signature, key and encapsulation bundle carries an algorithm tag or
 //! version byte and is decoded strictly.
 //!
-//! Keys are named by a version 3 [`Fingerprint`]:
+//! Keys are named by a [`Fingerprint`]:
 //! a version byte, then SHA-384 over the key's role (identity or machine)
 //! and its public keys with their algorithm ids. A machine's fingerprint covers both
 //! of its public keys; its capabilities and epoch, and the fact that it
 //! belongs to an identity, are stated by a [`MachineCertificate`] that the
 //! identity key signs, with a serial number and a validity, and that a
-//! verifier checks against its [`CertificateExpectations`]. Version 2 fingerprints and machine keys of zid 0.4.0 can
-//! still be read, for migration only ([`Fingerprint::from_bytes`],
-//! [`IdentityVerifyingKey::fingerprint_v2`], [`MachinePublicKeyV1`]). 0.6.0
-//! is the last release that has them.
+//! verifier checks against its [`CertificateExpectations`].
 //!
 //! Every signature is made and checked under a [`SigningContext`]
 //! (`zid:v3:<role>:<purpose>`), so it is bound to the role of its key and
@@ -23,8 +20,15 @@
 //! [`SharedSecret::derive_key`], bound to a purpose, the recipient and the
 //! bundle. [`MachinePublicKey::seal`] and [`MachineKeyPair::open`] are
 //! HPKE (RFC 9180) with ML-KEM-1024, HKDF-SHA384 and AES-256-GCM, for
-//! encrypting to a machine key in a standard way; [`Transcript`] builds the
-//! length-prefixed messages to sign or bind.
+//! encrypting to a machine key in a standard way, bound to the recipient's
+//! fingerprint and a context the caller names.
+//! [`MachineKeyPair::seal_signed`] and [`MachineKeyPair::open_signed`] add
+//! the sender's signature, so the recipient knows which machine sent an
+//! envelope. [`Transcript`] builds the length-prefixed messages to sign or
+//! bind.
+//!
+//! zid reads and writes one version of each format. What zid 0.4.0 to
+//! 0.7 wrote and 0.8.0 no longer accepts is listed in the README.
 //!
 //! With the `shamir` feature (default) the root secret can be split into
 //! threshold shares (coefficients from the OS RNG) and used ephemerally to
@@ -48,14 +52,13 @@ pub mod types;
 pub(crate) mod wire;
 
 pub use error::CryptoError;
-pub use fingerprint::{Fingerprint, FingerprintVersion, FINGERPRINT_VERSION};
+pub use fingerprint::{Fingerprint, FINGERPRINT_VERSION};
 pub use keys::capabilities::MachineKeyCapabilities;
 pub use keys::certificate::{
     CertificateClaims, CertificateExpectations, CertificateRejection, MachineCertificate,
     VerifiedCertificate, MACHINE_CERTIFICATE_PURPOSE, MACHINE_CERTIFICATE_VERSION,
 };
 pub use keys::identity::{IdentitySigningKey, IdentityVerifyingKey};
-pub use keys::legacy::MachinePublicKeyV1;
 pub use keys::machine::{MachineKeyPair, MachinePublicKey, MACHINE_PUBLIC_KEY_VERSION};
 pub use keys::neural::NeuralKey;
 pub use ops::context::{

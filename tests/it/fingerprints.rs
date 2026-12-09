@@ -1,6 +1,5 @@
 use zid::{
-    CryptoError, Fingerprint, FingerprintVersion, IdentitySigningKey, IdentityVerifyingKey,
-    FINGERPRINT_VERSION,
+    CryptoError, Fingerprint, IdentitySigningKey, IdentityVerifyingKey, FINGERPRINT_VERSION,
 };
 
 use crate::{fixed_neural_key, machine_keypair, IDENTITY};
@@ -10,7 +9,6 @@ fn fingerprint_is_stable_across_derivation_and_signing() {
     let derive = || zid::derive_identity_signing_key(&fixed_neural_key(), IDENTITY).unwrap();
     let key = derive();
     let expected = derive().verifying_key().fingerprint();
-    assert_eq!(expected.version(), FingerprintVersion::V3);
     assert_eq!(expected.as_bytes()[0], FINGERPRINT_VERSION);
     assert_eq!(
         Fingerprint::from_bytes(expected.as_bytes()).unwrap(),
@@ -26,7 +24,7 @@ fn fingerprint_is_stable_across_derivation_and_signing() {
 }
 
 #[test]
-fn same_signature_key_has_role_specific_v3_but_shared_v2_fingerprint() {
+fn same_signature_key_has_role_specific_fingerprints() {
     let machine = machine_keypair(&fixed_neural_key(), 0).public_key();
     let tagged = [
         &[zid::SignatureAlgorithm::MlDsa87.id()][..],
@@ -35,11 +33,22 @@ fn same_signature_key_has_role_specific_v3_but_shared_v2_fingerprint() {
     .concat();
     let identity = IdentityVerifyingKey::from_bytes(&tagged).unwrap();
     assert_ne!(machine.fingerprint(), identity.fingerprint());
-    let legacy = Fingerprint::from_bytes(machine.fingerprint_v2().as_bytes()).unwrap();
-    assert_eq!(legacy.version(), FingerprintVersion::V2);
-    assert_eq!(legacy, identity.fingerprint_v2());
-    assert_ne!(legacy, machine.fingerprint());
-    assert_ne!(legacy, identity.fingerprint());
+}
+
+/// A version 2 fingerprint (zid 0.4.0) was any 32 bytes. None decodes now,
+/// so none can be passed where an expected identity is taken.
+#[test]
+fn version_2_fingerprints_do_not_decode() {
+    for bytes in [[0u8; 32], [FINGERPRINT_VERSION; 32], [0xff; 32]] {
+        assert!(matches!(
+            Fingerprint::from_bytes(&bytes),
+            Err(CryptoError::InvalidLength {
+                expected: 49,
+                got: 32,
+                ..
+            })
+        ));
+    }
 }
 
 #[test]
@@ -64,7 +73,7 @@ fn display_is_lowercase_hex_and_debug_wraps_it() {
 
 #[test]
 fn malformed_fingerprint_bytes_are_rejected() {
-    for len in [0, 31, 33, 48, 50, 1_000_000] {
+    for len in [0, 31, 32, 33, 48, 50, 1_000_000] {
         assert!(
             matches!(Fingerprint::from_bytes(&vec![FINGERPRINT_VERSION; len]), Err(CryptoError::InvalidLength { got, .. }) if got == len)
         );

@@ -75,7 +75,7 @@ fn generate_identity_end_to_end() {
     assert_eq!(bundle.shares.len(), 5);
     assert_eq!(bundle.threshold, 3);
     assert_eq!(bundle.fingerprint, bundle.verifying_key.fingerprint());
-    assert_eq!(bundle.fingerprint.version(), zid::FingerprintVersion::V3);
+    assert_eq!(bundle.fingerprint.as_bytes()[0], zid::FINGERPRINT_VERSION);
 
     let info = verify_shares(&bundle.shares[2..], IDENTITY, &identity).unwrap();
     assert_eq!(info.verifying_key, bundle.verifying_key);

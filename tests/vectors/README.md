@@ -11,10 +11,10 @@ per line. Whitespace is ignored.
 | File | Bytes | Content |
 | --- | --- | --- |
 | `identity_verifying_key.hex` | 2593 | Tagged identity verifying key |
-| `machine_public_key.hex` | 4173 | Versioned machine public key, version 1 (zid 0.4.0, read only since 0.5.0) |
+| `machine_public_key.hex` | 4173 | Versioned machine public key, version 1 (zid 0.4.0; read only from 0.5.0, refused since 0.8.0) |
 | `encap_bundle.hex` | 1569 | Tagged ML-KEM-1024 ciphertext to the machine key |
-| `identity_signature.hex` | 4628 | Tagged signature by the identity key |
-| `machine_signature.hex` | 4628 | Tagged signature by the machine key |
+| `identity_signature.hex` | 4628 | Tagged signature by the identity key, empty context (zid 0.4.0; verifies under no context since 0.8.0) |
+| `machine_signature.hex` | 4628 | Tagged signature by the machine key, empty context (zid 0.4.0; verifies under no context since 0.8.0) |
 | `identity_signature_ctx.hex` | 4628 | Tagged signature by the identity key under `zid:v3:identity:known-answer` (added in 0.5.0) |
 | `machine_signature_ctx.hex` | 4628 | Tagged signature by the machine key under `zid:v3:machine:known-answer` (added in 0.5.0) |
 | `machine_public_key_v2.hex` | 4171 | Version 2 machine public key: both keys behind their algorithm ids and u32 big-endian lengths (added in 0.5.0) |
@@ -27,16 +27,21 @@ per line. Whitespace is ignored.
 
 The two `_ctx` files were added for zid 0.5.0, which signs only under a
 signing context; they were recorded once from the 0.5.0 code with the same
-inputs. The 0.4.0 signatures (empty context) are kept unchanged and must
-keep verifying through `verify_legacy`. No earlier file was regenerated.
+inputs. The 0.4.0 signatures (empty context) are kept unchanged. Until
+0.7.1 they had to verify through `verify_legacy`. 0.8.0 removed it: the
+known-answer tests now check with `ml-dsa` directly that they are still
+valid empty-context signatures, and require that zid verifies them under
+no signing context. No earlier file was regenerated.
 
 `machine_public_key_v2.hex` and `machine_certificate.hex` were added for
 version 3 identifiers (proposal 11), recorded once from the 0.5.0 code with
 the same inputs by a throwaway test that was then deleted. zid 0.5.0 no
-longer writes the version 1 encoding of `machine_public_key.hex`; the
-known-answer tests read it through `MachinePublicKeyV1` and rebuild it from
-the derived keys, so it is still pinned byte for byte. Its keys are the
-same as in the version 2 file. The certificate is signed with hedged
+longer writes the version 1 encoding of `machine_public_key.hex`, and
+0.8.0 no longer reads it (`MachinePublicKeyV1` is removed). The
+known-answer tests rebuild it by hand from the derived keys, so it is
+still pinned byte for byte and still pins the derived keys to 0.4.0, and
+they require that `MachinePublicKey::from_bytes` refuses it. Its keys are
+the same as in the version 2 file. The certificate is signed with hedged
 ML-DSA, like the signatures, so only its verification and layout are
 pinned.
 
@@ -57,13 +62,16 @@ for fixed encapsulation randomness) is pinned by known answers in
 `src/ops/hpke.rs`, whose ciphertexts were recomputed outside zid.
 
 The identity and machine fingerprint vectors are inline hex constants in
-`tests/known_answers.rs`: 32 untagged bytes for v2 and 49 bytes (including
-`0x03`) for v3. Both are independently recomputed from the pinned keys.
+`tests/known_answers.rs`: 49 bytes (including `0x03`), independently
+recomputed from the pinned keys. The 32-byte version 2 fingerprints that
+zid 0.4.0 computed for the same keys are kept as constants too; since
+0.8.0 the tests require that they do not decode.
 
 The keys and the encapsulation bundle are deterministic and can be
 reproduced from the inputs. The signatures are hedged (randomized), so they
 were made once and kept; any valid ML-DSA-87 signature would do, but these
-exact bytes must keep decoding and verifying.
+exact bytes must keep decoding, and the ones under a signing context must
+keep verifying.
 
 **A mismatch is a compatibility break.** Every user's keys, fingerprints or stored
 data would change. Fix the code, or introduce a new derivation version on

@@ -157,10 +157,15 @@ fn derived_key_ignores_capabilities_and_epoch_claims() {
 fn derive_key_validates_its_request() {
     let pk = machine_keypair(&fixed_neural_key(), 0).public_key();
     let (secret, bundle) = pk.encapsulate().unwrap();
-    assert!(secret.derive_key::<16>("envelope", &pk, &bundle).is_ok());
+    assert!(secret.derive_key::<32>("envelope", &pk, &bundle).is_ok());
     assert!(secret.derive_key::<64>("envelope", &pk, &bundle).is_ok());
+    // Nothing shorter than 256 bits (16 was the minimum before 0.8.0).
     assert!(matches!(
-        secret.derive_key::<15>("envelope", &pk, &bundle),
+        secret.derive_key::<16>("envelope", &pk, &bundle),
+        Err(CryptoError::InvalidKeyDerivation(_))
+    ));
+    assert!(matches!(
+        secret.derive_key::<31>("envelope", &pk, &bundle),
         Err(CryptoError::InvalidKeyDerivation(_))
     ));
     assert!(matches!(

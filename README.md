@@ -55,8 +55,8 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
   `zid:v3:<role>:<purpose>` (for example `zid:v3:identity:machine-cert`),
   passed as the FIPS 204 context string. Every `sign` and `verify` takes
   one, and a key accepts only contexts of its own role (`identity` or
-  `machine`). `verify_legacy` checks the empty-context signatures of 0.4.0,
-  for migration only.
+  `machine`). There is no empty context: the signatures zid 0.4.0 made
+  without one no longer verify.
 - **EncapBundle / SharedSecret**: ML-KEM-1024 encapsulation to a machine
   public key. It is anonymous: the bundle does not identify or authenticate
   the sender. `SharedSecret::derive_key` turns the secret into a key bound
@@ -84,14 +84,12 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
 - **Transcript**: a list of fields, each behind its length as u32
   big-endian, to build the messages you sign (or pass as HPKE `info` or
   `aad`) without ambiguity.
-- **Fingerprint**: `fingerprint()` returns a 49-byte v3 fingerprint: `0x03`
+- **Fingerprint**: `fingerprint()` returns a 49-byte fingerprint: `0x03`
   followed by SHA-384 over the key's role and its public keys with their
   algorithm ids. A machine fingerprint binds both public keys and is
   distinct from an identity fingerprint even for the same signing key.
-  `fingerprint_v2()` computes the legacy 32-byte SHA3-256 fingerprint of
-  the signing key. It is for migration only; 0.6.0 is the last release that
-  has it. Fingerprints compare in constant time;
-  fingerprints of different versions never compare equal.
+  Fingerprints compare in constant time. This is version 3, the only one:
+  the 32-byte version 2 fingerprints of zid 0.4.0 no longer decode.
 - **ShamirShare**: a t-of-n share of the NeuralKey (`shamir` feature),
   zeroized on drop and not `Clone`. Recovering from shares always names
   the identity the shares must give (its `Fingerprint`), except in
@@ -126,9 +124,7 @@ integers have no prefix and are big-endian.
 | `EncapBundle` | `alg_id (1) ‖ ML-KEM-1024 ciphertext (1568)` | 1569 |
 | `IdentityVerifyingKey` | `alg_id (1) ‖ ML-DSA-87 vk (2592)` | 2593 |
 | `Fingerprint` | `version (1) = 3 ‖ SHA-384(input) (48)` | 49 |
-| `Fingerprint` from 0.4.0 | `SHA3-256("zid:fingerprint:v2" ‖ alg_id ‖ vk)`, still read (migration only; 0.6.0 is the last release that reads it) | 32 |
 | `MachinePublicKey` | `version (1) = 2 ‖ sig_alg (1) ‖ lp(ML-DSA-87 vk (2592)) ‖ kem_alg (1) ‖ lp(ML-KEM-1024 ek (1568))` | 4171 |
-| `MachinePublicKeyV1` (0.4.0, read only; 0.6.0 is the last release that has it) | `version (1) = 1 ‖ ML-DSA-87 vk (2592) ‖ ML-KEM-1024 ek (1568) ‖ caps (u32 LE) ‖ epoch (u64 LE)` | 4173 |
 | `MachineCertificate` | `version (1) = 2 ‖ lp(identity fingerprint (49)) ‖ identity_id (16) ‖ machine_id (16) ‖ epoch (u64 BE) ‖ caps (u32 BE) ‖ serial (u64 BE) ‖ not_before (u64 BE) ‖ not_after (u64 BE) ‖ lp(machine fingerprint (49)) ‖ lp(signature (4628))` | 4807 |
 | `SealedEnvelope` | `version (1) = 2 ‖ enc: ML-KEM-1024 ciphertext (1568) ‖ AES-256-GCM ciphertext and tag (plaintext + 16)` | 1585 + plaintext |
 | `SignedEnvelope` | `version (1) = 1 ‖ message id (16) ‖ enc: ML-KEM-1024 ciphertext (1568) ‖ signature (4628) ‖ AES-256-GCM ciphertext and tag (plaintext + 16)` | 6229 + plaintext |
@@ -145,7 +141,7 @@ are refused. A new share's index is its x-coordinate; a 0.4.0 share's
 index is a label that recovery ignores. With the `serde` feature a
 `Signature` serializes as its tagged bytes and is decoded strictly.
 
-The input of a v3 fingerprint is a list of `lp` fields, with role 1 for an
+The input of a fingerprint is a list of `lp` fields, with role 1 for an
 identity and 2 for a machine:
 
 ```text
@@ -153,15 +149,16 @@ identity: lp("zid:fingerprint:v3") ‖ lp([1]) ‖ lp([sig_alg]) ‖ lp(vk)
 machine:  lp("zid:fingerprint:v3") ‖ lp([2]) ‖ lp([sig_alg]) ‖ lp(vk) ‖ lp([kem_alg]) ‖ lp(ek)
 ```
 
-Persist `Fingerprint::as_bytes()` and load with `Fingerprint::from_bytes`.
-Use `version()` to distinguish legacy v2 bytes from v3. `Display` prints
-the bytes as lowercase hex and `Debug` as `Fingerprint(<hex>)` (since 0.6.0;
-before, they printed a `did:zid:` string). Neither is a storage format.
+Persist `Fingerprint::as_bytes()` and load with `Fingerprint::from_bytes`,
+which takes exactly 49 bytes starting with `0x03`. Decoding shows only
+that: any 48 bytes may follow, so a fingerprint is worth what its source
+is. `Display` prints the bytes as lowercase hex and `Debug` as
+`Fingerprint(<hex>)`. Neither is a storage format.
 
 `MACHINE_PUBLIC_KEY_VERSION` is 2, and `MachinePublicKey::from_bytes`
-reads only version 2. `MachinePublicKeyV1` reads the 0.4.0 encoding, whose
-capabilities and epoch are unauthenticated claims; zid no longer writes
-it. A `MachineCertificate` is signed by the identity key under the signing
+reads only version 2. The version 1 encoding of zid 0.4.0 (4173 bytes),
+whose capabilities and epoch were unauthenticated claims, is refused. A
+`MachineCertificate` is signed by the identity key under the signing
 context `zid:v3:identity:machine-cert`, over every byte before
 `lp(signature)`, and holds only v3 fingerprints. `not_before` and
 `not_after` are seconds since the Unix epoch, both inside the validity.
@@ -173,7 +170,7 @@ A `Signature` does not record its signing context: the verifier names the
 context it expects. A signing context is at most 255 bytes; its purpose is
 non-empty and uses only `a-z`, `0-9`, `-`, `.`, `_` and `:`.
 
-`SharedSecret::derive_key::<N>` (N from 16 to 64) is HKDF-SHA-512 with no
+`SharedSecret::derive_key::<N>` (N from 32 to 64) is HKDF-SHA-512 with no
 salt, the shared secret as input key material, and this info:
 
 ```text
@@ -196,7 +193,7 @@ with the label `zid:v3:hpke-seal` for `seal` and `open`, and
 the caller's and must not be empty. The construction under `info` is
 checked against the test vectors of draft-ietf-hpke-pq (appendix A.3) and
 Wycheproof, the key schedule against RFC 9180, and the `info` layout by a
-known answer recomputed outside zid. Exported secrets are 16 to 64 bytes.
+known answer recomputed outside zid. Exported secrets are 32 to 64 bytes.
 Version 1 envelopes (zid 0.7, `info` passed through unchanged) are refused.
 
 `SignedEnvelope` version 1 is the same HPKE with
@@ -236,8 +233,8 @@ Change an example and its test together.
 
 ```rust
 use zid::{
-    derive_identity_signing_key, Fingerprint, FingerprintVersion, IdentityId, NeuralKey,
-    SigningContext,
+    derive_identity_signing_key, Fingerprint, IdentityId, NeuralKey, SigningContext,
+    FINGERPRINT_VERSION,
 };
 
 let nk = NeuralKey::generate()?;
@@ -249,18 +246,12 @@ let ctx = SigningContext::identity("login")?;
 let sig = sk.sign(&ctx, b"hello")?;
 vk.verify(&ctx, b"hello", &sig)?;
 
+// Store the fingerprint's 49 bytes; compare a loaded one with the key's.
 let fingerprint = vk.fingerprint();
-assert_eq!(fingerprint.version(), FingerprintVersion::V3);
-assert_eq!(
-    Fingerprint::from_bytes(fingerprint.as_bytes())?,
-    sk.fingerprint()
-);
-
-// Read stored v2 bytes for migration only (0.6.0 is the last release with this).
-let stored = vk.fingerprint_v2();
-let old = Fingerprint::from_bytes(stored.as_bytes())?;
-assert_eq!(old.version(), FingerprintVersion::V2);
-assert!(old == vk.fingerprint_v2());
+assert_eq!(fingerprint.as_bytes().len(), Fingerprint::LEN);
+assert_eq!(fingerprint.as_bytes()[0], FINGERPRINT_VERSION);
+let stored = Fingerprint::from_bytes(fingerprint.as_bytes())?;
+assert!(stored == sk.fingerprint());
 # Ok::<(), zid::CryptoError>(())
 ```
 
@@ -445,8 +436,7 @@ shares (`verify_shares`, `sign_with_shares`,
 `derive_machine_keypair_from_shares` and
 `issue_machine_certificate_with_shares`) takes the expected identity's
 `Fingerprint` and fails with `FingerprintMismatch` before using a key of
-another identity. Pass a trusted v3 fingerprint, or trusted v2 bytes
-exported from an older installation (see [migration](#migrating-stored-dids)).
+another identity. Pass a fingerprint you already trust.
 `identity_from_shares` returns the recovered identity without checking it,
 for when there is nothing to compare with yet. `ShamirShare` is not
 `Clone` (copy one with `from_bytes(&share.to_bytes())`), and `to_hex`
@@ -456,40 +446,57 @@ without tables or branches on the digits, into a fixed buffer that is
 wiped, and its errors never quote the input. The string you pass in is
 yours to wipe.
 
-## Migrating stored DIDs
+## Upgrading to 0.8.0
 
-1. **Before upgrading**, use zid 0.5.0 (git rev `73113c0`) to parse each
-   already-trusted string
-   with `let fp = Fingerprint::from_did(&stored_did)?;`. If parsing fails,
-   stop migrating that record. Store `fp.as_bytes()` in its place, keeping
-   the same identity or machine association and integrity protection.
-2. **After upgrading**, load the bytes with `Fingerprint::from_bytes(&stored_bytes)?`.
-   For v3, compare the result with the key's `fingerprint()`. Exporting bytes
-   preserves the version; it does not upgrade a v2 fingerprint. **Finish v2
-   migration with zid 0.6.0**: it is the last release that has
-   `fingerprint_v2()` and the v2 fingerprint support.
-   - **Identity:** Compare the trusted v2 fingerprint with the verifying key's
-     `fingerprint_v2()`. Only on a match, replace the stored bytes with that
-     key's `fingerprint().as_bytes()` (v3).
-   - **Machine:** A `fingerprint_v2()` match authenticates only the signing
-     key. Independently authenticate the KEM key, for example by verifying a
-     certificate for the full public key and expected machine ID against a
-     trusted identity key. Only then store the machine's v3 fingerprint. If
-     you cannot authenticate the KEM key, leave the record unmigrated.
-3. For share recovery, pass the imported fingerprint as the expected identity.
-   Never create that expectation from `identity_from_shares`: even altered
-   shares can yield a key. A successful decode alone does not establish trust.
+0.8.0 reads and writes one version of each format. Identity and machine
+keys do not change: the same NeuralKey, ids and epoch derive the same
+keys, and version 3 fingerprints, context signatures, machine public keys
+(version 2), shares and `derive_key` outputs of 32 bytes or more are what
+they were. What 0.8.0 no longer accepts has to be converted **before**
+upgrading, with zid 0.7 (0.7.0 or 0.7.1), which still reads it:
+
+| Stored by | What | In 0.8.0 | Before upgrading |
+|-----------|------|----------|------------------|
+| 0.5.0 to 0.7.1 | Machine certificates (version 1, 4783 bytes) | `MachineCertificate::from_bytes` refuses them | Reissue every certificate with `CertificateClaims`. This needs the identity key: the root secret, or enough shares for `issue_machine_certificate_with_shares`. |
+| 0.7 | HPKE envelopes (version 1) | `SealedEnvelope::from_bytes` refuses them | Open with 0.7 and seal again with a context, or let them expire. |
+| 0.4.0 | Signatures with an empty context | No `verify_legacy`; they verify under no context | Verify with 0.7, then have the key sign the data again under a `SigningContext`, or keep a record that it verified. |
+| 0.4.0 | Version 2 fingerprints (32 bytes) | `Fingerprint::from_bytes` refuses them; no `fingerprint_v2()` | With 0.7, compare the stored bytes with the key's `fingerprint_v2()`; on a match store `fingerprint().as_bytes()`. For a machine, authenticate the KEM key first (a version 2 fingerprint covers only the signing key). |
+| 0.4.0 | Machine public keys (version 1, 4173 bytes) | No `MachinePublicKeyV1` | With 0.7, read the key, store `to_bytes()` (version 2), and have the identity issue a certificate for its capabilities and epoch. |
+
+Changes in calls:
+
+- `MachineCertificate::issue` takes `&CertificateClaims`; `verify` takes
+  `&CertificateExpectations` and returns a `VerifiedCertificate`.
+  `issue_machine_certificate_with_shares` takes the claims too.
+- `seal`, `open`, `send_export` and `receive_export` take a `context`
+  where they took `info`. It must not be empty, and it no longer reaches
+  HPKE unchanged: see [Wire formats](#wire-formats) for the `info` zid
+  builds. An envelope sealed by 0.7 under the same bytes does not open.
+- `derive_key::<N>` and the HPKE exports need N of at least 32. A key that
+  0.7 derived with a smaller N cannot be derived again: N is part of the
+  derivation, so a longer key is a different key.
+- `SharedSecret::as_bytes` is gone: use `derive_key`, or `expose_raw` as
+  the input of a derivation of your own.
+- `FingerprintVersion`, `Fingerprint::version` and `Fingerprint::V2_LEN`
+  are gone. Every `Fingerprint` is version 3.
+- Shares written by zid 0.4.0 (34 bytes) are still read.
+- Rust 1.88 or later.
+
+The `did:zid:` strings went in 0.6.0. To convert those, parse each one
+with zid 0.5.0 (`Fingerprint::from_did`), which yields the bytes above.
+
+For share recovery, never create the expected identity from
+`identity_from_shares`: altered shares yield a key too. A successful
+decode alone does not establish trust.
 
 ## Security
 
 zid is post-quantum only. It uses the CNSA 2.0 algorithms for signatures
 and key establishment (ML-DSA-87 and ML-KEM-1024; HPKE with HKDF-SHA384
-and AES-256-GCM), with two caveats: v3
-fingerprints use SHA-384, but the v2 fingerprints accepted for migration
-use SHA3-256, which CNSA 2.0 does not approve as a
-general-purpose hash; and the implementations (the pre-1.0 `ml-dsa` and
-`ml-kem` crates) are neither audited nor validated. zid does not claim to
-comply with CNSA 2.0.
+and AES-256-GCM), SHA-384 for fingerprints and SHA-512 for key derivation,
+and no symmetric key shorter than 256 bits. One caveat: the
+implementations (the pre-1.0 `ml-dsa` and `ml-kem` crates) are neither
+audited nor validated. zid does not claim to comply with CNSA 2.0.
 
 zid gives you keys, signatures and a KEM. It is not a protocol, and it
 leaves the checks below to the caller. Each one comes from a finding of
@@ -498,7 +505,7 @@ are what is left (see
 [`docs/upstream-proposals.md`](docs/upstream-proposals.md) for each
 fix):
 
-- **Check a machine's certificate before using its key.** A v3 machine
+- **Check a machine's certificate before using its key.** A machine
   fingerprint covers both public keys, so a swapped KEM key changes it.
   The fingerprint does not say which identity the machine belongs to or what
   it may do: verify its `MachineCertificate` with the identity key you
@@ -534,10 +541,9 @@ fix):
 - **Give every protocol message its own signing purpose.** Since 0.5.0
   each signature is bound to a `SigningContext`, and a key accepts only
   contexts of its own role, but zid cannot tell two of your protocols apart
-  if they use the same purpose. Accept `verify_legacy` (empty context) only
-  for data stored before 0.5.0.
+  if they use the same purpose.
 - **Get keys from a `SharedSecret` with `derive_key`**, never from
-  `expose_raw` (`as_bytes` is deprecated; 0.6.0 is the last release that has it). `decapsulate` returns `Ok` with
+  `expose_raw`. `decapsulate` returns `Ok` with
   an unrelated secret for a ciphertext made for another key, so only an
   authenticated decryption with the derived key shows it was right; a
   sender who must be known signs the bundle under a signing context.
@@ -551,12 +557,12 @@ fix):
 - **Capabilities guard the holder, not the verifier.** `sign` refuses
   without `SIGN` and `decapsulate` without `ENCRYPT`, which stops mistakes
   by whoever holds the key. Trust a machine's capabilities and epoch only
-  from a `MachineCertificate` that verified. `MachinePublicKey` no longer
-  carries them, and the ones `MachinePublicKeyV1` reads from 0.4.0 bytes
-  are unauthenticated claims.
-- **Accept v2 fingerprints only for migration.** A machine's v2 fingerprint
-  covers only its ML-DSA key. Use v3 for new records. zid 0.6.0 is the last
-  release that reads v2 fingerprints.
+  from a `MachineCertificate` that verified. `MachinePublicKey` does not
+  carry them.
+- **A key from `IdentitySigningKey::from_seed` is as good as its seed.**
+  zid does not check the 32 bytes, mix anything into them or wipe your
+  copy. Take them from a cryptographic RNG or from a key derivation with a
+  256-bit secret behind it, and use them for nothing else.
 - **A signed envelope names its sender, and that is all it adds.**
   `open_signed` shows that the machine key you named made this envelope
   for this recipient, context and `aad`. What it does not give:

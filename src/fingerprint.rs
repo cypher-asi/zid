@@ -1,10 +1,7 @@
 //! Key fingerprints.
 //!
-//! The two fingerprint versions are distinguished by length.
-//!
-//! **Version 3** (49 bytes, issued since 0.5.0) is `0x03 ‖ SHA-384(input)`,
-//! where every field of the input is `lp(x)`, `x` behind its length as a
-//! u32 big-endian:
+//! A fingerprint is 49 bytes: `0x03 ‖ SHA-384(input)`, where every field
+//! of the input is `lp(x)`, `x` behind its length as a u32 big-endian:
 //!
 //! ```text
 //! identity: lp("zid:fingerprint:v3") ‖ lp([1]) ‖ lp([sig_alg]) ‖ lp(vk)
@@ -17,13 +14,12 @@
 //! algorithm ids. The version byte fixes the hash and the input layout: a
 //! later hash is a new version, not a new format.
 //!
-//! **Version 2** (32 bytes, zid 0.4.0) is
-//! `SHA3-256("zid:fingerprint:v2" ‖ alg_id ‖ vk)` of an ML-DSA-87 verifying
-//! key, with no role. Keys still compute this legacy fingerprint through
-//! `fingerprint_v2` for comparison with stored bytes.
+//! This is version 3, the only one zid computes or reads. Version 2 (32
+//! bytes, SHA3-256 of an ML-DSA-87 verifying key with no role, zid 0.4.0)
+//! was removed in 0.8.0: any 32 bytes decoded as one, and a machine's
+//! covered only its signing key.
 
-use sha2::Sha384;
-use sha3::{Digest, Sha3_256};
+use sha2::{Digest, Sha384};
 use subtle::ConstantTimeEq;
 
 use crate::error::CryptoError;
@@ -31,12 +27,9 @@ use crate::ops::encapsulation::KemAlgorithm;
 use crate::ops::signing::SignatureAlgorithm;
 use crate::wire::len_prefix;
 
-/// Version byte of the fingerprints zid issues (the first byte of a v3
-/// fingerprint).
+/// Version byte of a fingerprint (its first byte).
 pub const FINGERPRINT_VERSION: u8 = 3;
 
-/// Label of v2 fingerprints (zid 0.4.0).
-const FINGERPRINT_LABEL_V2: &[u8] = b"zid:fingerprint:v2";
 /// Label of v3 fingerprints.
 const FINGERPRINT_LABEL_V3: &[u8] = b"zid:fingerprint:v3";
 /// Role id of an identity key in a v3 fingerprint.
@@ -44,37 +37,17 @@ const ROLE_IDENTITY: u8 = 1;
 /// Role id of a machine key in a v3 fingerprint.
 const ROLE_MACHINE: u8 = 2;
 
-const V2_LEN: usize = 32;
 const V3_LEN: usize = 49;
 
-/// The version of a [`Fingerprint`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum FingerprintVersion {
-    /// 32 bytes, SHA3-256, no role (zid 0.4.0). Read only, for migration:
-    /// 0.6.0 is the last release that has it.
-    V2,
-    /// 49 bytes, version byte 3 then SHA-384, with role and algorithms.
-    V3,
-}
-
-/// A fingerprint of a public key: version 3 (49 bytes) or, for reading
-/// identifiers made by zid 0.4.0, version 2 (32 bytes). Compared in
-/// constant time; fingerprints of different versions are never equal.
+/// A fingerprint of a public key: 49 bytes, [`FINGERPRINT_VERSION`] then
+/// SHA-384 over the key's role, algorithms and bytes. Compared in constant
+/// time.
 #[derive(Clone, Copy)]
-pub struct Fingerprint(Inner);
-
-#[derive(Clone, Copy)]
-enum Inner {
-    V2([u8; V2_LEN]),
-    V3([u8; V3_LEN]),
-}
+pub struct Fingerprint([u8; V3_LEN]);
 
 impl Fingerprint {
-    /// Length of a v3 fingerprint in bytes.
+    /// Length of a fingerprint in bytes.
     pub const LEN: usize = V3_LEN;
-    /// Length of a v2 fingerprint in bytes.
-    pub const V2_LEN: usize = V2_LEN;
 
     /// The v3 fingerprint of an identity verifying key.
     pub(crate) fn identity(alg: SignatureAlgorithm, verifying_key: &[u8]) -> Self {
@@ -109,37 +82,27 @@ impl Fingerprint {
         for (out, d) in bytes.iter_mut().skip(1).zip(digest) {
             *out = d;
         }
-        Self(Inner::V3(bytes))
+        Self(bytes)
     }
 
-    /// The v2 fingerprint (zid 0.4.0) of an encoded verifying key:
-    /// `SHA3-256("zid:fingerprint:v2" ‖ alg_id ‖ verifying_key)`.
-    pub(crate) fn v2(alg: SignatureAlgorithm, verifying_key: &[u8]) -> Self {
-        let mut h = Sha3_256::new();
-        h.update(FINGERPRINT_LABEL_V2);
-        h.update([alg.id()]);
-        h.update(verifying_key);
-        Self(Inner::V2(h.finalize().into()))
-    }
-
-    /// Decode raw fingerprint bytes: 32 bytes are a v2 fingerprint, 49
-    /// bytes a v3 fingerprint, whose first byte must be
+    /// Decode raw fingerprint bytes: exactly 49, the first being
     /// [`FINGERPRINT_VERSION`].
     ///
-    /// Fails with [`CryptoError::UnknownAlgorithm`] for 49 bytes with
-    /// another version byte, and [`CryptoError::InvalidLength`] for any
-    /// other length.
+    /// Fails with [`CryptoError::InvalidLength`] for any other length (the
+    /// 32-byte version 2 fingerprints of zid 0.4.0 included), and with
+    /// [`CryptoError::UnknownAlgorithm`] for 49 bytes with another version
+    /// byte.
+    ///
+    /// Decoding proves nothing about the bytes after the version: any 48
+    /// bytes are accepted there. A fingerprint is worth what its source is.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
-        if let Ok(v2) = <[u8; V2_LEN]>::try_from(bytes) {
-            return Ok(Self(Inner::V2(v2)));
-        }
         let v3 = <[u8; V3_LEN]>::try_from(bytes).map_err(|_| CryptoError::InvalidLength {
             what: "fingerprint",
             expected: V3_LEN,
             got: bytes.len(),
         })?;
         match v3.first() {
-            Some(&FINGERPRINT_VERSION) => Ok(Self(Inner::V3(v3))),
+            Some(&FINGERPRINT_VERSION) => Ok(Self(v3)),
             other => Err(CryptoError::UnknownAlgorithm {
                 kind: "fingerprint version",
                 id: other.copied().unwrap_or_default(),
@@ -147,33 +110,15 @@ impl Fingerprint {
         }
     }
 
-    /// The raw fingerprint bytes: 49 for v3 (version byte included), 32
-    /// for v2.
+    /// The raw fingerprint bytes (49, version byte included).
     pub fn as_bytes(&self) -> &[u8] {
-        match &self.0 {
-            Inner::V2(b) => b,
-            Inner::V3(b) => b,
-        }
-    }
-
-    /// The fingerprint's version.
-    pub fn version(&self) -> FingerprintVersion {
-        match self.0 {
-            Inner::V2(_) => FingerprintVersion::V2,
-            Inner::V3(_) => FingerprintVersion::V3,
-        }
+        &self.0
     }
 }
 
 impl ConstantTimeEq for Fingerprint {
-    /// Constant time in the bytes; the version is public and compared
-    /// first.
     fn ct_eq(&self, other: &Self) -> subtle::Choice {
-        match (&self.0, &other.0) {
-            (Inner::V2(a), Inner::V2(b)) => a.ct_eq(b),
-            (Inner::V3(a), Inner::V3(b)) => a.ct_eq(b),
-            _ => subtle::Choice::from(0),
-        }
+        self.0.ct_eq(&other.0)
     }
 }
 
@@ -185,8 +130,8 @@ impl PartialEq for Fingerprint {
 
 impl Eq for Fingerprint {}
 
-// Hashes exactly the bytes that `PartialEq` compares (their length tells
-// the version), so `a == b` implies equal hashes.
+// Hashes exactly the bytes that `PartialEq` compares, so `a == b` implies
+// equal hashes.
 impl core::hash::Hash for Fingerprint {
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
         self.as_bytes().hash(state);
@@ -219,28 +164,15 @@ mod tests {
     }
 
     #[test]
-    fn bytes_round_trip_and_format_both_versions() {
-        for (bytes, hex) in [
-            (
-                &v3_bytes(0xab)[..],
-                format!("03{}", "ab".repeat(V3_LEN - 1)),
-            ),
-            (&[0x0f; V2_LEN][..], "0f".repeat(V2_LEN)),
-        ] {
-            let fp = Fingerprint::from_bytes(bytes).unwrap();
-            assert_eq!(fp.as_bytes(), bytes);
-            assert_eq!(fp.to_string(), hex);
-            assert_eq!(format!("{fp:?}"), format!("Fingerprint({hex})"));
-        }
-    }
-
-    #[test]
-    fn versions_are_told_apart_and_never_equal() {
-        let v2 = Fingerprint::from_bytes(&[3; V2_LEN]).unwrap();
-        let v3 = Fingerprint::from_bytes(&[3; V3_LEN]).unwrap();
-        assert_eq!(v2.version(), FingerprintVersion::V2);
-        assert_eq!(v3.version(), FingerprintVersion::V3);
-        assert_ne!(v2, v3);
+    fn bytes_round_trip_and_format() {
+        let bytes = v3_bytes(0xab);
+        let hex = format!("03{}", "ab".repeat(V3_LEN - 1));
+        let fp = Fingerprint::from_bytes(&bytes).unwrap();
+        assert_eq!(fp.as_bytes(), bytes);
+        assert_eq!(fp.to_string(), hex);
+        assert_eq!(format!("{fp:?}"), format!("Fingerprint({hex})"));
+        assert_eq!(fp, Fingerprint::from_bytes(&bytes).unwrap());
+        assert_ne!(fp, Fingerprint::from_bytes(&v3_bytes(0xac)).unwrap());
     }
 
     #[test]
@@ -301,10 +233,11 @@ mod tests {
 
     #[test]
     fn from_bytes_is_strict() {
-        for len in [0, 31, 33, 48, 50] {
+        // 32 was the length of a version 2 fingerprint.
+        for len in [0, 31, 32, 33, 48, 50] {
             assert!(matches!(
                 Fingerprint::from_bytes(&vec![3; len]),
-                Err(CryptoError::InvalidLength { .. })
+                Err(CryptoError::InvalidLength { expected: 49, got, .. }) if got == len
             ));
         }
         for version in [0, 1, 2, 4, 0xFF] {

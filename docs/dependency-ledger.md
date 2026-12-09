@@ -102,7 +102,7 @@ filed against the crate, and no security fix is known in any release.
 | `serde_derive` | 1.0.228 | build | serde | `Serialize` and `Deserialize` derive macros (with the `serde` feature) | As `serde` |
 | `serde_test` | 1.0.177 | tests | zid | serde round-trip assertions | None |
 | `sha2` | 0.11.3 | shipped | zid | SHA-512 (HKDF, share checksum) and SHA-384 (fingerprints, HPKE); `zeroize` feature on | RUSTSEC-2021-0100 (wrong results in the AVX2 backend of 0.9.7), fixed in 0.9.8. 0.11.1 fixed round-constant loading in the AArch64 backends (Stacked Borrows; no wrong output known). 0.11.2 was yanked; 0.11.3 fixes its big-endian AArch64 and 32-bit RISC-V backends. Locked version has all of these |
-| `sha3` | 0.12.0 | shipped | ml-kem, zid | SHA-3 and SHAKE inside ML-KEM; SHA3-256 for the version 2 fingerprints that 0.8.0 removes | None |
+| `sha3` | 0.12.0 | shipped | ml-kem | SHA-3 and SHAKE inside ML-KEM. zid's own code does not use it since 0.8.0, which removed the SHA3-256 version 2 fingerprints | None |
 | `shake` | 0.1.0 | shipped | ml-dsa, ml-kem | SHAKE128 and SHAKE256 | None |
 | `signature` | 3.0.0 | shipped | ml-dsa | RustCrypto signature traits | None |
 | `spki` | 0.8.1 | lock-only | pkcs8 | X.509 SubjectPublicKeyInfo | None |

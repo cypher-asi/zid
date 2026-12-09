@@ -688,7 +688,6 @@ dependencies = [
  "serde_bytes",
  "serde_test",
  "sha2",
- "sha3",
  "subtle",
  "thiserror",
  "zeroize",

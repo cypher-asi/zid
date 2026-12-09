@@ -20,8 +20,8 @@ const README_RUST_BLOCKS: usize = 5;
 #[test]
 fn readme_identity_keys_and_fingerprints() -> Result<(), zid::CryptoError> {
     use zid::{
-        derive_identity_signing_key, Fingerprint, FingerprintVersion, IdentityId, NeuralKey,
-        SigningContext,
+        derive_identity_signing_key, Fingerprint, IdentityId, NeuralKey, SigningContext,
+        FINGERPRINT_VERSION,
     };
 
     let nk = NeuralKey::generate()?;
@@ -33,18 +33,12 @@ fn readme_identity_keys_and_fingerprints() -> Result<(), zid::CryptoError> {
     let sig = sk.sign(&ctx, b"hello")?;
     vk.verify(&ctx, b"hello", &sig)?;
 
+    // Store the fingerprint's 49 bytes; compare a loaded one with the key's.
     let fingerprint = vk.fingerprint();
-    assert_eq!(fingerprint.version(), FingerprintVersion::V3);
-    assert_eq!(
-        Fingerprint::from_bytes(fingerprint.as_bytes())?,
-        sk.fingerprint()
-    );
-
-    // Read stored v2 bytes for migration only (0.6.0 is the last release with this).
-    let stored = vk.fingerprint_v2();
-    let old = Fingerprint::from_bytes(stored.as_bytes())?;
-    assert_eq!(old.version(), FingerprintVersion::V2);
-    assert!(old == vk.fingerprint_v2());
+    assert_eq!(fingerprint.as_bytes().len(), Fingerprint::LEN);
+    assert_eq!(fingerprint.as_bytes()[0], FINGERPRINT_VERSION);
+    let stored = Fingerprint::from_bytes(fingerprint.as_bytes())?;
+    assert!(stored == sk.fingerprint());
     Ok(())
 }
 

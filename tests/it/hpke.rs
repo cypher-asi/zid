@@ -187,8 +187,23 @@ fn send_and_receive_export_agree() {
     // The exporter context may be empty.
     let (enc, sent) = kp.public_key().send_export::<32>(CONTEXT, b"").unwrap();
     assert_eq!(*kp.receive_export::<32>(&enc, CONTEXT, b"").unwrap(), *sent);
+    // Nothing shorter than 256 bits (16 was the minimum before 0.8.0),
+    // on either side.
     assert!(matches!(
-        kp.public_key().send_export::<8>(CONTEXT, b""),
+        kp.public_key().send_export::<16>(CONTEXT, b""),
+        Err(CryptoError::InvalidKeyDerivation(_))
+    ));
+    assert!(matches!(
+        kp.public_key().send_export::<31>(CONTEXT, b""),
+        Err(CryptoError::InvalidKeyDerivation(_))
+    ));
+    assert!(matches!(
+        kp.receive_export::<16>(&enc, CONTEXT, b""),
+        Err(CryptoError::InvalidKeyDerivation(_))
+    ));
+    assert!(kp.public_key().send_export::<64>(CONTEXT, b"").is_ok());
+    assert!(matches!(
+        kp.public_key().send_export::<65>(CONTEXT, b""),
         Err(CryptoError::InvalidKeyDerivation(_))
     ));
 }

@@ -1,9 +1,9 @@
 use core::ops::Range;
 
 use zid::{
-    CertificateClaims, CertificateExpectations, CertificateRejection, CryptoError,
-    FingerprintVersion, IdentityId, IdentitySigningKey, IdentityVerifyingKey, MachineCertificate,
-    MachineId, MachineKeyCapabilities, MachineKeyPair, MachinePublicKey, Signature, SigningContext,
+    CertificateClaims, CertificateExpectations, CertificateRejection, CryptoError, IdentityId,
+    IdentitySigningKey, IdentityVerifyingKey, MachineCertificate, MachineId,
+    MachineKeyCapabilities, MachineKeyPair, MachinePublicKey, Signature, SigningContext,
     VerifiedCertificate, MACHINE_CERTIFICATE_PURPOSE, MACHINE_CERTIFICATE_VERSION,
 };
 
@@ -108,10 +108,6 @@ fn issued_certificate_verifies() {
     let verified = f.cert.verify(&f.expectations()).unwrap();
 
     assert_eq!(verified.identity_fingerprint(), &f.vk.fingerprint());
-    assert_eq!(
-        verified.identity_fingerprint().version(),
-        FingerprintVersion::V3
-    );
     assert_eq!(verified.identity_id(), IDENTITY);
     assert_eq!(verified.machine_id(), MACHINE);
     assert_eq!(verified.epoch(), f.pair.epoch());

@@ -60,7 +60,6 @@ hkdf = "0.13.0"
 # `zeroize`: SHA-2 states are wiped on drop. HKDF and HMAC keep the root
 # key, machine seeds and HPKE secrets in such states.
 sha2 = { version = "0.11.3", features = ["zeroize"] }
-sha3 = "0.12.0"
 # AES-256-GCM, the AEAD of the HPKE suite (`MachinePublicKey::seal`). The
 # digest 0.11 / cipher 0.5 generation, like ml-dsa and ml-kem. 0.11.1 is
 # past RUSTSEC-2023-0096 (fixed in 0.10.3). Default features off: no

@@ -13,15 +13,13 @@
 //!   [`Fingerprint`], and fails with [`CryptoError::FingerprintMismatch`]
 //!   before the key signs, derives or certifies anything. Only
 //!   [`identity_from_shares`] skips the check, and says so in its name.
-//! - **Expected identities of version 2 are accepted, for migration only.**
-//!   0.6.0 is the last release that does. A v3
-//!   fingerprint is compared with the recovered key's v3 fingerprint, a v2
-//!   one with its v2 fingerprint.
-//!   Both are constant-time comparisons of [`Fingerprint`] values, and a
-//!   machine fingerprint never matches.
+//! - **The expected identity is an identity fingerprint.** It is compared
+//!   in constant time with the recovered key's fingerprint; a machine
+//!   fingerprint never matches, and the 32-byte version 2 fingerprints of
+//!   zid 0.4.0 no longer decode.
 
 use crate::error::CryptoError;
-use crate::fingerprint::{Fingerprint, FingerprintVersion};
+use crate::fingerprint::Fingerprint;
 use crate::keys::capabilities::MachineKeyCapabilities;
 use crate::keys::certificate::{CertificateClaims, MachineCertificate};
 use crate::keys::identity::{IdentitySigningKey, IdentityVerifyingKey};
@@ -117,9 +115,7 @@ pub fn identity_from_shares(
 /// Check that the shares recover the identity `expected` names, and return
 /// it.
 ///
-/// `expected` is a trusted identity fingerprint: v3, or v2 from zid 0.4.0
-/// (accepted for migration only; 0.6.0 is the last release that does).
-/// Fails with [`CryptoError::FingerprintMismatch`]
+/// `expected` is a trusted identity fingerprint. Fails with [`CryptoError::FingerprintMismatch`]
 /// when the shares give another identity.
 pub fn verify_shares(
     shares: &[ShamirShare],
@@ -210,18 +206,12 @@ fn with_checked_neural_key<T>(
     })
 }
 
-/// `expected` must be the key's fingerprint of the same version: v3, or v2
-/// for identities stored by zid 0.4.0 (migration only; 0.6.0 is the last
-/// release that accepts it).
+/// `expected` must be the key's identity fingerprint.
 fn require_expected_identity(
     key: &IdentitySigningKey,
     expected: &Fingerprint,
 ) -> Result<(), CryptoError> {
-    let actual = match expected.version() {
-        FingerprintVersion::V2 => key.fingerprint_v2(),
-        FingerprintVersion::V3 => key.fingerprint(),
-    };
-    if actual == *expected {
+    if key.fingerprint() == *expected {
         Ok(())
     } else {
         Err(CryptoError::FingerprintMismatch)
@@ -253,8 +243,8 @@ mod tests {
     }
 
     /// Fingerprints that must be refused for `bundle`'s identity: another
-    /// identity's (v3 and v2), and the machine fingerprint of the
-    /// identity's own ML-DSA key.
+    /// identity's, and the machine fingerprint of a machine key of the
+    /// identity itself.
     fn wrong_fingerprints(bundle: &IdentityBundle) -> Vec<Fingerprint> {
         let other = generate_identity(2, 2, ID).unwrap().verifying_key;
         let own = with_neural_key(&bundle.shares, |nk| {
@@ -265,7 +255,7 @@ mod tests {
             )
         })
         .unwrap();
-        vec![other.fingerprint(), other.fingerprint_v2(), own]
+        vec![other.fingerprint(), own]
     }
 
     #[test]
@@ -332,19 +322,6 @@ mod tests {
                 assert!(matches!(result, Err(CryptoError::FingerprintMismatch)));
             }
         }
-    }
-
-    /// A v2 expected identity is accepted for
-    /// the right key; the v2 fingerprint of another key is not.
-    #[test]
-    fn v2_expected_identity_of_the_right_key_is_accepted() {
-        let bundle = generate_identity(2, 3, ID).unwrap();
-        let v2 = bundle.verifying_key.fingerprint_v2();
-        assert_eq!(v2.version(), FingerprintVersion::V2);
-        let info = verify_shares(&bundle.shares[..2], ID, &v2).unwrap();
-        assert_eq!(info.fingerprint, bundle.fingerprint);
-        let sig = sign_with_shares(&bundle.shares[1..], ID, &v2, &ctx(), b"m").unwrap();
-        assert!(bundle.verifying_key.verify(&ctx(), b"m", &sig).is_ok());
     }
 
     /// Too few shares recover another identity: `identity_from_shares`
