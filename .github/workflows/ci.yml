@@ -70,6 +70,9 @@ jobs:
       # tests, known answers, property tests, README examples and the
       # dependency ledger.
       - run: cargo +${{ matrix.toolchain }} test --all-features --locked
+      # The wipe checks again with optimization on, where a compiler is
+      # most likely to drop a write to memory that is about to be freed.
+      - run: cargo +${{ matrix.toolchain }} test --release --all-features --locked --test share_allocations
       # Every feature set a dependent crate can select is built and tested
       # on its own. The tests always get `testkit` (zid's dev-dependency on
       # itself asks for it, and for nothing else), so these runs cover the

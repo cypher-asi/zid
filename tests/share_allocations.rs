@@ -8,9 +8,17 @@
 //! pin the fix: decoding a share from hex touches the heap not at all, and
 //! encoding allocates every buffer once at its final size.
 //!
+//! They also look at what is in a block at the moment it is freed: a
+//! buffer that held a share must be all zeros by then. That is the wipe
+//! itself, observed from outside `zeroize`, so it holds zid's use of
+//! `Zeroizing` and the `zeroize` crate to their promise in whatever build
+//! profile the tests run in (CI runs this file in a release build too,
+//! where a wipe is most likely to be optimized away).
+//!
 //! This file is its own test binary because it replaces the global
-//! allocator. The allocator only counts and forwards to the system one;
-//! its `unsafe` is that forwarding. zid itself stays `#![forbid(unsafe_code)]`.
+//! allocator. The allocator counts, reads a block before it is freed, and
+//! forwards to the system one; its `unsafe` is that forwarding and that
+//! read. zid itself stays `#![forbid(unsafe_code)]`.
 
 #![cfg(feature = "shamir")]
 
@@ -25,6 +33,11 @@ thread_local! {
     static ARMED: Cell<bool> = const { Cell::new(false) };
     static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
     static REALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+    /// Whether this thread is reading the blocks it frees.
+    static INSPECTING: Cell<bool> = const { Cell::new(false) };
+    static FREES: Cell<usize> = const { Cell::new(0) };
+    /// Freed blocks that still held a non-zero byte.
+    static UNWIPED_FREES: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Counts allocations and reallocations made by the armed thread.
@@ -38,8 +51,8 @@ fn count(counter: &'static std::thread::LocalKey<Cell<usize>>) {
 }
 
 // SAFETY: every method forwards its arguments unchanged to `System`, which
-// upholds the `GlobalAlloc` contract; the counters are plain thread-local
-// integers and never allocate.
+// upholds the `GlobalAlloc` contract; `dealloc` only reads the block first.
+// The counters are plain thread-local integers and never allocate.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count(&ALLOCATIONS);
@@ -52,6 +65,17 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        if INSPECTING.try_with(Cell::get).unwrap_or(false) {
+            // SAFETY: the block is still allocated and `layout.size()` bytes
+            // long. Tests switch inspection on only around code whose freed
+            // blocks were written in full (see `inspected`).
+            let block = unsafe { core::slice::from_raw_parts(ptr, layout.size()) };
+            let unwiped = block.iter().any(|&byte| byte != 0);
+            let _ = FREES.try_with(|c| c.set(c.get() + 1));
+            if unwiped {
+                let _ = UNWIPED_FREES.try_with(|c| c.set(c.get() + 1));
+            }
+        }
         unsafe { System.dealloc(ptr, layout) }
     }
 
@@ -77,6 +101,20 @@ fn counted<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
         ALLOCATIONS.with(Cell::get),
         REALLOCATIONS.with(Cell::get),
     )
+}
+
+/// Run `f` and return how many blocks this thread freed meanwhile, and how
+/// many of them still held a non-zero byte.
+///
+/// Only for code that fills every block it frees to its full capacity:
+/// the allocator reads the whole block.
+fn inspected(f: impl FnOnce()) -> (usize, usize) {
+    FREES.with(|c| c.set(0));
+    UNWIPED_FREES.with(|c| c.set(0));
+    INSPECTING.with(|a| a.set(true));
+    f();
+    INSPECTING.with(|a| a.set(false));
+    (FREES.with(Cell::get), UNWIPED_FREES.with(Cell::get))
 }
 
 fn shares() -> Vec<ShamirShare> {
@@ -155,4 +193,34 @@ fn encoding_a_share_allocates_each_buffer_once() {
     let (text, allocations, reallocations) = counted(|| shares[0].to_hex());
     assert_eq!(text.len(), 76);
     assert_eq!((allocations, reallocations), (2, 0));
+}
+
+#[test]
+fn the_inspector_sees_an_unwiped_block() {
+    let block = std::hint::black_box(vec![0xa5u8; 64]);
+    assert_eq!(inspected(|| drop(block)), (1, 1));
+
+    let block = std::hint::black_box(vec![0u8; 64]);
+    assert_eq!(inspected(|| drop(block)), (1, 0));
+}
+
+/// Every heap block that held a share is zero when it goes back to the
+/// allocator: the byte encoding, the hex string, and the byte encoding
+/// that `to_hex` makes on the way.
+#[test]
+fn share_buffers_are_zero_when_freed() {
+    let shares = shares();
+
+    let bytes = shares[0].to_bytes();
+    assert!(bytes.iter().any(|&b| b != 0));
+    assert_eq!(inspected(|| drop(bytes)), (1, 0));
+
+    let text = shares[1].to_hex();
+    assert_eq!(inspected(|| drop(text)), (1, 0));
+
+    // The intermediate byte encoding inside `to_hex`, freed before it
+    // returns.
+    let mut text = None;
+    assert_eq!(inspected(|| text = Some(shares[2].to_hex())), (1, 0));
+    assert_eq!(inspected(|| drop(text)), (1, 0));
 }

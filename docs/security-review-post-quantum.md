@@ -427,6 +427,10 @@ for features in "" --no-default-features \
         RUSTFLAGS="-D warnings" cargo +$toolchain build $features --locked
     done
 done
+for toolchain in stable 1.88.0; do
+    # The wipe checks, with optimization on.
+    cargo +$toolchain test --release --all-features --locked --test share_allocations
+done
 cargo audit --deny warnings
 cargo deny --all-features check
 ```
