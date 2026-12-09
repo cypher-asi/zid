@@ -673,7 +673,7 @@ the-grid. All three are fixed in zid 0.5.0; see the findings table.
 | M2 | Medium | No signing context; roles share one key type | Fixed in 0.5.0: signatures (proposal 13) and DIDs (proposal 11, role id in the v3 fingerprint) |
 | M3 | Medium | `shamir_split` accepts a non-cryptographic RNG | Fixed in 0.5.0 (proposal 8, same as dependency H2): no RNG parameter, coefficients from `getrandom` |
 | M4 | Medium | Algorithm choice is not CNSA 2.0 compliance | Documented (decisions 9 and 15). Seeds: open question |
-| L1 | Low | No forward secrecy | Not zid's to fix: proposal 19, for the grid's protocol. Documented in the README |
+| L1 | Low | No forward secrecy | Not zid's to fix: proposal 19, for the grid's protocol. Documented in the README. The grid's z2z was read against it later: see "The grid's z2z transport, read against proposal 19" |
 | L2 | Low | The shared secret is unbound; wrong-key decapsulation succeeds | Fixed in 0.5.0 (proposal 14): `derive_key`; implicit rejection documented |
 | L3 | Low | Capabilities are advisory; `from_seeds` is public | Fixed in 0.5.0 (proposal 15) |
 | L4 | Low | Entropy check leaks statistics and is not a health test | Fixed in 0.5.0 (proposal 16) |
@@ -1778,6 +1778,87 @@ rustc 1.90.0 as stable, 1.88.0 as the MSRV, and clippy 1.100.1 as well:
 All passed. The three daily Miri groups were not run again from the
 copy; their 13 tests were run one at a time before, and one group as
 the workflow runs it.
+
+## The grid's z2z transport, read against proposal 19
+
+Proposal 19 (`docs/upstream-proposals.md`) leaves forward secrecy to the
+protocol that uses zid and gives five requirements for it. When it was
+written, that protocol's code had not been read. It was read for this
+record in the-grid at commit `a4d09be4` (7 December 2026). Nothing in
+the-grid was changed, built or run.
+
+Read: the specification `docs/spec/v0.3.0/z2z.md`; in `crates/z2z`,
+`Cargo.toml`, `src/crypto.rs`, `src/handshake/mod.rs` and `parts.rs`,
+`src/identity.rs`, `src/record/mod.rs`, `src/conn.rs`,
+`src/channel/mod.rs`, `envelope.rs` and `recv.rs`, `src/peers/record.rs`,
+the first 120 lines of `src/relay/mod.rs` and `tests/zid_compat.rs`; and
+`crates/grid-net/src/identity.rs`. Not read: the rest of the relay,
+`src/node/`, `src/tcp/`, `src/reqres.rs`, `src/limits.rs`, `src/addr.rs`,
+the rest of `src/peers/`, and the crate's tests.
+
+**What z2z does.** A connection opens with four messages. The initiator
+sends a new ML-KEM-1024 encapsulation key and the responder encapsulates
+to it. Both derive handshake keys with HKDF-SHA-512 from the shared
+secret, salted with a SHA3-256 hash of the messages so far. Each side
+then sends, encrypted under its handshake key, its ML-DSA-87 verifying
+key and a signature over a label and the transcript hash; the initiator
+refuses a responder whose key does not hash to the node id it dialed.
+The data keys come from the same shared secret and the hash of all four
+messages. Records are ChaCha20-Poly1305 under a counter nonce. After
+2^20 records or 1 GiB, a direction's key is replaced by
+`HKDF-SHA-512(old key, "z2z:v1:rekey")`.
+
+| Requirement of proposal 19 | Verdict | What the code does |
+| --- | --- | --- |
+| 1. Session keys from ephemeral ML-KEM-1024 keys, generated from the OS generator, never derived from the root secret, deleted after use | **Met** | The initiator's 64-byte key seed and the responder's 32 bytes of encapsulation randomness come from `getrandom` (`handshake/mod.rs`, `InitiatorRandom`, `ResponderRandom`). The seed, the shared secret and the handshake keys are in zeroizing storage, and `ml-kem` wipes the decapsulation key on drop. No long-term KEM key takes part, so neither a node's signing key nor a zid root secret opens a recorded connection |
+| 2. The exchange is authenticated by zid machine keys: ML-DSA-87 with a signing context, by keys certified under the identity | **Partly** | Both sides sign the transcript with ML-DSA-87 and the dialer pins the node id. But the key is a node key of its own, made from a 32-byte seed (`grid-net`, `NodeKey`), not a zid machine key; no `MachineCertificate` is checked, so nothing ties a node to an identity; and the signatures use the empty FIPS 204 context, with the purpose as a prefix of the message (`z2z:v1:auth:r`, `z2z:v1:auth:i`, `z2z:v1:channel-msg`, `z2z/v1/peer-record`). z2z does not depend on zid; zid is a dev-dependency for one test |
+| 3. A ratchet: a key compromised today opens neither earlier messages nor, after the next exchange, later ones | **Half** | The rekey step is one-way, so a direction key taken today does not give the keys before the last rekey. It is not a new key exchange: every later key of the connection follows from the one taken, until the connection is closed and a new handshake runs. Rekeying is by count only (records or bytes), not by time: a connection that carries nothing but its keepalives, one every 20 s, reaches 2^20 records after about 240 days |
+| 4. The protocol says what a compromise reveals | **Not met** | The specification does not mention forward secrecy or what a stolen node key, session key or root secret gives; a search for "forward secrecy", "compromise" and "ratchet" finds nothing |
+| 5. Inside the profile: ML-KEM-1024, ML-DSA-87, SHA-384 or SHA-512, AES-256 | **Not met** | ML-KEM-1024, ML-DSA-87 and HKDF-SHA-512 are in it. ChaCha20-Poly1305 protects every record and handshake message, and SHA3-256 is the transcript hash, the node id, the channel id and the message id. Neither is known to be weak; this is about the profile, as in proposal 20 |
+
+What follows for zid and for the-grid's upgrade to zid 0.8.0:
+
+- **A z2z node id is no longer a zid fingerprint.** It is
+  `SHA3-256("zid:fingerprint:v2" ‖ 0x01 ‖ key)`, the 32-byte version 2
+  fingerprint that zid 0.8.0 removed (finding M1 of Part 2).
+  `crates/z2z/tests/zid_compat.rs` checks that equality with
+  `fingerprint_v2`, and checks a z2z signature with `verify_legacy`;
+  zid 0.8.0 has neither, so that test stops compiling on upgrade.
+- **A zid 0.8.0 key cannot sign for z2z as it stands.** z2z's `Signer`
+  returns an empty-context signature, and zid 0.8.0 neither makes nor
+  accepts one. To meet requirement 2, z2z's signatures have to move to
+  zid signing contexts, which changes the handshake and every signed
+  message on the wire.
+- **z2z pins older releases than zid does**: `ml-kem` `=0.3.4` (zid:
+  0.3.7, which has the timing fixes for Cortex-M3 and RV32I recorded in
+  the ledger), `sha2` 0.10, `sha3` 0.10, `hkdf` 0.12, and the `hex`
+  crate. Its manifest says "same versions and features as standalone
+  ZID", which was true of zid 0.5.0.
+- No elliptic-curve or other classical public-key crate is among z2z's
+  dependencies (read from its `Cargo.toml`). The grid's lock file (678
+  entries, 617 package names) has none of the 52 names that zid's
+  `deny.toml` bans, and no name that matches a search for curve, pairing
+  and TLS libraries. That is a search by name, not a reading of the
+  grid's dependencies.
+
+Smaller observations, none of them a break:
+
+- Handshake and record encryption pass no associated data. The record
+  header is inside the plaintext and the handshake keys are bound to the
+  transcript through the HKDF salt, so nothing is left unauthenticated;
+  it is noted because it leaves no room for a mistake later.
+- Each handshake key encrypts one message with nonce 0. Correct as long
+  as that stays true.
+- Channel messages are replay-checked by a cache of message ids and a
+  freshness window on the sender's timestamp, both local to a node and
+  bounded in size.
+
+**Verdict.** z2z gives forward secrecy against a later theft of
+long-term keys, which is the part of proposal 19 that zid cannot give.
+It does not yet authenticate with zid machine keys, has no recovery
+inside a connection after a session key is taken, states no compromise
+model, and uses a cipher and a hash from outside the profile. These are
+findings for the-grid; proposal 19 now records them.
 
 ## Sources
 

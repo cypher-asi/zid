@@ -86,7 +86,7 @@ crate:
 | `crates/zode-bin/src/vault/` | Vault v2: Argon2id-encrypted root key, Shamir shares only on export, keygen on large-stack threads |
 | `crates/grid-programs/interlink` channel keys, `zode-bin` `interlink_auth` | Channel key distribution and authentication built on `Fingerprint` and machine keys |
 | Sector writer signatures and channel modes (`grid-sdk`, `zode`) | Append authentication with ML-DSA-87 |
-| `docs/spec/v0.3.0/z2z.md` | z2z wire protocol spec; uses `did:zid` strings, which zid 0.6.0 no longer issues |
+| `docs/spec/v0.3.0/z2z.md`, `crates/z2z` | z2z wire protocol and transport. At grid `a4d09be4` it has no `did:zid` strings; its node ids are 32-byte version 2 fingerprints and its signatures use the empty context, both of which zid 0.8.0 removed. Read against proposal 19 in the review record |
 | `deny.toml`, workspace wiring | Grid build configuration |
 
 All of them are written against the 0.4.0 API. Moving them to the
