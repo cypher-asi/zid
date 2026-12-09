@@ -15,9 +15,14 @@ Keys did not change. 0.6.0 removes the `did:zid:` strings: use `Fingerprint`. 0.
 encoding: it hardens how secrets are handled in memory, checks the
 primitives against the NIST and Wycheproof test vectors, and puts the
 dependency policy under CI.
-For the changes since 0.5.0, including how to migrate
-stored identifiers, see [Migrating stored DIDs](#migrating-stored-dids),
-`CHANGELOG.md` and
+
+0.8.0 is a breaking security release. Machine certificates carry a serial
+number and a validity and are checked against what the verifier expects;
+HPKE envelopes are bound to the recipient and to a context the caller
+names; a signed envelope tells the recipient which machine sent it; and
+everything that was kept only to read zid 0.4.0 data is gone, so there is
+one version of each format. Keys did not change. Certificates must be
+reissued: see [Upgrading to 0.8.0](#upgrading-to-080), `CHANGELOG.md` and
 [Tracking the-grid](#tracking-the-grid).
 
 0.4.0 is not compatible with 0.3 or earlier. Ed25519 and X25519 are gone, and
@@ -648,7 +653,7 @@ grid commit `ce78353` (2026-12-06). From 0.5.0 zid diverges from the-grid
   as not taken, with the reason. For 0.5.0 the grid was checked up to
   `3bee265`; its one change since `42336fa`, taking `rust-version` from
   the grid workspace, was not taken.
-- `Cargo.toml` is this crate's own: version 0.7.1 (this repo released a
+- `Cargo.toml` is this crate's own: version 0.8.0 (this repo released a
   different 0.3.0, so the grid's crate became 0.4.0 here), MSRV 1.88,
   dependency floors, and an empty `[workspace]` table so the crate builds
   inside another workspace.

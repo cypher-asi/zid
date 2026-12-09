@@ -1,5 +1,148 @@
 # Changelog
 
+## 0.8.0
+
+A breaking security release. It fixes the findings of the review of 0.7.0
+that 0.7.1 could not fix without changing an API or an encoding, adds a
+signed envelope, and removes everything that was kept only to read
+zid 0.4.0 data. Identity and machine keys do not change: the same
+NeuralKey, ids and epoch derive the same keys, and every derivation known
+answer passes unchanged.
+
+### What this breaks
+
+Convert stored data **before** upgrading, with zid 0.7, which still reads
+it. The README section "Upgrading to 0.8.0" has the steps.
+
+- **Every machine certificate must be reissued.** That needs the identity
+  key: the root secret, or enough shares.
+- **Version 1 HPKE envelopes (zid 0.7) no longer open**, and an envelope
+  sealed by 0.7 under the same `info` bytes does not open either.
+- **Signatures made with an empty context (zid 0.4.0) no longer verify.**
+- **Version 2 fingerprints (32 bytes, zid 0.4.0) no longer decode.**
+- **Version 1 machine public keys (zid 0.4.0) can no longer be read.**
+- **Derived keys and HPKE exports shorter than 32 bytes are refused.**
+- **Rust 1.88** or later.
+
+### Security
+
+- **Machine certificates say when and which, and `verify` checks it.** A
+  certificate was valid for ever, and `verify` returned what the
+  certificate said: an older certificate of the same machine key, from
+  before a rotation or with wider capabilities, verified like the current
+  one. Version 2 (4807 bytes) adds `serial`, `not_before` and `not_after`.
+  `MachineCertificate::issue` takes `CertificateClaims`, and `verify`
+  takes `CertificateExpectations`: the identity key, the machine key, both
+  ids, the lowest epoch and serial still accepted, the time, and the
+  capabilities the verifier is about to rely on. It returns a
+  `VerifiedCertificate`, or `CryptoError::CertificateRejected` with a
+  `CertificateRejection` that says which expectation failed. The keys
+  are matched and the signature is checked before any claim is compared,
+  so a forged certificate fails on its signature and learns nothing about
+  the expectations. zid keeps
+  no state: there is no revocation list, and the minimum epoch and serial
+  are the caller's to store and raise.
+- **HPKE envelopes are bound to the recipient and to a context.** `seal`
+  and `send_export` passed the caller's `info` to HPKE unchanged, and it
+  could be empty: an envelope was then bound to the ML-KEM key alone, not
+  to the machine's signing key or to any protocol. Envelope version 2
+  builds `info = lp(label) ‖ lp(recipient fingerprint) ‖ lp(context)`,
+  with the label `zid:v3:hpke-seal` or `zid:v3:hpke-export`, so a sealed
+  message and an exported secret can never be taken for each other. The
+  context must not be empty. `seal`, `open`, `send_export` and
+  `receive_export` take `context` where they took `info`.
+- **No key shorter than 256 bits.** `MIN_DERIVED_KEY_LEN` is 32 (was 16),
+  for `SharedSecret::derive_key` and for the HPKE exports.
+- **Version 2 fingerprints are gone.** Any 32 bytes decoded as one, and
+  were accepted as the expected identity when recovering from shares; a
+  machine's covered only its signing key. `Fingerprint::from_bytes` takes
+  exactly 49 bytes starting with `0x03`. Removed: `fingerprint_v2`,
+  `FingerprintVersion`, `Fingerprint::version`, `Fingerprint::V2_LEN`.
+- **`verify_legacy` is gone.** An empty-context signature is bound to no
+  role and no purpose, so it verified in any protocol that used the key.
+- **`MachinePublicKeyV1` is gone**: the reader of the 0.4.0 encoding,
+  whose capabilities and epoch nothing authenticated.
+- **`SharedSecret::as_bytes` is gone** (deprecated since 0.5.0). Use
+  `derive_key`, or `expose_raw` as the input of a derivation of your own.
+- `IdentitySigningKey::from_seed` stays (callers build keys from seeds of
+  their own), and its documentation now says that the caller owns the
+  quality and the lifetime of the seed.
+
+### Added
+
+- **Signed envelopes.** `MachineKeyPair::seal_signed(recipient, context,
+  aad, plaintext)` encrypts like `seal` and signs the envelope with the
+  sender's ML-DSA-87 key (it needs `SIGN`).
+  `MachineKeyPair::open_signed(sender, context, aad, envelope)` checks
+  the signature of the sender the caller names, then decrypts (it needs
+  `ENCRYPT`), and returns an `OpenedEnvelope` with the plaintext and the
+  message id. Both fingerprints and a random 16-byte message id are in
+  the HPKE `info` and under the signature, so replacing the signature
+  with one's own does not yield an envelope that opens. `SignedEnvelope`
+  is `version (1) = 1 ‖ message id (16) ‖ enc (1568) ‖ signature (4628) ‖
+  ciphertext`, at least 6229 bytes. Constants `HPKE_SIGNED_LABEL`,
+  `SIGNED_ENVELOPE_PURPOSE`, `SIGNED_ENVELOPE_VERSION`, `MESSAGE_ID_LEN`.
+  What it does not give is in the README: no replay protection (zid
+  keeps no state; refuse a sender fingerprint and message id you have
+  already accepted), no forward secrecy, no deniability.
+- `CertificateClaims`, `CertificateExpectations`, `CertificateRejection`,
+  `VerifiedCertificate`, `CryptoError::CertificateRejected`,
+  `MachineCertificate::claimed_identity_fingerprint` and
+  `claimed_machine_fingerprint`.
+- `HPKE_SEAL_LABEL`, `HPKE_EXPORT_LABEL`.
+
+### Dependencies
+
+- **MSRV 1.88** (was 1.87), for `sha2` 0.11.1 and later.
+- **`sha2` 0.11.0 → 0.11.3.** 0.11.1 fixed how the AArch64 backends load
+  round constants; 0.11.3 fixed what the yanked 0.11.2 broke. Before the
+  move, 87,570 digests of all six SHA-2 variants were compared between
+  the two versions, with the default x86_64 backends, the software
+  backend and `target-cpu=native`.
+- **`zeroize` 1.8.2 → 1.9.2** (with `zeroize_derive` 1.4.3 → 1.5.0).
+  From 1.9.1 `Zeroizing` has an opaque `Debug`; 1.8 derived it, so `{:?}`
+  printed the secret inside. 1.9 also changed how a wipe is protected
+  from the optimizer; its source was read, and
+  `tests/share_allocations.rs` now checks at the moment a share buffer is
+  freed that it holds only zeros, in debug and release builds.
+- **`sha3` is no longer a direct dependency.** Version 2 fingerprints
+  were its only use in zid's code. It stays in the tree under `ml-kem`.
+- **A rule for new releases** (`docs/dependency-ledger.md`): a release
+  with a fix that reaches zid is taken at once; any other waits 14 days
+  and a read of its diff. Held under it: `ctutils`, `getrandom`,
+  `block-buffer`, `aes` and `proptest`, each with the reason.
+
+### Verification
+
+- Known answers: `tests/vectors/machine_certificate.hex` is a version 2
+  certificate; the 0.5.0 certificate is kept as
+  `machine_certificate_v1.hex` and must be refused. New stored vectors
+  `sealed_envelope.hex` and `signed_envelope.hex`. The `info` layouts of
+  both envelope kinds are pinned by known answers whose ciphertexts were
+  recomputed outside zid (HKDF-SHA384 and AES-256-GCM in Python, from the
+  shared secret of the draft-ietf-hpke-pq vector).
+- No stored 0.4.0 value was changed or deleted. The empty-context
+  signatures are still checked with `ml-dsa` directly, and zid must now
+  refuse them under every context; the version 1 machine public key is
+  still rebuilt by hand from the derived keys, and zid must refuse to
+  decode it; the 32-byte fingerprints must not decode.
+- Tests: 303 with all features, 224 with none, 226 with `serde`, 301 with
+  `shamir`, on stable and on 1.88.
+- A lint that only the newest clippy has (`chunks_exact_to_as_chunks`,
+  active once `rust-version` is 1.88) would have failed CI, which lints
+  with the latest stable. Fixed, and the three functions it touched were
+  disassembled again.
+- The compiled-code record was redone for this release: see "Compiled
+  code inspected for zid 0.8.0" in `docs/security-review-post-quantum.md`.
+
+### Not done
+
+- No fuzzing, no timing measurement, no Miri run yet.
+- No outside audit. `ml-dsa` and `ml-kem` are still pre-1.0 and
+  unaudited.
+- zid is still not a session protocol: no forward secrecy, no replay
+  state, no revocation list.
+
 ## 0.7.1
 
 Hardening only. No API is added, removed or changed, and every key,

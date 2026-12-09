@@ -48,19 +48,23 @@ copy still lacks.
 
 ## What differs from the grid's crate
 
-The table compares zid 0.6.0 with the grid's copy. zid 0.6.0 no longer
-issues, parses or matches `did:zid:` strings: a key's `fingerprint()` is
-a typed `Fingerprint`, persisted as bytes. The grid's copy still uses DIDs, so
-integrating the two means moving the grid's callers to `Fingerprint`. A
-stored DID is migrated with zid 0.5.0, before upgrading (see the
-[README migration steps](../README.md#migrating-stored-dids)).
+The table compares zid 0.8.0 with the grid's copy. Since 0.6.0 zid no
+longer issues, parses or matches `did:zid:` strings: a key's
+`fingerprint()` is a typed `Fingerprint`, persisted as bytes. The grid's
+copy still uses DIDs, so integrating the two means moving the grid's
+callers to `Fingerprint`. A stored DID is migrated with zid 0.5.0, and
+since 0.8.0 zid reads nothing that 0.4.0 wrote except shares (see
+[Upgrading to 0.8.0](../README.md#upgrading-to-080)): the grid's stored
+version 2 fingerprints, version 1 machine public keys and empty-context
+signatures have to be converted with zid 0.7, or read by code that stays
+in the-grid.
 
-| Part | Here (zid 0.6.0) | the-grid (`3bee265`) |
+| Part | Here (zid 0.8.0) | the-grid (`3bee265`) |
 | --- | --- | --- |
-| `src/` | zid's own code: the grid's 0.4.0 code with proposals 3, 4, 7, 8 and 10 to 17. New files `src/keys/certificate.rs`, `src/keys/legacy.rs`, `src/ops/context.rs`, `src/sharing/gf256.rs`, `src/wire.rs`; every other file changed except `src/types.rs`. v3 fingerprints (0.5.0 also wrote them as DIDs; 0.6.0 removed the DID strings), `MachinePublicKey` version 2, machine certificates, signing contexts, `derive_key`, enforced capabilities, zid's own constant-time Shamir engine with OS-random coefficients and identity-checked recovery | The 0.4.0 code: v2 DIDs (SHA3-256), `MachinePublicKey` version 1, empty signing context, `shamir-vault` 1.3 with a caller RNG, no identity check on recovery |
+| `src/` | zid's own code: the grid's 0.4.0 code with proposals 3, 4, 7, 8 and 10 to 17. New files `src/keys/certificate.rs`, `src/ops/context.rs`, `src/ops/hpke.rs`, `src/transcript.rs`, `src/sharing/gf256.rs`, `src/sharing/hex.rs`, `src/wire.rs`; every other file changed except `src/types.rs`. v3 fingerprints only (0.5.0 also wrote them as DIDs; 0.6.0 removed the DID strings; 0.8.0 removed the v2 reader), `MachinePublicKey` version 2 only, machine certificates with serial and validity that are checked against the verifier's expectations, signing contexts with no empty-context verifier, HPKE envelopes and signed envelopes, `derive_key`, enforced capabilities, zid's own constant-time Shamir engine with OS-random coefficients and identity-checked recovery | The 0.4.0 code: v2 DIDs (SHA3-256), `MachinePublicKey` version 1, empty signing context, `shamir-vault` 1.3 with a caller RNG, no identity check on recovery |
 | `tests/it/` | The grid's tests, changed for the new API, plus `tests/it/certificates.rs` | The 0.4.0 tests |
 | `tests/readme.rs`, `tests/known_answers.rs`, `tests/vectors/`, `tests/properties/` | This repo only: README examples, known-answer vectors (0.4.0 values unchanged, v3 values added) and property tests | Not present |
-| `Cargo.toml` | `version = "0.6.0"`, `rust-version = "1.87"`, `resolver = "3"`, an empty `[workspace]` table, every requirement at the `Cargo.lock` version, no `shamir-vault` or `rand_core`, `hkdf` 0.13, `sha2` 0.11 (held at 0.11.0 for the MSRV), `sha3` 0.12, two floor-only dependencies (`num-traits`, `zeroize_derive`), a rand 0.9.5 dev floor, proptest and `serde_test` | `version = "0.3.0"`, `rust-version.workspace = true` (1.93), a member of the grid workspace, loose minimum versions, `shamir-vault`, `rand_core` 0.6, `hkdf` 0.12, `sha2` 0.10, `sha3` 0.10 |
+| `Cargo.toml` | `version = "0.8.0"`, `rust-version = "1.88"`, `resolver = "3"`, an empty `[workspace]` table, `ml-dsa` and `ml-kem` pinned exactly, no `shamir-vault`, `rand_core`, `hex` or direct `sha3`, `hkdf` 0.13, `sha2` 0.11.3 with `zeroize`, `aes-gcm` 0.11, one floor-only dependency (`num-traits`), dev floors for rand 0.9.5 and getrandom 0.3.4, proptest and `serde_test` | `version = "0.3.0"`, `rust-version.workspace = true` (1.93), a member of the grid workspace, loose minimum versions, `shamir-vault`, `rand_core` 0.6, `hkdf` 0.12, `sha2` 0.10, `sha3` 0.10 |
 | `README.md` | Full README with layouts, examples (compiled and run by `tests/readme.rs`) and a Security section | Short crate README, example not compiled |
 | `deny.toml`, `Cargo.lock` | This crate's own policy (including the ban on classical public-key crates) and lock file | The grid workspace's |
 | `CHANGELOG.md`, `docs/`, `.gitignore`, `.cursor/` | This repo only, including the security review record | Not present |
@@ -247,4 +251,4 @@ the grid** as of `3bee265`, except where a line says otherwise.
 - The version is this repo's (0.4.0, then 0.5.0), not the grid's 0.3.0.
 - The empty `[workspace]` table is kept so the crate builds when checked out
   inside another Cargo workspace, and `rust-version` stays this crate's own
-  (1.87), not the grid workspace's.
+  (1.88 since 0.8.0), not the grid workspace's.

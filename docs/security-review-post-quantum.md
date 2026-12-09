@@ -1508,6 +1508,83 @@ What this shows, and what it does not:
   32-bit, WebAssembly or embedded build; debug builds; builds with
   `opt-level` "s" or "z", LTO or another `codegen-units` setting.
 
+## Compiled code inspected for zid 0.8.0
+
+The same build was read again at the 0.8.0 release commit
+(`x86_64-unknown-linux-gnu`, rustc 1.90.0, LLVM 20.1.8, release profile,
+default features, the committed `Cargo.lock`), with the same command.
+Two things had changed the compiled code of these functions since 0.7.1:
+`zeroize` 1.9.2 (a wipe is now a fill followed by an empty `asm!` block)
+and `as_chunks` in place of `chunks_exact` in the hex codec and the share
+code. For the five functions whose code changed (the share evaluation,
+`split`, `combine`, `from_hex`, `to_hex`), every conditional jump was read
+and traced again; none of them has a conditional move. `gf256::mul` and
+`validate_entropy` have the same source and the same jump counts as in
+0.7.1 and were counted, not traced again.
+
+| Function | Conditional jumps | Decided by |
+| --- | --- | --- |
+| `gf256::mul` | none | nothing; 129 instructions of straight-line code, as in 0.7.1 (not traced again) |
+| share evaluation (the closure inside `shamir::split_with`) | 3 | the length of the coefficient buffer, the byte counter, the end of the coefficient blocks |
+| `shamir::split` (the rest) | 26 | `threshold` and `total`, allocation sizes and results, the state and return codes of the OS generator, the share counter, wipe lengths and counters |
+| `shamir::combine` | 13 | the number of shares, the x-coordinates (zero and duplicate checks), loop counters |
+| `ShamirShare::from_hex` | 10 | the input length, loop counters, allocation results for the error text, and once, after the last digit, whether any character was not a hex digit |
+| `ShamirShare::to_hex` | 13 | allocation sizes, results and capacities, loop counters, wipe lengths |
+| `NeuralKey::validate_entropy` | 9 | as recorded for 0.7.1: loop counters, and at the end the verdicts themselves (not traced again) |
+
+The notes under the 0.7.1 table still hold, and so do its limits: one
+target, one compiler, no timing measured, nothing read inside `ml-dsa`,
+`ml-kem`, `module-lattice`, `sha2`, `sha3`, `hkdf`, `hmac`, `subtle` or
+`ctutils`. In this build the share evaluation closure is emitted under a
+standard-library name (`NeverShortCircuit::wrap_mut_2::{{closure}}`), not
+under `shamir`; it is the one that calls `gf256::mul` and
+`drop_in_place::<ShamirShare>`.
+
+The code added in 0.8.0 (certificate checks, the envelope `info` and the
+signed envelope) handles no secret in a way that could branch on it: the
+certificate fields, fingerprints, contexts, message ids and signatures
+are public, fingerprints are compared with `subtle`, and the HPKE secrets
+go straight into HKDF and AES-256-GCM. That code was read in the source,
+not in the disassembly.
+
+## Review of zid 0.7.0, and where each finding went
+
+A second review, of zid 0.7.0 (commit `2a65ba4`), was done in December
+2026. Before anything was changed, the findings that a test can show
+were reproduced in a scratch copy by a proof-of-concept test; none was
+refuted. Three rows below did not come from the review, and say so. The fixes are in 0.7.1 (no API or encoding changed) and
+0.8.0 (breaking).
+
+| Finding | Shown by | Fixed in | Held by |
+| --- | --- | --- | --- |
+| A certificate with an older epoch, or with wider capabilities, for the same machine key passes `verify` | A proof-of-concept test | 0.8.0: certificate version 2 and `CertificateExpectations` | `certificate_is_checked_against_expectations` (`tests/properties/open_findings.rs`), `stored_machine_certificate_is_checked_against_expectations` and `stored_version_1_certificate_is_refused` (`tests/known_answers.rs`) |
+| `seal` and `open` work with an empty `info`: the envelope is bound to the ML-KEM key only | A proof-of-concept test | 0.8.0: envelope version 2, `info` built from the recipient fingerprint and a non-empty context | `an_empty_context_is_refused`, `an_envelope_opens_only_for_the_machine_key_it_was_sealed_to` (`tests/it/hpke.rs`), `version_1_envelopes_do_not_open` and `version_2_seal_known_answer` (`src/ops/hpke.rs`) |
+| `derive_key` and the HPKE exports give 16-byte keys | A proof-of-concept test | 0.8.0: `MIN_DERIVED_KEY_LEN` is 32 | `derive_key_validates_its_request` (`tests/it/encapsulation.rs`), `send_and_receive_export_agree` (`tests/it/hpke.rs`) |
+| Any 32 bytes decode as a version 2 fingerprint and are accepted as the expected identity of a share recovery | A proof-of-concept test | 0.8.0: version 2 fingerprints removed | `version_2_fingerprints_do_not_decode` (`tests/properties/encoding.rs`, `tests/it/fingerprints.rs`), `stored_version_2_fingerprints_are_refused` (`tests/known_answers.rs`) |
+| An empty-context signature of 0.4.0 verifies in any protocol through `verify_legacy` | By reading | 0.8.0: `verify_legacy` removed | `stored_legacy_identity_signature_is_refused`, `stored_legacy_machine_signature_is_refused` (`tests/known_answers.rs`) |
+| An envelope does not say who sent it | By design (added at the user's request, not a finding) | 0.8.0: `seal_signed` and `open_signed` | `tests/it/signed_envelope.rs`, `signed_envelope_known_answer` (`src/ops/hpke.rs`) |
+| `ShamirShare::from_hex` leaves 8, 16 and 32 bytes of a share in freed memory when the allocator moves on `realloc` | A proof-of-concept test | 0.7.1: zid's own hex codec | `tests/share_allocations.rs` |
+| `gf256::mul` compiles to branches on the bits of its second operand (public at every call site) | The disassembly (found while verifying) | 0.7.1: both masks through `black_box` | The table above; to be redone when the compiler changes |
+| `validate_entropy` indexes tables with key bytes and leaves them on the stack | By reading | 0.7.1 | Unit tests in `src/keys/neural.rs`, including the comparison with the 0.7.0 code on 60,000 keys |
+| SHA-2 states and the HKDF pseudorandom key are not wiped | By reading | 0.7.1: `sha2` with `zeroize`; wiped in derivation and in the HPKE key schedule | `hash_states_are_wiped_on_drop` in `src/ops/derivation.rs` |
+| A failing OS generator while signing is reported as `SigningFailed` | By reading | 0.7.1 | `rng_failure_is_randomness_unavailable` in `src/ops/signing.rs` |
+| The reduced-feature test runs were the full-feature run under another name | `cargo test --no-default-features --features testkit` ran the same 272 tests (found while fixing) | 0.7.1 | CI runs each feature set; the counts differ (303, 224, 226, 301 in 0.8.0) |
+| Nothing limits which crates enter the build | By reading `deny.toml` | 0.7.1: allowlist, ledger and the test that binds it to `Cargo.lock` | `tests/dependency_ledger.rs`, `cargo deny` |
+
+Still open after 0.8.0:
+
+- **No timing was measured**, and no fuzzing or Miri run exists yet.
+- **Nothing inside `ml-dsa` or `ml-kem` was read in compiled form**, and
+  neither crate is audited. They are checked against the NIST ACVP and
+  Wycheproof vectors only.
+- **Five dependency releases are held** under the 14-day rule of
+  `docs/dependency-ledger.md`.
+- **zid keeps no state**: revocation of a single certificate, replay of a
+  signed envelope and forward secrecy are the caller's, as the README
+  says.
+- **CI has not run on a host.** The commands were run by hand from a
+  clean copy of the release commit.
+
 ## Sources
 
 The NSA documents were read by ENG37 from Wayback Machine captures,
