@@ -30,11 +30,12 @@
 //! Authenticate the recipient's full public key (for example through its
 //! [`MachineCertificate`](crate::MachineCertificate)) before sealing to it.
 
+use aes_gcm::aead::consts::U12;
 use aes_gcm::aead::{Aead, AeadInOut, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
+use aes_gcm::{Aes256Gcm, Key, Nonce};
 use hkdf::Hkdf;
 use sha2::Sha384;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::CryptoError;
 use crate::keys::machine::{MachineKeyPair, MachinePublicKey};
@@ -80,10 +81,11 @@ const fn suite_id(kem_id: u16, kdf_id: u16, aead_id: u16) -> SuiteId {
 /// The suite of every [`SealedEnvelope`] zid makes.
 const SUITE: SuiteId = suite_id(HPKE_KEM_ID, HPKE_KDF_ID, HPKE_AEAD_ID);
 
-/// The secrets of an HPKE context (RFC 9180 section 5.1).
+/// The secrets of an HPKE context (RFC 9180 section 5.1). All three are
+/// outputs of the key schedule and are zeroized on drop.
 struct KeySchedule {
     key: Zeroizing<[u8; KEY_LEN]>,
-    base_nonce: [u8; NONCE_LEN],
+    base_nonce: Zeroizing<[u8; NONCE_LEN]>,
     exporter_secret: Zeroizing<[u8; HASH_LEN]>,
 }
 
@@ -101,9 +103,13 @@ fn labeled_extract(
     labeled_ikm.extend_from_slice(suite);
     labeled_ikm.extend_from_slice(label);
     labeled_ikm.extend_from_slice(ikm);
-    let (prk, _) = Hkdf::<Sha384>::extract(Some(salt), &labeled_ikm);
+    // `extract` returns the pseudorandom key by value, in a plain array:
+    // copy it into zeroizing storage and wipe the returned copy. The HKDF
+    // state returned with it wipes its hash states on drop (`sha2/zeroize`).
+    let (mut prk, _) = Hkdf::<Sha384>::extract(Some(salt), &labeled_ikm);
     let mut out = Zeroizing::new([0u8; HASH_LEN]);
     out.copy_from_slice(&prk);
+    prk.as_mut_slice().zeroize();
     out
 }
 
@@ -145,8 +151,8 @@ fn key_schedule(
     let secret = labeled_extract(suite, shared_secret, b"secret", b"");
     let mut key = Zeroizing::new([0u8; KEY_LEN]);
     labeled_expand(suite, &secret, b"key", &context, key.as_mut())?;
-    let mut base_nonce = [0u8; NONCE_LEN];
-    labeled_expand(suite, &secret, b"base_nonce", &context, &mut base_nonce)?;
+    let mut base_nonce = Zeroizing::new([0u8; NONCE_LEN]);
+    labeled_expand(suite, &secret, b"base_nonce", &context, base_nonce.as_mut())?;
     let mut exporter_secret = Zeroizing::new([0u8; HASH_LEN]);
     labeled_expand(suite, &secret, b"exp", &context, exporter_secret.as_mut())?;
     Ok(KeySchedule {
@@ -157,15 +163,24 @@ fn key_schedule(
 }
 
 impl KeySchedule {
+    /// AES-256-GCM under the context key. The key is passed by reference
+    /// (a cast of the zeroizing array, not a copy), and the cipher wipes
+    /// its round keys and GHASH key on drop (`aes-gcm/zeroize`).
     fn cipher(&self) -> Aes256Gcm {
-        Aes256Gcm::new(&(*self.key).into())
+        let key: &Key<Aes256Gcm> = (&*self.key).into();
+        Aes256Gcm::new(key)
+    }
+
+    /// The nonce of sequence number 0, by reference.
+    fn nonce(&self) -> &Nonce<U12> {
+        (&*self.base_nonce).into()
     }
 
     /// `Context.Seal(aad, pt)` at sequence number 0.
     fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
         self.cipher()
             .encrypt(
-                &Nonce::from(self.base_nonce),
+                self.nonce(),
                 Payload {
                     msg: plaintext,
                     aad,
@@ -179,7 +194,7 @@ impl KeySchedule {
     fn open(&self, aad: &[u8], ciphertext: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
         let mut buffer = Zeroizing::new(ciphertext.to_vec());
         self.cipher()
-            .decrypt_in_place(&Nonce::from(self.base_nonce), aad, &mut *buffer)
+            .decrypt_in_place(self.nonce(), aad, &mut *buffer)
             .map_err(|_| CryptoError::DecryptionFailed)?;
         Ok(buffer)
     }
