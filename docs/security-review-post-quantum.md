@@ -390,6 +390,9 @@ After the changes:
   `ml-dsa`, `ml-kem`, `ctutils` and `cmov` are those crates' own. No
   binary was inspected and no timing was measured, for them, for
   `shamir-vault`, or for zid's own GF(256) code that replaced it.
+  **Since inspected, for zid's own code only:** see [Compiled code
+  inspected for zid 0.7.1](#compiled-code-inspected-for-zid-071). Still
+  no timing measured, and nothing inspected inside `ml-dsa` or `ml-kem`.
 - The ACVP signature-generation vectors for ML-DSA. Only key generation and
   signature verification were run.
 - Ten of the eleven build scripts and all four proc macros (above).
@@ -1430,6 +1433,76 @@ comparison; `#![forbid(unsafe_code)]`.
 - NIST's publication search (see KEM above).
 - REV72's reading of NIST IR 8547 Table 8 (M1).
 - Timings beyond single runs on one machine.
+
+## Compiled code inspected for zid 0.7.1
+
+zid's constant-time code is written so that no secret decides a branch
+or an address. That is a property of the source; the compiler may choose
+other instructions. This section records which compiled code was read,
+so the claim in `src/sharing/gf256.rs` and `src/sharing/hex.rs` can be
+checked and repeated.
+
+**One build was read:** `x86_64-unknown-linux-gnu`, rustc 1.90.0 (LLVM
+20.1.8), release profile, default features, the committed `Cargo.lock`.
+No other target, compiler or profile was read, and no timing was
+measured. To repeat it:
+
+```sh
+CARGO_TARGET_DIR=/tmp/zid-target-asm RUSTFLAGS="--emit asm -C debuginfo=0" \
+    cargo build --release --locked
+# zid's code: /tmp/zid-target-asm/release/deps/zid-*.s
+```
+
+For each function below, every conditional jump and conditional move
+was read and traced to the value that decides it.
+
+| Function | Conditional jumps | Decided by |
+| --- | --- | --- |
+| `gf256::mul` | none | nothing; 129 instructions of straight-line code |
+| share evaluation (the closure inside `shamir::split_with`) | 3 | the number of coefficients and the byte counter |
+| `shamir::split` (the rest) | 36 | `threshold` and `total`, allocation results, the OS generator's return code, loop and wipe counters |
+| `shamir::combine` | 13 | the number of shares, the x-coordinates (zero and duplicate checks), loop counters |
+| `ShamirShare::from_hex` | 14 | the input length, loop counters, allocation results for the error text, and once, after the last digit, whether any character was not a hex digit |
+| `ShamirShare::to_hex` | 19 | allocation results and capacities, loop counters |
+| `NeuralKey::validate_entropy` | 9 | loop counters, and at the end the verdicts themselves (which check failed) |
+
+What this shows, and what it does not:
+
+- **`gf256::mul` in 0.7.0 was not like this.** The same build of 0.7.0
+  compiled the masks taken from the second operand into conditional
+  jumps on its bits; the first operand went through branch-free vector
+  code. Every caller passes the secret as the first operand and a public
+  value (an x-coordinate or a Lagrange basis) as the second, so no
+  secret reached a branch, but only because of argument order. 0.7.1
+  wraps both masks in `core::hint::black_box`, and the function compiles
+  to no conditional jump at all. `black_box` is a hint to the optimizer,
+  not a guarantee: the argument order remains the rule, and this table
+  has to be redone when the compiler changes.
+- **Share x-coordinates are public** by design: they are the share's
+  number, stored in the clear. `combine` branches on them to refuse a
+  zero or a repeated x.
+- **The hex codec has no table and no digit-dependent jump.** Digits are
+  mapped by arithmetic on 16-bit values (vector instructions for
+  decoding in this build), and bytes are loaded by position only.
+  The single data-dependent jump comes after the whole input was
+  processed and tells only that the text was not valid hex, which the
+  returned error says anyway.
+- **`validate_entropy` branches on its verdict only.** Whether a
+  candidate root key is rejected, and by which check, is the function's
+  result. `NeuralKey::generate` discards a rejected candidate and draws
+  another.
+- **AES-256-GCM** (`aes` 0.9.1, `polyval` 0.7.3, through `aes-gcm`
+  0.11.1): the build contains two AES implementations and picks one at
+  run time with CPUID. With AES-NI, the rounds are `aesenc`
+  instructions, inlined into zid's `seal` and `open`; without it, the
+  fallback is the bitsliced ("fixsliced") code in `aes::soft`, which has
+  no S-box table by construction. GHASH uses `pclmulqdq` when the CPU
+  has it. The instructions were confirmed present; the fallback paths
+  were not read instruction by instruction.
+- **Not read:** anything inside `ml-dsa`, `ml-kem`, `module-lattice`,
+  `sha2`, `sha3`, `hkdf`, `hmac`, `subtle` or `ctutils`; any AArch64,
+  32-bit, WebAssembly or embedded build; debug builds; builds with
+  `opt-level` "s" or "z", LTO or another `codegen-units` setting.
 
 ## Sources
 
