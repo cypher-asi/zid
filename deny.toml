@@ -111,6 +111,92 @@ deny = [
     { crate = "pqcrypto-dilithium", reason = "pre-standard draft, not FIPS 203/204" },
 ]
 
+# Allowlist: only these crate names may appear in the dependency graph, on
+# any target and with any feature. A name not listed here fails
+# `cargo deny check bans`, whatever it is, so a new dependency (direct or
+# pulled in by an update of an existing one) cannot arrive unnoticed. The
+# `deny` list above stays as the record of what must never be added here.
+#
+# This is the list of crates in docs/dependency-ledger.md, which says for
+# each one why it is there and what is known against it. Add a name here
+# only together with its row there. The four `lock-only` crates of the
+# ledger (base64ct, der, pkcs8, spki) are left out on purpose: they are in
+# Cargo.lock only as optional dependencies that zid does not enable, so
+# they are not in this graph, and this check fails if one ever is.
+allow = [
+    "aead",
+    "aes",
+    "aes-gcm",
+    "autocfg",
+    "bitflags",
+    "block-buffer",
+    "build",
+    "cfg-if",
+    "cipher",
+    "cmov",
+    "const-oid",
+    "cpubits",
+    "cpufeatures",
+    "crypto-common",
+    "ctr",
+    "ctutils",
+    "digest",
+    "getrandom",
+    "ghash",
+    "hkdf",
+    "hmac",
+    "hybrid-array",
+    "inout",
+    "keccak",
+    "kem",
+    "libc",
+    "lock-only",
+    "ml-dsa",
+    "ml-kem",
+    "module-lattice",
+    "num-traits",
+    "polyval",
+    "ppv-lite86",
+    "proc-macro2",
+    "proptest",
+    "quote",
+    "r-efi",
+    "rand",
+    "rand_chacha",
+    "rand_core",
+    "rand_xorshift",
+    "regex-syntax",
+    "serde",
+    "serde_bytes",
+    "serde_core",
+    "serde_derive",
+    "serde_test",
+    "sha2",
+    "sha3",
+    "shake",
+    "shipped",
+    "shipped (serde)",
+    "shipped (target)",
+    "signature",
+    "sponge-cursor",
+    "subtle",
+    "syn",
+    "tests",
+    "thiserror",
+    "thiserror-impl",
+    "typenum",
+    "unarray",
+    "unicode-ident",
+    "universal-hash",
+    "wasip2",
+    "wit-bindgen",
+    "zerocopy",
+    "zerocopy-derive",
+    "zeroize",
+    "zeroize_derive",
+    "zid",
+]
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
