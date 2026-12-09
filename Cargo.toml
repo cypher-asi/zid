@@ -99,6 +99,12 @@ proptest = { version = "~1.11.0", default-features = false, features = ["std"] }
 # Shamir coefficients come from the OS RNG (proposal 8), and the tests'
 # seeded split is `testkit::shamir_split_from_seed`.
 rand = { version = "0.9.5", default-features = false }
+# Floor only, for the same path: proptest -> rand -> rand_core 0.9 ->
+# getrandom 0.3. getrandom 0.3.0 depends on `wasi`, `wit-bindgen-rt` and
+# the `windows-targets` family, which are not on the allowlist in
+# deny.toml; from 0.3.4 it needs only crates the allowlist already has.
+# Renamed because zid depends on getrandom 0.4 under its own name.
+getrandom_0_3 = { package = "getrandom", version = "0.3.4", default-features = false }
 # serde round trips without a format crate; depends only on serde.
 serde_test = "1.0.177"
 zid = { path = ".", features = ["testkit"] }

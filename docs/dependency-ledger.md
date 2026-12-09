@@ -68,7 +68,7 @@ filed against the crate, and no security fix is known in any release.
 | `ctutils` | 0.4.8 | shipped | ml-dsa, module-lattice, aes-gcm, digest, hybrid-array, universal-hash | Constant-time comparison and selection | RUSTSEC-2026-0385 (non-constant-time masks and `u128` comparisons), fixed in 0.4.4; 0.4.7 and 0.4.8 hardened Thumb-1 and RISC-V 32; locked version has all three. 0.4.9 fixes an index overflow in `CtLookup`, which no crate in this tree calls |
 | `der` | 0.8.3 | lock-only | pkcs8, spki | ASN.1 DER | None |
 | `digest` | 0.11.3 | shipped | hmac, sha2, sha3, shake, signature | RustCrypto hash traits; `zeroize` feature on through sha2 | None |
-| `getrandom` | 0.3.4 | tests | rand_core 0.9 | OS randomness for proptest's runner | None |
+| `getrandom` | 0.3.4 | tests | rand_core 0.9; floor in zid's dev-dependencies | OS randomness for proptest's runner | None |
 | `getrandom` | 0.4.3 | shipped | zid | OS randomness: root key, hedged signing, encapsulation, Shamir coefficients | None |
 | `ghash` | 0.6.0 | shipped | aes-gcm | GHASH for AES-GCM | None |
 | `hkdf` | 0.13.0 | shipped | zid | HKDF (RFC 5869): key derivation (SHA-512) and the HPKE key schedule (SHA-384) | None |
