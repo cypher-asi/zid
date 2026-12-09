@@ -6,16 +6,23 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::Index;
 use proptest::test_runner::TestCaseError;
+#[cfg(feature = "serde")]
 use serde_test::{assert_de_tokens_error, assert_tokens, Token};
+#[cfg(feature = "shamir")]
+use zid::ShamirShare;
 use zid::{
-    CryptoError, EncapBundle, Fingerprint, FingerprintVersion, IdentityId, IdentitySigningKey,
-    IdentityVerifyingKey, KemAlgorithm, MachineId, MachineKeyCapabilities, MachineKeyPair,
-    MachinePublicKey, MachinePublicKeyV1, ShamirShare, Signature, SignatureAlgorithm,
-    SigningContext, FINGERPRINT_VERSION, MACHINE_PUBLIC_KEY_VERSION, ML_DSA_87_SIGNATURE_LEN,
-    ML_DSA_87_VERIFYING_KEY_LEN, ML_KEM_1024_CIPHERTEXT_LEN, ML_KEM_1024_ENCAPSULATION_KEY_LEN,
+    CryptoError, EncapBundle, Fingerprint, FingerprintVersion, IdentitySigningKey,
+    IdentityVerifyingKey, KemAlgorithm, MachineKeyCapabilities, MachineKeyPair, MachinePublicKey,
+    MachinePublicKeyV1, Signature, SignatureAlgorithm, SigningContext, FINGERPRINT_VERSION,
+    MACHINE_PUBLIC_KEY_VERSION, ML_DSA_87_SIGNATURE_LEN, ML_DSA_87_VERIFYING_KEY_LEN,
+    ML_KEM_1024_CIPHERTEXT_LEN, ML_KEM_1024_ENCAPSULATION_KEY_LEN,
 };
+#[cfg(feature = "serde")]
+use zid::{IdentityId, MachineId};
 
-use crate::{capabilities, config, distinct_pair, epoch, fail, id_bytes, message, Tier};
+#[cfg(feature = "serde")]
+use crate::id_bytes;
+use crate::{capabilities, config, distinct_pair, epoch, fail, message, Tier};
 
 /// ML-KEM-1024 modulus.
 const KEM_Q: u16 = 3329;
@@ -320,6 +327,7 @@ proptest! {
 
     /// A zid 0.4.0 share, `index ‖ 32 bytes ‖ x` with index and x non-zero,
     /// decodes and re-encodes unchanged.
+    #[cfg(feature = "shamir")]
     #[test]
     fn shamir_share_round_trips(
         index in 1u8..=u8::MAX,
@@ -343,6 +351,7 @@ proptest! {
 
     /// Only 34 bytes (zid 0.4.0, index and x non-zero) and 38 bytes
     /// (version 1, whose checksum the unit tests cover) can decode.
+    #[cfg(feature = "shamir")]
     #[test]
     fn shamir_share_rejects_wrong_length_zero_index_or_zero_x(
         index in any::<u8>(),
@@ -359,6 +368,7 @@ proptest! {
         prop_assert!(ShamirShare::from_bytes(&[]).is_err());
     }
 
+    #[cfg(feature = "serde")]
     #[test]
     fn ids_round_trip_through_serde(identity in id_bytes(), machine in id_bytes()) {
         assert_tokens(&IdentityId::new(identity), &id_tokens("IdentityId", &identity));
@@ -367,6 +377,7 @@ proptest! {
         prop_assert_eq!(*MachineId::from(machine).as_bytes(), machine);
     }
 
+    #[cfg(feature = "serde")]
     #[test]
     fn capabilities_round_trip_through_serde(caps in capabilities()) {
         assert_tokens(&caps, &[Token::U32(caps.bits())]);
@@ -378,6 +389,7 @@ proptest! {
         |b| *b > 0xFF,
     )) {
         prop_assert!(MachineKeyCapabilities::from_bits(bits).is_none());
+        #[cfg(feature = "serde")]
         assert_de_tokens_error::<MachineKeyCapabilities>(
             &[Token::U32(bits)],
             &format!("unknown machine capability bits {bits:#x}"),
@@ -386,6 +398,7 @@ proptest! {
 }
 
 /// serde tokens of an id: a newtype struct around a 16-byte array.
+#[cfg(feature = "serde")]
 fn id_tokens(name: &'static str, bytes: &[u8; 16]) -> Vec<Token> {
     let mut tokens = vec![Token::NewtypeStruct { name }, Token::Tuple { len: 16 }];
     tokens.extend(bytes.iter().map(|&b| Token::U8(b)));
@@ -513,7 +526,10 @@ proptest! {
 
         // `Token::Bytes` needs a `'static` slice; leaking a few kilobytes in
         // a test is fine.
-        let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
-        assert_tokens(&sig, &[Token::Bytes(leaked)]);
+        #[cfg(feature = "serde")]
+        {
+            let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+            assert_tokens(&sig, &[Token::Bytes(leaked)]);
+        }
     }
 }

@@ -107,7 +107,11 @@ rand = { version = "0.9.5", default-features = false }
 getrandom_0_3 = { package = "getrandom", version = "0.3.4", default-features = false }
 # serde round trips without a format crate; depends only on serde.
 serde_test = "1.0.177"
-zid = { path = ".", features = ["testkit"] }
+# The tests need `testkit`. Default features stay off here: a dependency
+# on the crate itself adds its features to every test build, so asking for
+# the defaults would make `cargo test --no-default-features` test the
+# default build under another name (it did until 0.7.1).
+zid = { path = ".", default-features = false, features = ["testkit"] }
 
 # zid is a standalone crate, not part of any enclosing workspace.
 [workspace]

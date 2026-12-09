@@ -105,7 +105,6 @@ fn readme_machine_keys_certificates_and_encapsulation() -> Result<(), zid::Crypt
     Ok(())
 }
 
-#[cfg(feature = "shamir")]
 #[test]
 fn readme_encrypting_to_a_machine_key() -> Result<(), zid::CryptoError> {
     use zid::{
@@ -139,6 +138,7 @@ fn readme_encrypting_to_a_machine_key() -> Result<(), zid::CryptoError> {
     Ok(())
 }
 
+#[cfg(feature = "shamir")]
 #[test]
 fn readme_shamir_shares() -> Result<(), zid::CryptoError> {
     use zid::{

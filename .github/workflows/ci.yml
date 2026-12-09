@@ -43,7 +43,9 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --all-targets --all-features --locked -- -D warnings
-      - run: cargo +stable clippy --all-targets --no-default-features --features testkit --locked -- -D warnings
+      - run: cargo +stable clippy --all-targets --no-default-features --locked -- -D warnings
+      - run: cargo +stable clippy --all-targets --no-default-features --features serde --locked -- -D warnings
+      - run: cargo +stable clippy --all-targets --no-default-features --features shamir --locked -- -D warnings
       - run: cargo +stable doc --no-deps --all-features --locked
         env:
           RUSTDOCFLAGS: -D warnings
@@ -68,11 +70,18 @@ jobs:
       # tests, known answers, property tests, README examples and the
       # dependency ledger.
       - run: cargo +${{ matrix.toolchain }} test --all-features --locked
-      - run: cargo +${{ matrix.toolchain }} test --no-default-features --features testkit --locked
-      # Every feature set a dependent crate can select must build on its own.
+      # Every feature set a dependent crate can select is built and tested
+      # on its own. The tests always get `testkit` (zid's dev-dependency on
+      # itself asks for it, and for nothing else), so these runs cover the
+      # library without `serde`, without `shamir` and without both.
+      - run: cargo +${{ matrix.toolchain }} test --no-default-features --locked
+      - run: cargo +${{ matrix.toolchain }} test --no-default-features --features serde --locked
+      - run: cargo +${{ matrix.toolchain }} test --no-default-features --features shamir --locked
+      # And the library alone, as a dependent builds it: no `testkit`.
       - run: cargo +${{ matrix.toolchain }} build --no-default-features --locked
       - run: cargo +${{ matrix.toolchain }} build --no-default-features --features serde --locked
       - run: cargo +${{ matrix.toolchain }} build --no-default-features --features shamir --locked
+      - run: cargo +${{ matrix.toolchain }} build --locked
 
   supply-chain:
     name: advisories, bans, licenses, sources

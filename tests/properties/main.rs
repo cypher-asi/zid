@@ -34,7 +34,11 @@
 
 mod derivation;
 mod encoding;
+// `open_findings` builds on the helpers of `shamir`, so both need the
+// feature. Run with the default features to get them.
+#[cfg(feature = "shamir")]
 mod open_findings;
+#[cfg(feature = "shamir")]
 mod shamir;
 
 use core::fmt::Display;

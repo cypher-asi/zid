@@ -303,6 +303,13 @@ someone runs them. The CI workflow exists on another branch and waits for a
 GitHub permission only the user can grant. Status: **open, waiting on the
 user.** The commands CI should run are [below](#commands).
 
+**Since 0.7.1:** `.github/workflows/ci.yml` runs the commands below on
+every push and pull request to `main` and `master`, and
+`.github/workflows/advisories.yml` runs the advisory checks daily. The
+workflows are in the repository; whether they run depends on the host
+(Actions enabled, and the branch they are merged to), which is still the
+user's to set.
+
 ### N1 to N3: more on `shamir-vault`
 
 No licence file in the package (N1), a slightly biased shuffle of the
@@ -394,19 +401,40 @@ After the changes:
 
 ## Commands
 
-Run from the repository root. The first block is what CI should run on
-every change once it exists; none of it runs automatically today (L5).
+Run from the repository root. The first block is what
+`.github/workflows/ci.yml` runs on every change (L5); keep the two in
+sync.
 
 ```sh
+set -e
 cargo fmt --all -- --check
-cargo clippy --all-targets --all-features --locked -- -D warnings
-cargo clippy --all-targets --no-default-features --features testkit --locked -- -D warnings
-RUSTFLAGS="-D warnings" cargo +stable test --all-features --locked
-RUSTFLAGS="-D warnings" cargo +stable test --no-default-features --features testkit --locked
-RUSTFLAGS="-D warnings" cargo +1.87.0 test --all-features --locked
-cargo audit
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked
+for features in --all-features --no-default-features \
+    "--no-default-features --features serde" \
+    "--no-default-features --features shamir"; do
+    cargo clippy --all-targets $features --locked -- -D warnings
+    for toolchain in stable 1.87.0; do
+        RUSTFLAGS="-D warnings" cargo +$toolchain test $features --locked
+    done
+done
+for features in "" --no-default-features \
+    "--no-default-features --features serde" \
+    "--no-default-features --features shamir"; do
+    for toolchain in stable 1.87.0; do
+        RUSTFLAGS="-D warnings" cargo +$toolchain build $features --locked
+    done
+done
+cargo audit --deny warnings
 cargo deny --all-features check
 ```
+
+The test runs always have the `testkit` feature: zid's dev-dependency on
+itself asks for it, and (since 0.7.1) for nothing else. Before 0.7.1 that
+dev-dependency also switched the default features on, so
+`cargo test --no-default-features --features testkit` ran the same tests
+as `--all-features`, and no run covered the library without `serde` or
+without `shamir`. The `build` loop is the library as a dependent builds
+it, without `testkit`.
 
 The minimal-versions check needs a nightly toolchain only to resolve, and
 must not touch the committed `Cargo.lock`, so it runs in a copy:
@@ -420,10 +448,11 @@ for mode in minimal-versions direct-minimal-versions; do
         cd "$copy"
         rm Cargo.lock
         cargo +nightly generate-lockfile -Z "$mode"
-        cargo audit
+        cargo audit --deny warnings
         cargo deny --all-features check
-        RUSTFLAGS="-D warnings" cargo +stable test --all-features --locked
-        RUSTFLAGS="-D warnings" cargo +1.87.0 test --all-features --locked
+        # The dependency ledger describes the committed Cargo.lock.
+        RUSTFLAGS="-D warnings" cargo +stable test --all-features --locked -- --skip dependency_ledger
+        RUSTFLAGS="-D warnings" cargo +1.87.0 test --all-features --locked -- --skip dependency_ledger
     )
     rm -rf "$copy"
 done
