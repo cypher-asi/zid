@@ -22,52 +22,37 @@
 //!   so a share at x = 0 would choose the recovered secret on its own.
 //!   Decoding refuses it, and so does `combine`.
 //!
-//! Two encodings, told apart by their length:
-//!
-//! | Encoding | Layout | Bytes |
-//! | --- | --- | --- |
-//! | Version 1 (made by `split`) | `0x01 ‖ x ‖ y (32) ‖ checksum (4)` | 38 |
-//! | Legacy (zid 0.4.0) | `index ‖ y (32) ‖ x` | 34 |
-//!
-//! The checksum is the first 4 bytes of
+//! One encoding, 38 bytes: `0x01 ‖ x ‖ y (32) ‖ checksum (4)`. The
+//! checksum is the first 4 bytes of
 //! `SHA-512("zid:shamir-share:v1" ‖ 0x01 ‖ x ‖ y)`. It catches mistyped or
 //! damaged shares, not deliberate changes: whoever alters a share can
-//! recompute it. Legacy shares have no checksum. Their index byte is kept
-//! only so they re-encode unchanged; the mathematics uses x, so a legacy
-//! index identifies nothing.
+//! recompute it. The 34-byte shares of zid 0.4.0 (`index ‖ y ‖ x`, no
+//! checksum) are refused since 0.9.0.
 
 use sha2::{Digest, Sha512};
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::gf256;
+use super::hex::{self, HexError};
 use crate::error::CryptoError;
 
 /// Bytes in the shared secret, and in each share's value.
 const SECRET_LEN: usize = 32;
-/// `index ‖ y ‖ x`.
-const LEGACY_LEN: usize = 1 + SECRET_LEN + 1;
-/// The version byte that starts a version 1 share.
+/// The version byte that starts a share.
 const VERSION_1: u8 = 1;
-/// Bytes of truncated SHA-512 at the end of a version 1 share.
+/// Bytes of truncated SHA-512 at the end of a share.
 const CHECKSUM_LEN: usize = 4;
 /// `version ‖ x ‖ y ‖ checksum`.
-const VERSION_1_LEN: usize = 2 + SECRET_LEN + CHECKSUM_LEN;
+const SHARE_LEN: usize = 2 + SECRET_LEN + CHECKSUM_LEN;
+/// Hex characters of a share.
+const HEX_SHARE_LEN: usize = 2 * SHARE_LEN;
 /// Domain separation for the share checksum.
 const CHECKSUM_DOMAIN: &[u8] = b"zid:shamir-share:v1";
 /// One share alone must never recover the secret.
 const MIN_THRESHOLD: usize = 2;
 /// The non-zero elements of GF(2^8).
 const MAX_SHARES: usize = 255;
-
-/// How a share is written by [`ShamirShare::to_bytes`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Encoding {
-    /// zid 0.4.0: `index ‖ y ‖ x`, no checksum.
-    Legacy,
-    /// `0x01 ‖ x ‖ y ‖ checksum`.
-    Version1,
-}
 
 /// Opaque Shamir share with a 1-based index. Hex-serializable for UI display.
 /// The share data is zeroized on drop.
@@ -77,73 +62,48 @@ enum Encoding {
 /// in a zeroizing buffer.
 ///
 /// Shares made by [`split`] are numbered 1, 2, 3… and the number is the
-/// share's x-coordinate. Shares from zid 0.4.0 still decode; their index is
-/// an arbitrary non-zero label that recovery does not read.
+/// share's x-coordinate.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct ShamirShare {
-    index: u8,
     x: u8,
     y: [u8; SECRET_LEN],
-    #[zeroize(skip)]
-    encoding: Encoding,
 }
 
 impl ShamirShare {
-    /// The 1-based share index.
+    /// The 1-based share index, which is the share's x-coordinate.
     pub fn index(&self) -> u8 {
-        self.index
+        self.x
     }
 
-    /// Encode this share as raw bytes: 38 bytes for shares made by
-    /// [`split`], or the 34 bytes a zid 0.4.0 share was decoded from.
+    /// Encode this share as its 38 raw bytes,
+    /// `0x01 ‖ x ‖ y (32) ‖ checksum (4)`.
     pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
-        let mut raw = Zeroizing::new(Vec::with_capacity(VERSION_1_LEN));
-        match self.encoding {
-            Encoding::Legacy => {
-                raw.push(self.index);
-                raw.extend_from_slice(&self.y);
-                raw.push(self.x);
-            }
-            Encoding::Version1 => {
-                raw.push(VERSION_1);
-                raw.push(self.x);
-                raw.extend_from_slice(&self.y);
-                raw.extend_from_slice(&checksum(self.x, &self.y));
-            }
-        }
+        let mut raw = Zeroizing::new(Vec::with_capacity(SHARE_LEN));
+        raw.push(VERSION_1);
+        raw.push(self.x);
+        raw.extend_from_slice(&self.y);
+        raw.extend_from_slice(&checksum(self.x, &self.y));
         raw
     }
 
     /// Encode this share as a hex string of [`to_bytes`](Self::to_bytes),
     /// in a buffer that is zeroized on drop.
     pub fn to_hex(&self) -> Zeroizing<String> {
-        Zeroizing::new(hex::encode(self.to_bytes().as_slice()))
+        hex::encode(self.to_bytes().as_slice())
     }
 
     /// Decode a share from raw bytes produced by [`to_bytes`](Self::to_bytes).
     ///
-    /// Accepts exactly 38 bytes (version 1, checksum checked) or 34 bytes
-    /// (zid 0.4.0). Refuses any other length, a zero index, an x-coordinate
-    /// of 0, an unknown version and a wrong checksum.
+    /// Accepts exactly 38 bytes. Refuses any other length (the 34-byte
+    /// shares of zid 0.4.0 included), an x-coordinate of 0, an unknown
+    /// version and a wrong checksum.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
-        match bytes.len() {
-            VERSION_1_LEN => Self::decode_version_1(bytes),
-            LEGACY_LEN => Self::decode_legacy(bytes),
-            len => Err(recovery_error(format!(
-                "share must be {VERSION_1_LEN} or {LEGACY_LEN} bytes, got {len}"
-            ))),
+        if bytes.len() != SHARE_LEN {
+            return Err(recovery_error(format!(
+                "share must be {SHARE_LEN} bytes, got {}",
+                bytes.len()
+            )));
         }
-    }
-
-    /// Decode a share from a hex string produced by [`to_hex`](Self::to_hex).
-    pub fn from_hex(h: &str) -> Result<Self, CryptoError> {
-        let raw =
-            Zeroizing::new(hex::decode(h).map_err(|e| recovery_error(format!("hex decode: {e}")))?);
-        Self::from_bytes(&raw)
-    }
-
-    /// `0x01 ‖ x ‖ y ‖ checksum`; the caller has checked the length.
-    fn decode_version_1(bytes: &[u8]) -> Result<Self, CryptoError> {
         let (&version, rest) = bytes.split_first().ok_or_else(|| length_error(bytes))?;
         if version != VERSION_1 {
             return Err(recovery_error(format!("unknown share version {version}")));
@@ -152,12 +112,7 @@ impl ShamirShare {
         let (y, stored) = rest
             .split_first_chunk::<SECRET_LEN>()
             .ok_or_else(|| length_error(bytes))?;
-        let share = Self {
-            index: x,
-            x,
-            y: *y,
-            encoding: Encoding::Version1,
-        };
+        let share = Self { x, y: *y };
         if !bool::from(checksum(share.x, &share.y).ct_eq(stored)) {
             return Err(recovery_error(
                 "share checksum does not match: the share is mistyped or damaged".into(),
@@ -167,24 +122,35 @@ impl ShamirShare {
         Ok(share)
     }
 
-    /// `index ‖ y ‖ x`; the caller has checked the length.
-    fn decode_legacy(bytes: &[u8]) -> Result<Self, CryptoError> {
-        let (&index, rest) = bytes.split_first().ok_or_else(|| length_error(bytes))?;
-        let (y, rest) = rest
-            .split_first_chunk::<SECRET_LEN>()
-            .ok_or_else(|| length_error(bytes))?;
-        let &[x] = rest else {
-            return Err(length_error(bytes));
-        };
-        if index == 0 {
-            return Err(recovery_error("share index must not be 0".into()));
+    /// Decode a share from a hex string produced by [`to_hex`](Self::to_hex).
+    ///
+    /// Accepts exactly 76 hex characters, in either case, with no
+    /// whitespace or prefix. The share is decoded into one fixed buffer
+    /// that is zeroized on every path, without tables or branches on the
+    /// digits, and no error quotes the input.
+    pub fn from_hex(h: &str) -> Result<Self, CryptoError> {
+        if h.len() != HEX_SHARE_LEN {
+            return Err(recovery_error(format!(
+                "share must be {HEX_SHARE_LEN} hex characters, got {}",
+                h.len()
+            )));
         }
-        let share = Self {
-            index,
-            x,
-            y: *y,
-            encoding: Encoding::Legacy,
-        };
+        let mut raw = Zeroizing::new([0u8; SHARE_LEN]);
+        hex::decode(h.as_bytes(), raw.as_mut_slice()).map_err(|e| {
+            recovery_error(match e {
+                HexError::Length => "share has the wrong number of hex characters".into(),
+                HexError::Character => "share has a character that is not a hex digit".into(),
+            })
+        })?;
+        Self::from_bytes(raw.as_slice())
+    }
+
+    /// The share at `x` with value `y`, as `split` would make it. Refuses
+    /// x = 0. For the `testkit` feature and the unit tests, which need
+    /// shares with chosen values.
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn from_point(x: u8, y: &[u8; SECRET_LEN]) -> Result<Self, CryptoError> {
+        let share = Self { x, y: *y };
         share.require_non_zero_x()?;
         Ok(share)
     }
@@ -200,12 +166,10 @@ impl ShamirShare {
 impl core::fmt::Debug for ShamirShare {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("ShamirShare")
-            .field("index", &self.index)
-            .field("encoding", &self.encoding)
-            .finish()
+            .field("index", &self.x)
+            .finish_non_exhaustive()
     }
 }
-
 /// Split a 32-byte secret into `total` shares with `threshold` required for reconstruction.
 ///
 /// Requires `2 <= threshold <= total <= 255`. The shares are numbered 1 to
@@ -256,10 +220,8 @@ pub(crate) fn split_with(
     Ok((1..=last_x)
         .map(|x| {
             let mut share = ShamirShare {
-                index: x,
                 x,
                 y: [0u8; SECRET_LEN],
-                encoding: Encoding::Version1,
             };
             evaluate(secret, &coefficients, x, &mut share.y);
             share
@@ -289,7 +251,9 @@ pub fn combine(shares: &[ShamirShare]) -> Result<Zeroizing<[u8; 32]>, CryptoErro
 /// lowest first) into `y`, by Horner's rule.
 fn evaluate(secret: &[u8; SECRET_LEN], coefficients: &[u8], x: u8, y: &mut [u8; SECRET_LEN]) {
     y.fill(0);
-    for block in coefficients.chunks_exact(SECRET_LEN).rev() {
+    // `split` passes whole blocks, so the remainder is empty.
+    let (blocks, _) = coefficients.as_chunks::<SECRET_LEN>();
+    for block in blocks.iter().rev() {
         for (value, &coefficient) in y.iter_mut().zip(block) {
             *value = gf256::mul(*value, x) ^ coefficient;
         }
@@ -413,15 +377,16 @@ mod tests {
         core::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_mul(37) ^ 0xa5)
     }
 
-    /// A version 1 share with any x, with a valid checksum.
-    fn version_1_bytes(x: u8, y: &[u8; 32]) -> Vec<u8> {
+    /// A share with any x, with a valid checksum.
+    fn share_bytes(x: u8, y: &[u8; 32]) -> Vec<u8> {
         let mut raw = vec![VERSION_1, x];
         raw.extend_from_slice(y);
         raw.extend_from_slice(&checksum(x, y));
         raw
     }
 
-    fn legacy_bytes(index: u8, y: &[u8; 32], x: u8) -> Vec<u8> {
+    /// A zid 0.4.0 share: `index ‖ y ‖ x`, no checksum.
+    fn zid_0_4_0_bytes(index: u8, y: &[u8; 32], x: u8) -> Vec<u8> {
         let mut raw = vec![index];
         raw.extend_from_slice(y);
         raw.push(x);
@@ -465,7 +430,7 @@ mod tests {
             let number = u8::try_from(i + 1).unwrap();
             assert_eq!(share.index(), number);
             let raw = share.to_bytes();
-            assert_eq!(raw.len(), VERSION_1_LEN);
+            assert_eq!(raw.len(), SHARE_LEN);
             assert_eq!(raw[0], VERSION_1);
             assert_eq!(raw[1], number);
         }
@@ -562,32 +527,44 @@ mod tests {
     }
 
     #[test]
-    fn every_length_but_34_and_38_is_refused() {
-        for len in 0..=64usize {
-            if len == LEGACY_LEN || len == VERSION_1_LEN {
-                continue;
-            }
+    fn every_length_but_38_is_refused() {
+        for len in (0..=64usize).filter(|&len| len != SHARE_LEN) {
             let raw = vec![1u8; len];
             assert!(ShamirShare::from_bytes(&raw).is_err(), "length {len}");
         }
     }
 
+    /// The 34-byte shares of zid 0.4.0 are refused since 0.9.0, in bytes
+    /// and in hex, however valid they were.
     #[test]
-    fn x_zero_is_refused_in_both_encodings() {
+    fn zid_0_4_0_shares_are_refused() {
+        let raw = zid_0_4_0_bytes(1, &[0x5au8; 32], 1);
+        let message = recovery_message(ShamirShare::from_bytes(&raw));
+        assert_eq!(message, "share must be 38 bytes, got 34");
+        let text = hex::encode(&raw);
+        let message = recovery_message(ShamirShare::from_hex(&text));
+        assert_eq!(message, "share must be 76 hex characters, got 68");
+    }
+
+    #[test]
+    fn x_zero_is_refused() {
         let y = [0xa5u8; 32];
-        assert!(ShamirShare::from_bytes(&version_1_bytes(1, &y)).is_ok());
-        assert!(ShamirShare::from_bytes(&version_1_bytes(0, &y)).is_err());
-        assert!(ShamirShare::from_bytes(&legacy_bytes(9, &y, 1)).is_ok());
-        assert!(ShamirShare::from_bytes(&legacy_bytes(9, &y, 0)).is_err());
+        assert!(ShamirShare::from_bytes(&share_bytes(1, &y)).is_ok());
+        assert!(ShamirShare::from_bytes(&share_bytes(0, &y)).is_err());
+        assert!(ShamirShare::from_point(0, &y).is_err());
+    }
+
+    /// `from_point` makes the share that decoding the same point makes.
+    #[test]
+    fn from_point_matches_the_encoding() {
+        let y = [0x3cu8; 32];
+        let share = ShamirShare::from_point(9, &y).unwrap();
+        assert_eq!(*share.to_bytes(), share_bytes(9, &y));
+        assert_eq!(share.index(), 9);
     }
 
     #[test]
-    fn legacy_zero_index_is_refused() {
-        assert!(ShamirShare::from_bytes(&legacy_bytes(0, &[3u8; 32], 5)).is_err());
-    }
-
-    #[test]
-    fn every_bit_flip_of_a_version_1_share_is_refused() {
+    fn every_bit_flip_of_a_share_is_refused() {
         let shares = test_split(&secret(), 3, 2).unwrap();
         for share in &shares {
             let raw = share.to_bytes();
@@ -606,7 +583,7 @@ mod tests {
 
     #[test]
     fn unknown_version_is_refused() {
-        let mut raw = version_1_bytes(3, &[1u8; 32]);
+        let mut raw = share_bytes(3, &[1u8; 32]);
         raw[0] = 2;
         assert!(ShamirShare::from_bytes(&raw).is_err());
     }
@@ -619,25 +596,57 @@ mod tests {
         assert!(ShamirShare::from_hex("00ff").is_err());
     }
 
-    /// Legacy shares carry an index that the mathematics does not read:
-    /// relabelling one still recovers the secret, and is documented.
+    fn recovery_message(result: Result<ShamirShare, CryptoError>) -> String {
+        match result {
+            Err(CryptoError::ShamirRecoveryFailed(message)) => message,
+            other => panic!("expected a recovery error, got {other:?}"),
+        }
+    }
+
     #[test]
-    fn legacy_shares_combine_by_x_not_index() {
-        let secret = secret();
-        let shares = test_split(&secret, 3, 2).unwrap();
-        let relabelled: Vec<ShamirShare> = shares
-            .iter()
-            .map(|s| ShamirShare::from_bytes(&legacy_bytes(200, &s.y, s.x)).unwrap())
-            .collect();
-        assert_eq!(*combine(&relabelled[..2]).unwrap(), secret);
-        assert_eq!(relabelled[0].to_bytes()[0], 200);
-        let mixed = [copy(&shares[0]), copy(&relabelled[2])];
-        assert_eq!(*combine(&mixed).unwrap(), secret);
+    fn from_hex_accepts_both_cases() {
+        let shares = test_split(&secret(), 3, 2).unwrap();
+        let text = shares[0].to_hex();
+        assert_eq!(text.len(), HEX_SHARE_LEN);
+        assert_eq!(*text, text.to_lowercase());
+        let upper = ShamirShare::from_hex(&text.to_uppercase()).unwrap();
+        assert_eq!(*upper.to_bytes(), *shares[0].to_bytes());
+    }
+
+    #[test]
+    fn from_hex_refuses_every_other_length() {
+        let text = "01".repeat(64);
+        for len in (0..=128usize).filter(|&len| len != HEX_SHARE_LEN) {
+            let message = recovery_message(ShamirShare::from_hex(&text[..len]));
+            assert!(
+                message.contains("hex characters"),
+                "length {len}: {message}"
+            );
+        }
+    }
+
+    /// An error must not repeat any of the share: a bad character and the
+    /// digits around it stay out of the message.
+    #[test]
+    fn from_hex_errors_do_not_quote_the_input() {
+        let shares = test_split(&secret(), 3, 2).unwrap();
+        let good = shares[1].to_hex();
+        for (position, bad) in [(0usize, 'g'), (11, 'Z'), (40, ' '), (75, '!')] {
+            let mut text = good.to_string();
+            text.replace_range(position..=position, &bad.to_string());
+            let message = recovery_message(ShamirShare::from_hex(&text));
+            assert_eq!(message, "share has a character that is not a hex digit");
+        }
+        // Non-ASCII input of the right byte length is refused the same way.
+        let multibyte = "é".repeat(HEX_SHARE_LEN / 2);
+        assert_eq!(multibyte.len(), HEX_SHARE_LEN);
+        let message = recovery_message(ShamirShare::from_hex(&multibyte));
+        assert_eq!(message, "share has a character that is not a hex digit");
     }
 
     #[test]
     fn debug_does_not_show_share_value() {
-        let share = ShamirShare::from_bytes(&legacy_bytes(4, &[0xabu8; 32], 7)).unwrap();
+        let share = ShamirShare::from_point(7, &[0xabu8; 32]).unwrap();
         let debug = format!("{share:?}");
         assert!(!debug.contains("171"), "{debug}");
         assert!(!debug.to_lowercase().contains("ab"), "{debug}");

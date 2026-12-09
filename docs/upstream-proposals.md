@@ -1043,7 +1043,8 @@ inside itself, because deterministic recovery from the root secret is what
 zid is for.
 
 **Requirements on the protocol that uses zid** (the grid's messaging and
-channel key distribution; that code was not read for this review):
+channel key distribution; that code was not read when this was written,
+and the transport, z2z, was read later: see the end of this proposal):
 
 1. Session and message keys come from **ephemeral** ML-KEM-1024 key pairs
    generated from the OS generator, never derived from the root secret,
@@ -1072,6 +1073,36 @@ zid 0.5.0 provides what requirement 2 needs: machine keys certified under
 the identity (`MachineCertificate`, proposal 11), signing contexts
 (proposal 13), and `SharedSecret::derive_key` (proposal 14) for keys taken
 from a KEM secret.
+
+**Read against the-grid's z2z** (commit `a4d09be4`, December 2026;
+nothing changed there). The full reading is in
+`docs/security-review-post-quantum.md`, "The grid's z2z transport, read
+against proposal 19". In short:
+
+| Requirement | z2z |
+| --- | --- |
+| 1. Ephemeral ML-KEM-1024 keys from the OS generator | Met |
+| 2. Authentication by certified zid machine keys with signing contexts | Partly: ML-DSA-87 signatures over the transcript, but by a node key of its own, with no certificate and the empty context |
+| 3. A ratchet | Half: a one-way rekey by record count; no new key exchange inside a connection |
+| 4. A stated compromise model | Not met |
+| 5. The algorithm profile | Not met: ChaCha20-Poly1305 and SHA3-256 |
+
+What the-grid would change to meet them:
+
+- Sign the handshake, channel messages and peer records through zid
+  machine keys with a `SigningContext` each, and carry and check a
+  `MachineCertificate` (version 2, with `CertificateExpectations`) in
+  the handshake, so that a node is tied to an identity. This changes the
+  wire format, and node ids become 49-byte version 3 machine
+  fingerprints.
+- Add a rekey that runs a new ML-KEM-1024 exchange inside the
+  connection, by time as well as by count, or bound the life of a
+  connection.
+- Say in the specification what a stolen node key, session key and root
+  secret each reveal.
+- AES-256-GCM for records, and SHA-384 or SHA-512 for the transcript
+  hash and the ids (with proposal 20).
+- Take `ml-kem` 0.3.7 and the current `sha2` and `hkdf`.
 
 ## 20. Key wrapping in the-grid: AES-256 and a KDF from the profile
 

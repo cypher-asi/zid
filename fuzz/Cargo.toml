@@ -1,0 +1,82 @@
+# Fuzz targets for zid, run with cargo-fuzz (libFuzzer). See README.md here.
+#
+# A package of its own, with its own lock file and its own workspace, so
+# that libFuzzer and what it needs to build never enter zid's dependency
+# graph, its Cargo.lock or its published package.
+[package]
+name = "zid-fuzz"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+# libFuzzer's runtime (C++, built by this crate's build script with `cc`)
+# and the `fuzz_target!` macro. The crates it brings are listed in
+# README.md; `tests/dependency_ledger.rs` in zid checks that list against
+# this package's Cargo.lock.
+libfuzzer-sys = "0.4.13"
+# The default features (`serde`, `shamir`) and `testkit`, for fixed keys.
+zid = { path = "..", features = ["testkit"] }
+
+[workspace]
+
+[lib]
+name = "zid_fuzz"
+path = "src/lib.rs"
+test = false
+doctest = false
+bench = false
+
+[[bin]]
+name = "decoders"
+path = "fuzz_targets/decoders.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "share_hex"
+path = "fuzz_targets/share_hex.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shamir"
+path = "fuzz_targets/shamir.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hpke_open"
+path = "fuzz_targets/hpke_open.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hpke_open_signed"
+path = "fuzz_targets/hpke_open_signed.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hpke_round_trip"
+path = "fuzz_targets/hpke_round_trip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "certificate_verify"
+path = "fuzz_targets/certificate_verify.rs"
+test = false
+doc = false
+bench = false

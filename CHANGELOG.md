@@ -1,5 +1,372 @@
 # Changelog
 
+## 0.9.0
+
+The first release on `main` since 0.7.0. It brings the hardening work of
+0.7.1 and 0.8.0 (below; neither was published or tagged on its own) onto
+the main line with the checks added after 0.8.0, and, since backwards
+compatibility is no longer a constraint, removes the last two things that
+0.8.0 kept for old callers. Identity and machine keys do not change, and
+neither does any encoding that 0.8.0 writes.
+
+### What this breaks
+
+Everything in "What this breaks" under 0.8.0 applies to anyone coming
+from 0.7.0, the last release on `main`; convert with 0.7 first. In
+addition:
+
+- **Shamir shares of zid 0.4.0 no longer decode.** They were 34 bytes
+  (68 hex characters), `index ‖ y ‖ x`, with no checksum, and the only
+  format zid still read in two versions. `ShamirShare::from_bytes` takes
+  exactly 38 bytes and `from_hex` exactly 76 characters. Recombine old
+  shares with zid 0.5.0 to 0.8.0 and split the root secret again; the
+  secret, and every key, stays the same. The README section "Upgrading
+  to 0.9.0" has the steps.
+- **`ShamirShare::index` is the x-coordinate** of every share (it was a
+  free label for 0.4.0 shares), and `Debug` of a share no longer names
+  an encoding.
+- **`MachineKeyCapabilities::SERVICE_ACCESS` is removed.** It was an
+  alias of `SERVICE_MACHINE` (`0x23`); use that.
+
+### Kept from main over the branch, and the other way round
+
+- The HPKE work of 0.7.0 (`seal`, `open`, `SealedEnvelope`, `Transcript`,
+  PR #18) is the base the hardening branch was built on; nothing of it
+  was dropped. Its envelope encoding (version 1, the caller's `info`
+  passed to HPKE unchanged and possibly empty) is replaced by envelope
+  version 2 of 0.8.0, which binds every envelope to the recipient's
+  fingerprint and a non-empty context. That is the one place where the
+  branch's design replaces main's, on purpose.
+- The removal of the `did:zid:` strings (0.6.0) stands; the branch was
+  built after it.
+
+### Added
+
+- `zid::testkit::shamir_share_from_point(x, y)`: a share at a chosen
+  point with a valid checksum, for tests and fuzzing that need every
+  share value. It replaces the 0.4.0 encoding, which those tests used
+  because it had no checksum.
+
+### Fixed
+
+- **The dependency allowlist named six words that are not crates.**
+  `deny.toml`'s list, added in 0.7.1, had taken `build`, `lock-only`,
+  `shipped`, `shipped (serde)`, `shipped (target)` and `tests` from the
+  Role column of the ledger. Four of them are valid crate names, so a
+  dependency by one of those names would have passed `cargo deny` without
+  a ledger row. No such crate was ever in the tree. They are removed, and
+  `tests/dependency_ledger.rs` now fails unless the allowlist is exactly
+  the ledger's crates.
+
+### Verification
+
+Each of these runs in a short form on every change (`ci.yml`) and in a
+long form daily (the new `assurance.yml`). None found a fault in zid's
+code. "Checks added after 0.8.0" in
+`docs/security-review-post-quantum.md` has the numbers and what each
+check does not show.
+
+- **Property tests:** 256, 48 and 32 cases per property on every change
+  (were 128, 12 and 8), and 1024 daily from a new seed.
+- **Timing:** `tests/timing.rs` measures whether the time of Shamir
+  split, combine and share hex coding depends on the secret bytes
+  (Welch's t-test, with a control that must be flagged). No difference
+  was measured on x86_64. It is a measurement on one machine, not a
+  proof.
+- **Fuzzing:** seven cargo-fuzz targets in `fuzz/`, a package with its
+  own lock file, held to zid's dependency policy by a test. They cover
+  every decoder, the share code against a second implementation, opening
+  envelopes and verifying certificates.
+- **Miri:** 65 unit tests on every change and 13 slow ones daily, for
+  undefined behaviour in the `unsafe` code of the dependencies. 40 unit
+  tests are not run under it.
+- **Known answers:** the three stored 0.4.0 shares are kept unchanged and
+  must now be refused. Their points are stored again as 38-byte shares,
+  with the checksum computed outside zid (Python `hashlib`), and those
+  recover the pinned root key, identity, machine keys and certificate as
+  the 0.4.0 shares did. This is the first known answer for the share
+  checksum.
+- The property tests, `tests/timing.rs`, `tests/share_allocations.rs`
+  and the `shamir` fuzz target build their shares with
+  `shamir_share_from_point` instead of the 0.4.0 encoding. The timing
+  tests pass in a release build on x86_64; the `shamir`, `share_hex` and
+  `decoders` fuzz targets ran 20 seconds each without a finding.
+- Tests: 311 with all features, 227 with none, 229 with `serde`, 309
+  with `shamir`, on stable and on 1.88.
+
+### Documentation
+
+- **The grid's z2z transport was read against proposal 19** (forward
+  secrecy), at grid commit `a4d09be4`, without changing it. It uses
+  ephemeral ML-KEM-1024 keys, so a later theft of long-term keys does
+  not open recorded connections. It does not authenticate with zid
+  machine keys or certificates, has no new key exchange inside a
+  connection, states no compromise model, and uses ChaCha20-Poly1305
+  and SHA3-256, which are outside the profile. Its node ids and
+  signatures are the version 2 fingerprints and empty-context signatures
+  that zid 0.8.0 removed. The reading is in
+  `docs/security-review-post-quantum.md`, and proposal 19 in
+  `docs/upstream-proposals.md` lists what the-grid would change.
+- **`docs/audit-scope.md`**: what an outside audit should cover, in
+  order: the HPKE construction and the signed envelope, certificates,
+  the Shamir code, derivation and contexts, and the use of `ml-dsa` and
+  `ml-kem`.
+- The review record lists what is left to the owner of the repository:
+  no release is tagged, no run of the workflows on a hosted runner is
+  recorded, and the two requests to RustCrypto are not filed.
+- The compiled-code record was not redone for 0.9.0. Its one change to
+  the library's code is the removal of the 0.4.0 share decoder; the
+  functions that were disassembled for 0.8.0 (the Shamir engine, the hex
+  codec, `validate_entropy`) are otherwise unchanged.
+
+## 0.8.0
+
+A breaking security release. It fixes the findings of the review of 0.7.0
+that 0.7.1 could not fix without changing an API or an encoding, adds a
+signed envelope, and removes everything that was kept only to read
+zid 0.4.0 data. Identity and machine keys do not change: the same
+NeuralKey, ids and epoch derive the same keys, and every derivation known
+answer passes unchanged.
+
+### What this breaks
+
+Convert stored data **before** upgrading, with zid 0.7, which still reads
+it. The README section "Upgrading to 0.8.0" has the steps.
+
+- **Every machine certificate must be reissued.** That needs the identity
+  key: the root secret, or enough shares.
+- **Version 1 HPKE envelopes (zid 0.7) no longer open**, and an envelope
+  sealed by 0.7 under the same `info` bytes does not open either.
+- **Signatures made with an empty context (zid 0.4.0) no longer verify.**
+- **Version 2 fingerprints (32 bytes, zid 0.4.0) no longer decode.**
+- **Version 1 machine public keys (zid 0.4.0) can no longer be read.**
+- **Derived keys and HPKE exports shorter than 32 bytes are refused.**
+- **Rust 1.88** or later.
+
+### Security
+
+- **Machine certificates say when and which, and `verify` checks it.** A
+  certificate was valid for ever, and `verify` returned what the
+  certificate said: an older certificate of the same machine key, from
+  before a rotation or with wider capabilities, verified like the current
+  one. Version 2 (4807 bytes) adds `serial`, `not_before` and `not_after`.
+  `MachineCertificate::issue` takes `CertificateClaims`, and `verify`
+  takes `CertificateExpectations`: the identity key, the machine key, both
+  ids, the lowest epoch and serial still accepted, the time, and the
+  capabilities the verifier is about to rely on. It returns a
+  `VerifiedCertificate`, or `CryptoError::CertificateRejected` with a
+  `CertificateRejection` that says which expectation failed. The keys
+  are matched and the signature is checked before any claim is compared,
+  so a forged certificate fails on its signature and learns nothing about
+  the expectations. zid keeps
+  no state: there is no revocation list, and the minimum epoch and serial
+  are the caller's to store and raise.
+- **HPKE envelopes are bound to the recipient and to a context.** `seal`
+  and `send_export` passed the caller's `info` to HPKE unchanged, and it
+  could be empty: an envelope was then bound to the ML-KEM key alone, not
+  to the machine's signing key or to any protocol. Envelope version 2
+  builds `info = lp(label) ‖ lp(recipient fingerprint) ‖ lp(context)`,
+  with the label `zid:v3:hpke-seal` or `zid:v3:hpke-export`, so a sealed
+  message and an exported secret can never be taken for each other. The
+  context must not be empty. `seal`, `open`, `send_export` and
+  `receive_export` take `context` where they took `info`.
+- **No key shorter than 256 bits.** `MIN_DERIVED_KEY_LEN` is 32 (was 16),
+  for `SharedSecret::derive_key` and for the HPKE exports.
+- **Version 2 fingerprints are gone.** Any 32 bytes decoded as one, and
+  were accepted as the expected identity when recovering from shares; a
+  machine's covered only its signing key. `Fingerprint::from_bytes` takes
+  exactly 49 bytes starting with `0x03`. Removed: `fingerprint_v2`,
+  `FingerprintVersion`, `Fingerprint::version`, `Fingerprint::V2_LEN`.
+- **`verify_legacy` is gone.** An empty-context signature is bound to no
+  role and no purpose, so it verified in any protocol that used the key.
+- **`MachinePublicKeyV1` is gone**: the reader of the 0.4.0 encoding,
+  whose capabilities and epoch nothing authenticated.
+- **`SharedSecret::as_bytes` is gone** (deprecated since 0.5.0). Use
+  `derive_key`, or `expose_raw` as the input of a derivation of your own.
+- `IdentitySigningKey::from_seed` stays (callers build keys from seeds of
+  their own), and its documentation now says that the caller owns the
+  quality and the lifetime of the seed.
+
+### Added
+
+- **Signed envelopes.** `MachineKeyPair::seal_signed(recipient, context,
+  aad, plaintext)` encrypts like `seal` and signs the envelope with the
+  sender's ML-DSA-87 key (it needs `SIGN`).
+  `MachineKeyPair::open_signed(sender, context, aad, envelope)` checks
+  the signature of the sender the caller names, then decrypts (it needs
+  `ENCRYPT`), and returns an `OpenedEnvelope` with the plaintext and the
+  message id. Both fingerprints and a random 16-byte message id are in
+  the HPKE `info` and under the signature, so replacing the signature
+  with one's own does not yield an envelope that opens. `SignedEnvelope`
+  is `version (1) = 1 ‖ message id (16) ‖ enc (1568) ‖ signature (4628) ‖
+  ciphertext`, at least 6229 bytes. Constants `HPKE_SIGNED_LABEL`,
+  `SIGNED_ENVELOPE_PURPOSE`, `SIGNED_ENVELOPE_VERSION`, `MESSAGE_ID_LEN`.
+  What it does not give is in the README: no replay protection (zid
+  keeps no state; refuse a sender fingerprint and message id you have
+  already accepted), no forward secrecy, no deniability.
+- `CertificateClaims`, `CertificateExpectations`, `CertificateRejection`,
+  `VerifiedCertificate`, `CryptoError::CertificateRejected`,
+  `MachineCertificate::claimed_identity_fingerprint` and
+  `claimed_machine_fingerprint`.
+- `HPKE_SEAL_LABEL`, `HPKE_EXPORT_LABEL`.
+
+### Dependencies
+
+- **MSRV 1.88** (was 1.87), for `sha2` 0.11.1 and later.
+- **`sha2` 0.11.0 → 0.11.3.** 0.11.1 fixed how the AArch64 backends load
+  round constants; 0.11.3 fixed what the yanked 0.11.2 broke. Before the
+  move, 87,570 digests of all six SHA-2 variants were compared between
+  the two versions, with the default x86_64 backends, the software
+  backend and `target-cpu=native`.
+- **`zeroize` 1.8.2 → 1.9.2** (with `zeroize_derive` 1.4.3 → 1.5.0).
+  From 1.9.1 `Zeroizing` has an opaque `Debug`; 1.8 derived it, so `{:?}`
+  printed the secret inside. 1.9 also changed how a wipe is protected
+  from the optimizer; its source was read, and
+  `tests/share_allocations.rs` now checks at the moment a share buffer is
+  freed that it holds only zeros, in debug and release builds.
+- **`sha3` is no longer a direct dependency.** Version 2 fingerprints
+  were its only use in zid's code. It stays in the tree under `ml-kem`.
+- **A rule for new releases** (`docs/dependency-ledger.md`): a release
+  with a fix that reaches zid is taken at once; any other waits 14 days
+  and a read of its diff. Held under it: `ctutils`, `getrandom`,
+  `block-buffer`, `aes` and `proptest`, each with the reason.
+
+### Verification
+
+- Known answers: `tests/vectors/machine_certificate.hex` is a version 2
+  certificate; the 0.5.0 certificate is kept as
+  `machine_certificate_v1.hex` and must be refused. New stored vectors
+  `sealed_envelope.hex` and `signed_envelope.hex`. The `info` layouts of
+  both envelope kinds are pinned by known answers whose ciphertexts were
+  recomputed outside zid (HKDF-SHA384 and AES-256-GCM in Python, from the
+  shared secret of the draft-ietf-hpke-pq vector).
+- No stored 0.4.0 value was changed or deleted. The empty-context
+  signatures are still checked with `ml-dsa` directly, and zid must now
+  refuse them under every context; the version 1 machine public key is
+  still rebuilt by hand from the derived keys, and zid must refuse to
+  decode it; the 32-byte fingerprints must not decode.
+- Tests: 303 with all features, 224 with none, 226 with `serde`, 301 with
+  `shamir`, on stable and on 1.88.
+- A lint that only the newest clippy has (`chunks_exact_to_as_chunks`,
+  active once `rust-version` is 1.88) would have failed CI, which lints
+  with the latest stable. Fixed, and the three functions it touched were
+  disassembled again.
+- The compiled-code record was redone for this release: see "Compiled
+  code inspected for zid 0.8.0" in `docs/security-review-post-quantum.md`.
+
+### Not done
+
+- No fuzzing, no timing measurement, no Miri run yet.
+- No outside audit. `ml-dsa` and `ml-kem` are still pre-1.0 and
+  unaudited.
+- zid is still not a session protocol: no forward secrecy, no replay
+  state, no revocation list.
+
+## 0.7.1
+
+Hardening only. No API is added, removed or changed, and every key,
+fingerprint, signature, certificate, share, bundle and envelope encodes
+as in 0.7.0: `tests/known_answers.rs` passes unchanged. It follows a
+second security review of 0.7.0, whose findings that need a breaking
+change are left for 0.8.0.
+
+### Security
+
+- **Shares in hex no longer pass through the `hex` crate.**
+  `ShamirShare::from_hex` decoded with `hex::decode`, which grew its
+  output buffer three times per share; with an allocator that moves on
+  `realloc`, 8, 16 and 32 bytes of the share stayed in released memory.
+  It also looked digits up by value and quoted a bad character in its
+  error. zid now has its own codec (`src/sharing/hex.rs`): digits are
+  mapped by arithmetic, the share is decoded into one fixed buffer that
+  is wiped, and errors say only which rule was broken. `from_hex` takes
+  exactly 76 or 68 hex characters, in either case, as before; `to_hex`
+  output is unchanged. `tests/share_allocations.rs` pins that decoding a
+  share does not touch the heap.
+- **GF(2^8) multiplication keeps both operands away from the optimizer.**
+  In the x86_64 release build of 0.7.0 the masks derived from the second
+  operand of `gf256::mul` had become branches on its bits. Every caller
+  passes a public value there (an x-coordinate or a Lagrange basis), so
+  nothing leaked, but the safety depended on argument order. Both masks
+  now go through `core::hint::black_box`, the compiled function has no
+  conditional jump, and the rule "secrets go in the first argument" is
+  written down.
+- **`NeuralKey::validate_entropy` no longer indexes tables with key
+  bytes.** It built a frequency table and a seen table indexed by the
+  bytes of the candidate root key and left them on the stack. It now
+  compares bytes pairwise in constant time, keeps one wiped table of
+  occurrence counts, and decides the 3.5-bit threshold in exact integers
+  instead of floating-point logarithms. The same keys pass and fail: a
+  test compares every check with the 0.7.0 code on 60,000 keys.
+- **More key material is wiped.** `sha2` is built with `zeroize`, so the
+  SHA-2 states inside HKDF and HMAC (which absorb the root key, machine
+  seeds and HPKE secrets) are wiped on drop. The pseudorandom key that
+  HKDF-Extract returns is wiped in key derivation and in the HPKE key
+  schedule. HPKE's base nonce is zeroizing, and the AEAD key and nonce
+  are used by reference instead of through a stack copy. What is still
+  not wiped is listed in the README.
+- **A failing OS generator during signing is `RandomnessUnavailable`**,
+  as everywhere else, instead of the generic `SigningFailed`. Signing
+  still stops; there is no fallback to deterministic signing.
+
+### Dependencies
+
+- **`ml-kem` 0.3.4 → 0.3.7** (with `module-lattice` 0.2.4 → 0.2.6, which
+  `ml-dsa` uses too). 0.3.5 and 0.3.7 remove operand-dependent
+  multiplication timing on Arm Cortex-M3 and plain RV32I; neither has a
+  RustSec advisory. 0.3.5 also replaced the NTT arithmetic, so the move
+  was gated on the vectors below and on the known answers, before and
+  after, on stable and on Rust 1.87.
+- **`hex` removed.** The `shamir` feature has no dependency of its own
+  any more.
+- `sha2` gains the `zeroize` feature. No new package.
+- Test-only: a floor of `getrandom` 0.3.4 for the copy that `proptest`
+  reaches through `rand_core` 0.9, so that a minimal-versions resolution
+  stays inside the allowlist. `Cargo.lock` holds the same packages.
+
+### Verification
+
+- **NIST ACVP and Wycheproof vectors**, 979 cases, run through the
+  functions zid itself calls (`src/standard_vectors.rs`, files in
+  `tests/vectors/standard/` with their source commit and SHA-256):
+  ML-KEM-1024 key generation, encapsulation, decapsulation (with implicit
+  rejection) and encapsulation-key checks; ML-DSA-87 key generation and
+  verification (boundary values, malformed hints, wrong contexts); HPKE
+  base mode with ML-KEM-1024 / HKDF-SHA384 / AES-256-GCM, both sides.
+  They gate every change of the `ml-kem` and `ml-dsa` pins.
+- **Dependency allowlist and ledger.** `deny.toml` allows only the crate
+  names in the graph today, next to the list of banned classical crates.
+  `docs/dependency-ledger.md` lists every package of `Cargo.lock` with
+  its role, advisory history and unadvertised security fixes, and the
+  versions held back; `tests/dependency_ledger.rs` fails when it and
+  `Cargo.lock` differ.
+- **Every feature set is tested.** zid's dev-dependency on itself asked
+  for the default features, which a self dependency adds to every test
+  build: `cargo test --no-default-features --features testkit` ran the
+  same tests as `--all-features`, and the library was never tested
+  without `serde` or without `shamir`. It now asks for `testkit` only,
+  and tests that need a feature are gated on it (195 tests with no
+  feature, 197 with `serde`, 270 with `shamir`, 272 with all).
+- **CI** (`.github/workflows/ci.yml`, `advisories.yml`): rustfmt, and
+  rustdoc with warnings denied; clippy and the tests for each feature
+  set, on stable and on 1.87; `cargo audit` and `cargo deny`; both
+  minimal-versions resolutions; the advisory checks daily. The only
+  action used is `actions/checkout`, pinned to a commit.
+- **Compiled code read.** The x86_64 release build of the Shamir engine,
+  the hex codec and `validate_entropy` was disassembled and every
+  conditional jump traced to a public value; the record, with what was
+  not read, is in `docs/security-review-post-quantum.md` ("Compiled code
+  inspected for zid 0.7.1"). No timing was measured.
+
+### Known and left for 0.8.0
+
+- `sha2` stays at 0.11.0 under MSRV 1.87; 0.11.1 and 0.11.3 fix the
+  AArch64 backends. A dependent on Rust 1.88 or later should resolve
+  0.11.3, which the requirement allows.
+- Machine certificates have no validity period or serial, HPKE `info`
+  may be empty, `derive_key` and HPKE exports may be 16 bytes, and
+  version 2 (SHA3-256) fingerprints are still read.
+
 ## 0.7.0
 
 Adds standardized post-quantum encryption to a machine key, and a

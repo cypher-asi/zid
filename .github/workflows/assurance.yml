@@ -1,0 +1,144 @@
+name: Assurance
+
+# Daily checks that take too long, or vary too much from run to run, to
+# gate every change: they look for a failure nobody has seen yet. ci.yml
+# runs a short, fixed form of each one on every change.
+#
+# A failure here is a finding. Reproduce it with the command and the seed
+# or input that the job printed, fix it or record it in
+# docs/security-review-post-quantum.md, and add the failing case to the
+# tests that run on every change.
+#
+# Same supply chain rules as ci.yml: one action, pinned to a commit;
+# toolchains from the runner's rustup; no caches.
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # Keep in sync with ci.yml.
+  CARGO_FUZZ_VERSION: "0.13.2"
+  NIGHTLY: nightly-2026-02-22
+
+jobs:
+  properties:
+    # Every property in tests/properties, 1024 cases each, from a seed that
+    # differs on every run. ci.yml runs 32 to 256 cases from a fixed seed.
+    # To reproduce a failure: the same command with the seed printed below.
+    name: property tests, 1024 cases, new seed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PROPTEST_CASES: "1024"
+      PROPTEST_RNG_SEED: ${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: echo "PROPTEST_RNG_SEED=$PROPTEST_RNG_SEED"
+      - run: cargo +stable test --release --all-features --locked --test properties
+
+  timing:
+    # tests/timing.rs: is the time of Shamir split, combine and share hex
+    # the same for all-0x00, all-0xff and random secret bytes? A shared
+    # runner is noisy, which the test allows for: it fails only when three
+    # attempts in a row show a difference. Its output says how small a
+    # difference each attempt could have shown.
+    name: timing of the Shamir code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ZID_TIMING_SEED: ${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: cargo +stable test --release --all-features --locked --test timing -- --ignored --test-threads 1 --nocapture
+
+  miri:
+    # The unit tests that ci.yml's Miri job leaves out because they take
+    # minutes each under the interpreter: the ones that generate ML-DSA-87
+    # and ML-KEM-1024 keys, sign, verify, seal and open, and the exhaustive
+    # GF(2^8) and Shamir checks. Three groups, so that each finishes well
+    # inside the limit of a hosted job; on the machine where they were
+    # first run a group took 22 to 28 minutes.
+    #
+    # What Miri does not see: under Miri the hash and cipher crates use
+    # their portable code, not the AES-NI, SHA or AVX2 backends of a normal
+    # build, and `zeroize` leaves out its `asm!` barrier.
+    name: Miri (${{ matrix.group }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: keys and certificates
+            tests: >-
+              keys::machine::tests::encoded_len_is_4171
+              keys::machine::tests::decoding_refuses_bad_ids_and_length_fields
+              keys::identity::tests::sign_verify_and_encoding
+              keys::certificate::tests::decoding_is_strict
+          - group: envelopes
+            tests: >-
+              ops::hpke::tests::version_2_seal_known_answer
+              ops::hpke::tests::opens_the_hpke_pq_vector
+              ops::hpke::tests::signed_envelope_known_answer
+          - group: shares
+            tests: >-
+              sharing::gf256::tests::mul_matches_reference_for_every_product
+              sharing::gf256::tests::mul_is_commutative_and_has_identity
+              sharing::shamir::tests::every_bit_flip_of_a_version_1_share_is_refused
+              sharing::shamir::tests::every_threshold_subset_of_255_shares_recovers
+              sharing::shares_api::tests::generate_then_verify_and_sign
+              ops::derivation::tests::hkdf_expand_into_limits
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src --no-self-update
+      - run: cargo +"$NIGHTLY" miri setup
+      # A name that matches no test would pass with "0 tests"; count them.
+      - run: |
+          set -o pipefail
+          cargo +"$NIGHTLY" miri test --all-features --locked --lib -- --exact $TESTS | tee miri.log
+          expected=$(echo $TESTS | wc -w)
+          grep -q "test result: ok. $expected passed; 0 failed" miri.log
+        env:
+          TESTS: ${{ matrix.tests }}
+
+  fuzz:
+    # Every target of fuzz/ for 15 minutes, from its seed corpus. Nothing
+    # is kept between runs, so each day starts from the seeds again;
+    # libFuzzer seeds its mutations from the clock, so each day differs.
+    name: fuzz, 15 minutes per target
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: rustup toolchain install "$NIGHTLY" --profile minimal --no-self-update
+      - run: cargo +stable install --locked cargo-fuzz --version "$CARGO_FUZZ_VERSION"
+      - run: fuzz/run.sh 900
+        env:
+          ZID_FUZZ_TOOLCHAIN: ${{ env.NIGHTLY }}
+      # The failing input, when it is too long for libFuzzer to print.
+      - if: failure()
+        run: |
+          for file in fuzz/artifacts/*/*; do
+            [ -f "$file" ] || continue
+            echo "== $file (base64)"
+            base64 -w 0 "$file"
+            echo
+          done

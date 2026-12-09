@@ -1,0 +1,213 @@
+# cargo-deny policy for the fuzz targets. Run from the repository root:
+#
+#     cargo deny --manifest-path fuzz/Cargo.toml --config fuzz/deny.toml check
+#
+# This is ../deny.toml, comments included, with two differences: the
+# license exception between the `fuzz-only` markers, and the allowlist of
+# crate names, which is the packages of fuzz/Cargo.lock (libFuzzer and
+# what builds it, listed in README.md, on top of zid's own). Everything
+# else, the ban on classical public-key cryptography above all, is the
+# same text, and `tests/dependency_ledger.rs` in zid fails when it is not.
+# Change ../deny.toml first, then copy the change here.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+db-path = "~/.cargo/advisory-db"
+db-urls = ["https://github.com/rustsec/advisory-db"]
+# Version 2 denies every vulnerability, unmaintained and unsound advisory.
+# Yanked crates are denied too. Any ignore below must name the RUSTSEC id and
+# say why it does not affect zid.
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+# Every license in the current dependency tree. All are permissive and
+# compatible with zid's MIT license. Add to this list only after review.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+]
+
+# fuzz-only:begin
+# libFuzzer itself is LLVM code under the University of Illinois/NCSA
+# license, which libfuzzer-sys compiles and links into every fuzz target.
+# Permissive, like the rest; allowed for this one crate only.
+[[licenses.exceptions]]
+allow = ["NCSA"]
+crate = "libfuzzer-sys"
+# fuzz-only:end
+
+[licenses.private]
+ignore = false
+
+[bans]
+# Duplicate versions are reported but do not fail CI. Since proposals 8 and
+# 10 (hkdf 0.13, sha2 0.11, sha3 0.12, no rand_core 0.6) the shipped build
+# has one version of every crate. The proptest dev-dependency (tests only)
+# still adds rand_core 0.9 and getrandom 0.3 (with r-efi 5) through rand
+# 0.9, next to the rand_core 0.10 and getrandom 0.4 that zid uses. zid
+# cannot unify those from its own manifest, and a skip list would churn
+# with every proptest release, so this stays a warning.
+multiple-versions = "warn"
+wildcards = "deny"
+# The `zid = { path = "." }` dev-dependency (it turns on `testkit` for tests)
+# has no version requirement. Path dependencies are not wildcards from the
+# registry, so they are allowed; registry dependencies still need a version.
+allow-wildcard-paths = true
+highlight = "all"
+
+# zid is post-quantum only: no classical public-key cryptography (elliptic
+# curves, RSA, DSA, finite-field Diffie-Hellman) may enter the dependency
+# tree, through any feature or target. The list is by name, so it is a
+# tripwire, not a proof: a new dependency still needs reading. Removing an
+# entry needs a security review, recorded in
+# docs/security-review-post-quantum.md.
+deny = [
+    # Elliptic curves, and signatures and key agreement built on them.
+    { crate = "curve25519-dalek", reason = "classical elliptic-curve cryptography" },
+    { crate = "curve25519-dalek-ng", reason = "classical elliptic-curve cryptography" },
+    { crate = "ed25519", reason = "classical elliptic-curve cryptography" },
+    { crate = "ed25519-dalek", reason = "classical elliptic-curve cryptography" },
+    { crate = "ed25519-zebra", reason = "classical elliptic-curve cryptography" },
+    { crate = "x25519-dalek", reason = "classical elliptic-curve cryptography" },
+    { crate = "ed448-goldilocks", reason = "classical elliptic-curve cryptography" },
+    { crate = "x448", reason = "classical elliptic-curve cryptography" },
+    { crate = "k256", reason = "classical elliptic-curve cryptography" },
+    { crate = "p224", reason = "classical elliptic-curve cryptography" },
+    { crate = "p256", reason = "classical elliptic-curve cryptography" },
+    { crate = "p384", reason = "classical elliptic-curve cryptography" },
+    { crate = "p521", reason = "classical elliptic-curve cryptography" },
+    { crate = "bp256", reason = "classical elliptic-curve cryptography" },
+    { crate = "bp384", reason = "classical elliptic-curve cryptography" },
+    { crate = "sm2", reason = "classical elliptic-curve cryptography" },
+    { crate = "ecdsa", reason = "classical elliptic-curve cryptography" },
+    { crate = "elliptic-curve", reason = "classical elliptic-curve cryptography" },
+    { crate = "primeorder", reason = "classical elliptic-curve cryptography" },
+    { crate = "sec1", reason = "classical elliptic-curve cryptography" },
+    { crate = "secp256k1", reason = "classical elliptic-curve cryptography" },
+    { crate = "libsecp256k1", reason = "classical elliptic-curve cryptography" },
+    { crate = "schnorrkel", reason = "classical elliptic-curve cryptography" },
+    { crate = "bls12_381", reason = "classical elliptic-curve cryptography" },
+    { crate = "blst", reason = "classical elliptic-curve cryptography" },
+    { crate = "ark-ec", reason = "classical elliptic-curve cryptography" },
+    { crate = "pairing", reason = "classical elliptic-curve cryptography" },
+    # RSA, DSA, and the big-integer crates they are built on.
+    { crate = "rsa", reason = "classical RSA or DSA, or big-integer arithmetic for them" },
+    { crate = "dsa", reason = "classical RSA or DSA, or big-integer arithmetic for them" },
+    { crate = "crypto-bigint", reason = "classical RSA or DSA, or big-integer arithmetic for them" },
+    { crate = "num-bigint-dig", reason = "classical RSA or DSA, or big-integer arithmetic for them" },
+    # Libraries that bundle classical public-key algorithms, and TLS stacks.
+    { crate = "ring", reason = "bundles classical public-key cryptography" },
+    { crate = "aws-lc-rs", reason = "bundles classical public-key cryptography" },
+    { crate = "aws-lc-sys", reason = "bundles classical public-key cryptography" },
+    { crate = "openssl", reason = "bundles classical public-key cryptography" },
+    { crate = "openssl-sys", reason = "bundles classical public-key cryptography" },
+    { crate = "boring", reason = "bundles classical public-key cryptography" },
+    { crate = "boring-sys", reason = "bundles classical public-key cryptography" },
+    { crate = "mbedtls", reason = "bundles classical public-key cryptography" },
+    { crate = "native-tls", reason = "bundles classical public-key cryptography" },
+    { crate = "rustls", reason = "bundles classical public-key cryptography" },
+    { crate = "rustls-webpki", reason = "bundles classical public-key cryptography" },
+    { crate = "webpki", reason = "bundles classical public-key cryptography" },
+    { crate = "sodiumoxide", reason = "bundles classical public-key cryptography" },
+    { crate = "libsodium-sys", reason = "bundles classical public-key cryptography" },
+    { crate = "crypto_box", reason = "bundles classical public-key cryptography" },
+    { crate = "hpke", reason = "bundles classical public-key cryptography" },
+    # Hybrids of a classical and a post-quantum algorithm.
+    { crate = "x-wing", reason = "hybrid with a classical algorithm; zid is post-quantum only" },
+    # Round-3 drafts (Kyber, Dilithium). They are not FIPS 203 or FIPS 204 and
+# do not interoperate with ML-KEM or ML-DSA.
+    { crate = "pqc_kyber", reason = "pre-standard draft, not FIPS 203/204" },
+    { crate = "pqcrypto-kyber", reason = "pre-standard draft, not FIPS 203/204" },
+    { crate = "pqc_dilithium", reason = "pre-standard draft, not FIPS 203/204" },
+    { crate = "pqcrypto-dilithium", reason = "pre-standard draft, not FIPS 203/204" },
+]
+
+# Allowlist: only these crate names may appear in the dependency graph, on
+# any target and with any feature. A name not listed here fails
+# `cargo deny check bans`, whatever it is, so a new dependency (direct or
+# pulled in by an update of an existing one) cannot arrive unnoticed. The
+# `deny` list above stays as the record of what must never be added here.
+#
+# This is the list of crates in docs/dependency-ledger.md, which says for
+# each one why it is there and what is known against it. Add a name here
+# only together with its row there. The four `lock-only` crates of the
+# ledger (base64ct, der, pkcs8, spki) are left out on purpose: they are in
+# Cargo.lock only as optional dependencies that zid does not enable, so
+# they are not in this graph, and this check fails if one ever is.
+# `tests/dependency_ledger.rs` fails when this list and the ledger differ.
+allow = [
+    "aead",
+    "aes",
+    "aes-gcm",
+    "arbitrary",
+    "autocfg",
+    "bitflags",
+    "block-buffer",
+    "cc",
+    "cfg-if",
+    "cipher",
+    "cmov",
+    "const-oid",
+    "cpubits",
+    "cpufeatures",
+    "crypto-common",
+    "ctr",
+    "ctutils",
+    "digest",
+    "find-msvc-tools",
+    "getrandom",
+    "ghash",
+    "hkdf",
+    "hmac",
+    "hybrid-array",
+    "inout",
+    "jobserver",
+    "keccak",
+    "kem",
+    "libc",
+    "libfuzzer-sys",
+    "ml-dsa",
+    "ml-kem",
+    "module-lattice",
+    "num-traits",
+    "polyval",
+    "proc-macro2",
+    "quote",
+    "r-efi",
+    "rand_core",
+    "serde",
+    "serde_bytes",
+    "serde_core",
+    "serde_derive",
+    "sha2",
+    "sha3",
+    "shake",
+    "shlex",
+    "signature",
+    "sponge-cursor",
+    "subtle",
+    "syn",
+    "thiserror",
+    "thiserror-impl",
+    "typenum",
+    "unicode-ident",
+    "universal-hash",
+    "zeroize",
+    "zeroize_derive",
+    "zid",
+    "zid-fuzz",
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

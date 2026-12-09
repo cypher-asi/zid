@@ -26,15 +26,22 @@
 //! any randomness.
 //!
 //! **Case counts** come in three tiers ([`Tier`]) so the target stays fast in
-//! a debug build: byte-level properties run many cases, properties that
-//! derive ML-DSA-87 or ML-KEM-1024 keys run few, and properties that also
-//! sign run fewer.
+//! a debug build: byte-level properties run 256 cases, properties that
+//! derive ML-DSA-87 or ML-KEM-1024 keys run 48, and properties that also
+//! sign run 32. (Until 0.8.0 the last two ran 12 and 8.) The daily
+//! workflow runs every property again in a release build with
+//! `PROPTEST_CASES=1024` and a seed taken from the run, so it covers cases
+//! that no push has; a failure there prints the seed to reproduce it with.
 //!
-//! Raw fingerprint decoding accepts only the two specified lengths.
+//! Raw fingerprint decoding accepts only the one specified length.
 
 mod derivation;
 mod encoding;
+// `open_findings` builds on the helpers of `shamir`, so both need the
+// feature. Run with the default features to get them.
+#[cfg(feature = "shamir")]
 mod open_findings;
+#[cfg(feature = "shamir")]
 mod shamir;
 
 use core::fmt::Display;
@@ -60,9 +67,9 @@ pub(crate) enum Tier {
 impl Tier {
     fn cases(self) -> u32 {
         match self {
-            Self::Bytes => 128,
-            Self::Keys => 12,
-            Self::Signing => 8,
+            Self::Bytes => 256,
+            Self::Keys => 48,
+            Self::Signing => 32,
         }
     }
 
@@ -127,6 +134,18 @@ pub(crate) fn epoch() -> impl Strategy<Value = u64> + Clone {
 }
 
 /// A message to sign: empty, short or a few hundred bytes.
+/// A certificate validity: `(not_before, not_after)`, with
+/// `not_before <= not_after`. Half the time a short one near the ends of
+/// the range, where the comparisons are.
+#[cfg(feature = "shamir")]
+pub(crate) fn validity() -> impl Strategy<Value = (u64, u64)> + Clone {
+    prop_oneof![
+        (any::<u64>(), any::<u64>()).prop_map(|(a, b)| (a.min(b), a.max(b))),
+        (any::<u64>(), 0u64..4).prop_map(|(a, len)| (a, a.saturating_add(len))),
+        Just((0, u64::MAX)),
+    ]
+}
+
 pub(crate) fn message() -> impl Strategy<Value = Vec<u8>> + Clone {
     proptest::collection::vec(any::<u8>(), 0..300)
 }

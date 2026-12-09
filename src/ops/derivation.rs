@@ -7,7 +7,7 @@
 
 use hkdf::Hkdf;
 use sha2::Sha512;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::CryptoError;
 use crate::keys::capabilities::MachineKeyCapabilities;
@@ -82,9 +82,17 @@ pub(crate) fn hkdf_derive<const N: usize>(
 /// HKDF-SHA-512 extract (no salt) then expand into `out`, which may be up
 /// to 255 × 64 = 16320 bytes; a longer `out` is
 /// [`CryptoError::HkdfExpandFailed`]. The caller owns (and zeroizes) `out`.
+///
+/// What is wiped: the pseudorandom key that `extract` returns, and the
+/// SHA-512 states inside the HKDF and HMAC objects when they are dropped
+/// (the `zeroize` feature of `sha2`). What is not: temporaries the `hkdf`
+/// and `hmac` crates keep on the stack while they run (the padded key
+/// block, the previous output block). Safe Rust cannot reach those.
 pub(crate) fn hkdf_expand_into(ikm: &[u8], info: &[u8], out: &mut [u8]) -> Result<(), CryptoError> {
-    Hkdf::<Sha512>::new(None, ikm)
-        .expand(info, out)
+    // `Hkdf::new` is `extract` with the pseudorandom key discarded unwiped.
+    let (mut prk, hkdf) = Hkdf::<Sha512>::extract(None, ikm);
+    prk.as_mut_slice().zeroize();
+    hkdf.expand(info, out)
         .map_err(|_| CryptoError::HkdfExpandFailed)
 }
 
@@ -101,6 +109,16 @@ fn build_info(prefix: &[u8], parts: &[&[u8]]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Compile-time check that the `zeroize` feature of `sha2` is on: the
+    /// hash states inside HKDF and HMAC hold key material and must be
+    /// wiped when dropped.
+    #[test]
+    fn hash_states_are_wiped_on_drop() {
+        fn wiped_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+        wiped_on_drop::<sha2::Sha512>();
+        wiped_on_drop::<sha2::Sha384>();
+    }
 
     #[test]
     fn build_info_concatenates_prefix_and_parts() {

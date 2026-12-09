@@ -303,6 +303,13 @@ someone runs them. The CI workflow exists on another branch and waits for a
 GitHub permission only the user can grant. Status: **open, waiting on the
 user.** The commands CI should run are [below](#commands).
 
+**Since 0.7.1:** `.github/workflows/ci.yml` runs the commands below on
+every push and pull request to `main` and `master`, and
+`.github/workflows/advisories.yml` runs the advisory checks daily. The
+workflows are in the repository; whether they run depends on the host
+(Actions enabled, and the branch they are merged to), which is still the
+user's to set.
+
 ### N1 to N3: more on `shamir-vault`
 
 No licence file in the package (N1), a slightly biased shuffle of the
@@ -383,6 +390,9 @@ After the changes:
   `ml-dsa`, `ml-kem`, `ctutils` and `cmov` are those crates' own. No
   binary was inspected and no timing was measured, for them, for
   `shamir-vault`, or for zid's own GF(256) code that replaced it.
+  **Since inspected, for zid's own code only:** see [Compiled code
+  inspected for zid 0.7.1](#compiled-code-inspected-for-zid-071). Still
+  no timing measured, and nothing inspected inside `ml-dsa` or `ml-kem`.
 - The ACVP signature-generation vectors for ML-DSA. Only key generation and
   signature verification were run.
 - Ten of the eleven build scripts and all four proc macros (above).
@@ -394,19 +404,44 @@ After the changes:
 
 ## Commands
 
-Run from the repository root. The first block is what CI should run on
-every change once it exists; none of it runs automatically today (L5).
+Run from the repository root. The first block is what
+`.github/workflows/ci.yml` runs on every change (L5); keep the two in
+sync.
 
 ```sh
+set -e
 cargo fmt --all -- --check
-cargo clippy --all-targets --all-features --locked -- -D warnings
-cargo clippy --all-targets --no-default-features --features testkit --locked -- -D warnings
-RUSTFLAGS="-D warnings" cargo +stable test --all-features --locked
-RUSTFLAGS="-D warnings" cargo +stable test --no-default-features --features testkit --locked
-RUSTFLAGS="-D warnings" cargo +1.87.0 test --all-features --locked
-cargo audit
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked
+for features in --all-features --no-default-features \
+    "--no-default-features --features serde" \
+    "--no-default-features --features shamir"; do
+    cargo clippy --all-targets $features --locked -- -D warnings
+    for toolchain in stable 1.88.0; do
+        RUSTFLAGS="-D warnings" cargo +$toolchain test $features --locked
+    done
+done
+for features in "" --no-default-features \
+    "--no-default-features --features serde" \
+    "--no-default-features --features shamir"; do
+    for toolchain in stable 1.88.0; do
+        RUSTFLAGS="-D warnings" cargo +$toolchain build $features --locked
+    done
+done
+for toolchain in stable 1.88.0; do
+    # The wipe checks, with optimization on.
+    cargo +$toolchain test --release --all-features --locked --test share_allocations
+done
+cargo audit --deny warnings
 cargo deny --all-features check
 ```
+
+The test runs always have the `testkit` feature: zid's dev-dependency on
+itself asks for it, and (since 0.7.1) for nothing else. Before 0.7.1 that
+dev-dependency also switched the default features on, so
+`cargo test --no-default-features --features testkit` ran the same tests
+as `--all-features`, and no run covered the library without `serde` or
+without `shamir`. The `build` loop is the library as a dependent builds
+it, without `testkit`.
 
 The minimal-versions check needs a nightly toolchain only to resolve, and
 must not touch the committed `Cargo.lock`, so it runs in a copy:
@@ -420,10 +455,11 @@ for mode in minimal-versions direct-minimal-versions; do
         cd "$copy"
         rm Cargo.lock
         cargo +nightly generate-lockfile -Z "$mode"
-        cargo audit
+        cargo audit --deny warnings
         cargo deny --all-features check
-        RUSTFLAGS="-D warnings" cargo +stable test --all-features --locked
-        RUSTFLAGS="-D warnings" cargo +1.87.0 test --all-features --locked
+        # The dependency ledger describes the committed Cargo.lock.
+        RUSTFLAGS="-D warnings" cargo +stable test --all-features --locked -- --skip dependency_ledger
+        RUSTFLAGS="-D warnings" cargo +1.88.0 test --all-features --locked -- --skip dependency_ledger
     )
     rm -rf "$copy"
 done
@@ -433,6 +469,40 @@ If it fails after a dependency release, a new advisory or a new compiler:
 raise the floor in `Cargo.toml` (a direct floor, or a floor-only dependency
 with a comment saying which crate pulls it in and why), never add an
 advisory ignore to make it pass.
+
+Since the checks described under "Checks added after 0.8.0", `ci.yml`
+also runs these on every change. They need `cargo-fuzz` 0.13.2 and the
+nightly toolchain that `ci.yml` names, with its `miri` and `rust-src`
+components:
+
+```sh
+set -e
+nightly=nightly-2026-02-22
+cargo audit --deny warnings --file fuzz/Cargo.lock
+cargo deny --manifest-path fuzz/Cargo.toml --config fuzz/deny.toml check
+cargo fmt --manifest-path fuzz/Cargo.toml -- --check
+cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
+ZID_FUZZ_TOOLCHAIN=$nightly fuzz/run.sh 30
+git diff --exit-code -- fuzz/Cargo.lock
+# Miri on the fast unit tests: the command, with its list of name
+# filters, is the last step of the `miri` job in ci.yml.
+```
+
+And `.github/workflows/assurance.yml` runs the long forms daily:
+
+```sh
+set -e
+nightly=nightly-2026-02-22
+seed=$(date +%s)   # the workflow uses its run id
+PROPTEST_CASES=1024 PROPTEST_RNG_SEED=$seed \
+    cargo test --release --all-features --locked --test properties
+ZID_TIMING_SEED=$seed cargo test --release --all-features --locked \
+    --test timing -- --ignored --test-threads 1 --nocapture
+ZID_FUZZ_TOOLCHAIN=$nightly fuzz/run.sh 900
+# Miri on the slow unit tests: three groups of test names, in the
+# `miri` job of assurance.yml.
+cargo +$nightly miri test --all-features --locked --lib -- --exact $tests
+```
 
 ## After proposal 7
 
@@ -603,7 +673,7 @@ the-grid. All three are fixed in zid 0.5.0; see the findings table.
 | M2 | Medium | No signing context; roles share one key type | Fixed in 0.5.0: signatures (proposal 13) and DIDs (proposal 11, role id in the v3 fingerprint) |
 | M3 | Medium | `shamir_split` accepts a non-cryptographic RNG | Fixed in 0.5.0 (proposal 8, same as dependency H2): no RNG parameter, coefficients from `getrandom` |
 | M4 | Medium | Algorithm choice is not CNSA 2.0 compliance | Documented (decisions 9 and 15). Seeds: open question |
-| L1 | Low | No forward secrecy | Not zid's to fix: proposal 19, for the grid's protocol. Documented in the README |
+| L1 | Low | No forward secrecy | Not zid's to fix: proposal 19, for the grid's protocol. Documented in the README. The grid's z2z was read against it later: see "The grid's z2z transport, read against proposal 19" |
 | L2 | Low | The shared secret is unbound; wrong-key decapsulation succeeds | Fixed in 0.5.0 (proposal 14): `derive_key`; implicit rejection documented |
 | L3 | Low | Capabilities are advisory; `from_seeds` is public | Fixed in 0.5.0 (proposal 15) |
 | L4 | Low | Entropy check leaks statistics and is not a health test | Fixed in 0.5.0 (proposal 16) |
@@ -1401,6 +1471,427 @@ comparison; `#![forbid(unsafe_code)]`.
 - NIST's publication search (see KEM above).
 - REV72's reading of NIST IR 8547 Table 8 (M1).
 - Timings beyond single runs on one machine.
+
+## Compiled code inspected for zid 0.7.1
+
+zid's constant-time code is written so that no secret decides a branch
+or an address. That is a property of the source; the compiler may choose
+other instructions. This section records which compiled code was read,
+so the claim in `src/sharing/gf256.rs` and `src/sharing/hex.rs` can be
+checked and repeated.
+
+**One build was read:** `x86_64-unknown-linux-gnu`, rustc 1.90.0 (LLVM
+20.1.8), release profile, default features, the committed `Cargo.lock`.
+No other target, compiler or profile was read, and no timing was
+measured. To repeat it:
+
+```sh
+CARGO_TARGET_DIR=/tmp/zid-target-asm RUSTFLAGS="--emit asm -C debuginfo=0" \
+    cargo build --release --locked
+# zid's code: /tmp/zid-target-asm/release/deps/zid-*.s
+```
+
+For each function below, every conditional jump and conditional move
+was read and traced to the value that decides it.
+
+| Function | Conditional jumps | Decided by |
+| --- | --- | --- |
+| `gf256::mul` | none | nothing; 129 instructions of straight-line code |
+| share evaluation (the closure inside `shamir::split_with`) | 3 | the number of coefficients and the byte counter |
+| `shamir::split` (the rest) | 36 | `threshold` and `total`, allocation results, the OS generator's return code, loop and wipe counters |
+| `shamir::combine` | 13 | the number of shares, the x-coordinates (zero and duplicate checks), loop counters |
+| `ShamirShare::from_hex` | 14 | the input length, loop counters, allocation results for the error text, and once, after the last digit, whether any character was not a hex digit |
+| `ShamirShare::to_hex` | 19 | allocation results and capacities, loop counters |
+| `NeuralKey::validate_entropy` | 9 | loop counters, and at the end the verdicts themselves (which check failed) |
+
+What this shows, and what it does not:
+
+- **`gf256::mul` in 0.7.0 was not like this.** The same build of 0.7.0
+  compiled the masks taken from the second operand into conditional
+  jumps on its bits; the first operand went through branch-free vector
+  code. Every caller passes the secret as the first operand and a public
+  value (an x-coordinate or a Lagrange basis) as the second, so no
+  secret reached a branch, but only because of argument order. 0.7.1
+  wraps both masks in `core::hint::black_box`, and the function compiles
+  to no conditional jump at all. `black_box` is a hint to the optimizer,
+  not a guarantee: the argument order remains the rule, and this table
+  has to be redone when the compiler changes.
+- **Share x-coordinates are public** by design: they are the share's
+  number, stored in the clear. `combine` branches on them to refuse a
+  zero or a repeated x.
+- **The hex codec has no table and no digit-dependent jump.** Digits are
+  mapped by arithmetic on 16-bit values (vector instructions for
+  decoding in this build), and bytes are loaded by position only.
+  The single data-dependent jump comes after the whole input was
+  processed and tells only that the text was not valid hex, which the
+  returned error says anyway.
+- **`validate_entropy` branches on its verdict only.** Whether a
+  candidate root key is rejected, and by which check, is the function's
+  result. `NeuralKey::generate` discards a rejected candidate and draws
+  another.
+- **AES-256-GCM** (`aes` 0.9.1, `polyval` 0.7.3, through `aes-gcm`
+  0.11.1): the build contains two AES implementations and picks one at
+  run time with CPUID. With AES-NI, the rounds are `aesenc`
+  instructions, inlined into zid's `seal` and `open`; without it, the
+  fallback is the bitsliced ("fixsliced") code in `aes::soft`, which has
+  no S-box table by construction. GHASH uses `pclmulqdq` when the CPU
+  has it. The instructions were confirmed present; the fallback paths
+  were not read instruction by instruction.
+- **Not read:** anything inside `ml-dsa`, `ml-kem`, `module-lattice`,
+  `sha2`, `sha3`, `hkdf`, `hmac`, `subtle` or `ctutils`; any AArch64,
+  32-bit, WebAssembly or embedded build; debug builds; builds with
+  `opt-level` "s" or "z", LTO or another `codegen-units` setting.
+
+## Compiled code inspected for zid 0.8.0
+
+The same build was read again at the 0.8.0 release commit
+(`x86_64-unknown-linux-gnu`, rustc 1.90.0, LLVM 20.1.8, release profile,
+default features, the committed `Cargo.lock`), with the same command.
+Two things had changed the compiled code of these functions since 0.7.1:
+`zeroize` 1.9.2 (a wipe is now a fill followed by an empty `asm!` block)
+and `as_chunks` in place of `chunks_exact` in the hex codec and the share
+code. For the five functions whose code changed (the share evaluation,
+`split`, `combine`, `from_hex`, `to_hex`), every conditional jump was read
+and traced again; none of them has a conditional move. `gf256::mul` and
+`validate_entropy` have the same source and the same jump counts as in
+0.7.1 and were counted, not traced again.
+
+| Function | Conditional jumps | Decided by |
+| --- | --- | --- |
+| `gf256::mul` | none | nothing; 129 instructions of straight-line code, as in 0.7.1 (not traced again) |
+| share evaluation (the closure inside `shamir::split_with`) | 3 | the length of the coefficient buffer, the byte counter, the end of the coefficient blocks |
+| `shamir::split` (the rest) | 26 | `threshold` and `total`, allocation sizes and results, the state and return codes of the OS generator, the share counter, wipe lengths and counters |
+| `shamir::combine` | 13 | the number of shares, the x-coordinates (zero and duplicate checks), loop counters |
+| `ShamirShare::from_hex` | 10 | the input length, loop counters, allocation results for the error text, and once, after the last digit, whether any character was not a hex digit |
+| `ShamirShare::to_hex` | 13 | allocation sizes, results and capacities, loop counters, wipe lengths |
+| `NeuralKey::validate_entropy` | 9 | as recorded for 0.7.1: loop counters, and at the end the verdicts themselves (not traced again) |
+
+The notes under the 0.7.1 table still hold, and so do its limits: one
+target, one compiler, no timing measured, nothing read inside `ml-dsa`,
+`ml-kem`, `module-lattice`, `sha2`, `sha3`, `hkdf`, `hmac`, `subtle` or
+`ctutils`. In this build the share evaluation closure is emitted under a
+standard-library name (`NeverShortCircuit::wrap_mut_2::{{closure}}`), not
+under `shamir`; it is the one that calls `gf256::mul` and
+`drop_in_place::<ShamirShare>`.
+
+The code added in 0.8.0 (certificate checks, the envelope `info` and the
+signed envelope) handles no secret in a way that could branch on it: the
+certificate fields, fingerprints, contexts, message ids and signatures
+are public, fingerprints are compared with `subtle`, and the HPKE secrets
+go straight into HKDF and AES-256-GCM. That code was read in the source,
+not in the disassembly.
+
+## Review of zid 0.7.0, and where each finding went
+
+A second review, of zid 0.7.0 (commit `2a65ba4`), was done in December
+2026. Before anything was changed, the findings that a test can show
+were reproduced in a scratch copy by a proof-of-concept test; none was
+refuted. Three rows below did not come from the review, and say so. The fixes are in 0.7.1 (no API or encoding changed) and
+0.8.0 (breaking).
+
+| Finding | Shown by | Fixed in | Held by |
+| --- | --- | --- | --- |
+| A certificate with an older epoch, or with wider capabilities, for the same machine key passes `verify` | A proof-of-concept test | 0.8.0: certificate version 2 and `CertificateExpectations` | `certificate_is_checked_against_expectations` (`tests/properties/open_findings.rs`), `stored_machine_certificate_is_checked_against_expectations` and `stored_version_1_certificate_is_refused` (`tests/known_answers.rs`) |
+| `seal` and `open` work with an empty `info`: the envelope is bound to the ML-KEM key only | A proof-of-concept test | 0.8.0: envelope version 2, `info` built from the recipient fingerprint and a non-empty context | `an_empty_context_is_refused`, `an_envelope_opens_only_for_the_machine_key_it_was_sealed_to` (`tests/it/hpke.rs`), `version_1_envelopes_do_not_open` and `version_2_seal_known_answer` (`src/ops/hpke.rs`) |
+| `derive_key` and the HPKE exports give 16-byte keys | A proof-of-concept test | 0.8.0: `MIN_DERIVED_KEY_LEN` is 32 | `derive_key_validates_its_request` (`tests/it/encapsulation.rs`), `send_and_receive_export_agree` (`tests/it/hpke.rs`) |
+| Any 32 bytes decode as a version 2 fingerprint and are accepted as the expected identity of a share recovery | A proof-of-concept test | 0.8.0: version 2 fingerprints removed | `version_2_fingerprints_do_not_decode` (`tests/properties/encoding.rs`, `tests/it/fingerprints.rs`), `stored_version_2_fingerprints_are_refused` (`tests/known_answers.rs`) |
+| An empty-context signature of 0.4.0 verifies in any protocol through `verify_legacy` | By reading | 0.8.0: `verify_legacy` removed | `stored_legacy_identity_signature_is_refused`, `stored_legacy_machine_signature_is_refused` (`tests/known_answers.rs`) |
+| An envelope does not say who sent it | By design (added at the user's request, not a finding) | 0.8.0: `seal_signed` and `open_signed` | `tests/it/signed_envelope.rs`, `signed_envelope_known_answer` (`src/ops/hpke.rs`) |
+| `ShamirShare::from_hex` leaves 8, 16 and 32 bytes of a share in freed memory when the allocator moves on `realloc` | A proof-of-concept test | 0.7.1: zid's own hex codec | `tests/share_allocations.rs` |
+| `gf256::mul` compiles to branches on the bits of its second operand (public at every call site) | The disassembly (found while verifying) | 0.7.1: both masks through `black_box` | The table above; to be redone when the compiler changes |
+| `validate_entropy` indexes tables with key bytes and leaves them on the stack | By reading | 0.7.1 | Unit tests in `src/keys/neural.rs`, including the comparison with the 0.7.0 code on 60,000 keys |
+| SHA-2 states and the HKDF pseudorandom key are not wiped | By reading | 0.7.1: `sha2` with `zeroize`; wiped in derivation and in the HPKE key schedule | `hash_states_are_wiped_on_drop` in `src/ops/derivation.rs` |
+| A failing OS generator while signing is reported as `SigningFailed` | By reading | 0.7.1 | `rng_failure_is_randomness_unavailable` in `src/ops/signing.rs` |
+| The reduced-feature test runs were the full-feature run under another name | `cargo test --no-default-features --features testkit` ran the same 272 tests (found while fixing) | 0.7.1 | CI runs each feature set; the counts differ (303, 224, 226, 301 in 0.8.0) |
+| Nothing limits which crates enter the build | By reading `deny.toml` | 0.7.1: allowlist, ledger and the test that binds it to `Cargo.lock` | `tests/dependency_ledger.rs`, `cargo deny` |
+| The allowlist of 0.7.1 and 0.8.0 named six words that are not crates of the tree (`build`, `lock-only`, `shipped`, `shipped (serde)`, `shipped (target)`, `tests`, taken from the ledger's Role column); four are valid crate names, and a crate by one of them would have passed `cargo deny` | Found while writing the policy for the fuzz package; no such crate was ever in the tree | After 0.8.0 (commit "deny.toml: the allowlist named six ledger roles as crates") | `allowlist_in_deny_toml_is_the_ledger` in `tests/dependency_ledger.rs`, which fails on the old list |
+
+Still open after 0.8.0:
+
+- **Nothing inside `ml-dsa` or `ml-kem` was read in compiled form**, and
+  neither crate is audited. They are checked against the NIST ACVP and
+  Wycheproof vectors only.
+- **Five dependency releases are held** under the 14-day rule of
+  `docs/dependency-ledger.md`.
+- **zid keeps no state**: revocation of a single certificate, replay of a
+  signed envelope and forward secrecy are the caller's, as the README
+  says.
+- **CI has not run on a host.** The commands were run by hand from a
+  clean copy of the release commit.
+
+When 0.8.0 was released this list began with "No timing was measured,
+and no fuzzing or Miri run exists yet". All three were added afterwards;
+the next section says what each covers and what it leaves out.
+
+## Checks added after 0.8.0
+
+Added on tests and CI only; the library's code is that of 0.8.0. Each
+check has a short form that runs on every change (`ci.yml`) and a long
+form that runs daily (`assurance.yml`). None of them found a fault in
+zid's code. One fault was found on the way, in the dependency policy:
+the allowlist row in the table above.
+
+The numbers below are from one machine (x86_64, Intel Core Ultra 7 258V,
+Linux), in December 2026. The workflows have not run on a host yet.
+
+### Property tests
+
+`tests/properties/` has 44 properties. The ones that derive keys ran 12
+cases each and the ones that sign ran 8; they now run 48 and 32, and the
+byte-level ones 256 (was 128), from a fixed seed. Daily, every property
+runs 1024 cases in a release build from a seed that is new each day and
+is printed by the job. Run here with four seeds: all pass.
+
+### Timing of the Shamir code
+
+`tests/timing.rs` asks one question of four operations (split, combine,
+share hex decoding, share hex encoding): does the time depend on the
+secret bytes? It times each operation on two classes of input in random
+order, secret bytes all `0x00` or all `0xff` against random ones, and
+compares the two sets of times with Welch's t-test, over all runs and
+with the slowest 1 to 50 percent left out (the method of dudect). |t|
+above 4.5 counts as a difference, and a test fails when three attempts
+in a row show one. A control runs the same harness on a multiplication
+that stops as soon as an operand is zero, and must be flagged.
+
+Measured (rustc 1.90.0 with five seeds, rustc 1.88.0 with one; 400,000
+runs per attempt):
+
+| Operation | Largest \|t\| seen | Verdict |
+| --- | --- | --- |
+| split, combine, `from_hex`, `to_hex` | 2.47, in 60 comparisons | No difference; every comparison passed on its first attempt |
+| control (stops early on zero) | between 5,600 and 11,800, in 18 attempts | Flagged every time |
+
+The smallest difference an attempt could have shown was 0.4 to 2 ns, on
+operations that take 0.6 to 3.6 microseconds.
+
+What this does not show: it is a statistical test on one machine and one
+build, between three classes of input. A dependence that these classes do
+not trigger, one below the resolution above, or one that exists only on
+another CPU or compiler would pass. It covers zid's own code only:
+nothing in `ml-dsa`, `ml-kem`, AES-GCM or HKDF is timed. And the control
+is flagged for all-`0x00` inputs only; for all-`0xff` the early-exit
+multiplication takes as long as for random bytes, so the control says
+nothing about that class.
+
+### Fuzzing
+
+`fuzz/` is a package of its own with seven cargo-fuzz (libFuzzer)
+targets; `fuzz/README.md` lists what each asserts. They cover every
+`from_bytes` decoder (what decodes must encode back to the same bytes),
+`ShamirShare::from_hex`, `combine` and `split` against a second
+implementation of the field and of the interpolation, `open` and
+`open_signed` on any bytes, seal-then-open with a bit flip, another
+context or other associated data, and certificate verification against
+the documented order of checks.
+
+Run on `nightly-2026-02-22` with AddressSanitizer, five minutes per
+target from the seed corpus: no failure.
+
+| Target | Executions in 5 minutes |
+| --- | --- |
+| `decoders` | 981,431 |
+| `share_hex` | 89,042,917 |
+| `shamir` | 54,152 |
+| `hpke_open` | 644,904 |
+| `hpke_open_signed` | 620,356 |
+| `hpke_round_trip` | 17,907 |
+| `certificate_verify` | 26,463 |
+
+To see that the targets can fail, five of them were each given a bug in
+a scratch copy of zid: a fingerprint decoder that ignores trailing
+bytes, another reduction polynomial in GF(2^8), two certificate checks
+in the other order, an envelope not bound to its context, a hex decoder
+that accepts `G`. Each target failed on its bug within seconds.
+`hpke_open` and `hpke_open_signed` were not tried this way.
+
+What this does not show: five minutes is short, and the three slowest
+targets (`shamir`, which checks every input against a second
+implementation, and `hpke_round_trip` and `certificate_verify`, which
+sign on every input) ran tens of thousands of inputs, not millions.
+The `serde` implementations are not fuzzed (zid has no serialization
+format among its dependencies), and neither are key derivation and
+signing, whose inputs have no structure to mutate. The keys are fixed.
+
+The package has its own `Cargo.lock`, so libFuzzer and the five crates
+that build it are in no build of zid. `tests/dependency_ledger.rs` holds
+it to zid's rules: every package both lock files have is at zid's
+version, the six others are the rows of the table in `fuzz/README.md`,
+and `fuzz/deny.toml` is `deny.toml` line for line, apart from its own
+allowlist and one license exception (NCSA, for libFuzzer). Those six
+crates were checked for advisories and release dates; their source was
+not read. One of them, `shlex`, has a past advisory (RUSTSEC-2024-0006),
+fixed before the locked version. `cc` is held one release back under the
+14-day rule.
+
+HPKE interoperability needed nothing new: the Wycheproof vectors for
+ML-KEM-1024, HKDF-SHA384 and AES-256-GCM, in the tests since 0.7.1,
+cover it. No second HPKE library was added to compare against; the ones
+available bring elliptic curves with them.
+
+### Miri
+
+zid has no `unsafe` code, but `zeroize`, `hybrid-array` and the hash and
+cipher crates under it do. Miri interprets the tests and stops at
+undefined behaviour in any of that code. It is about ten thousand times
+slower than a native run, so the 118 unit tests are divided:
+
+| Where | Tests | What they exercise | Time here |
+| --- | --- | --- | --- |
+| Every change | 65 | Byte decoders, transcript and wire readers, share encoding, GF(2^8) and Shamir arithmetic, HKDF, the HPKE key schedule | Under a minute |
+| Daily, three jobs | 13 | Key generation, signing and verifying, certificate and machine key decoding, sealing and opening (plain and signed), every product of GF(2^8), and Shamir with 255 shares | 48 to 921 s each, 75 minutes together |
+| Not run under Miri | 40 | The 11 tests that read the ACVP and Wycheproof files, and 29 others, 27 of which derive keys | |
+
+All 78 pass on `nightly-2026-02-22`.
+
+What this does not show: under Miri the hash and cipher crates select
+their portable code, so the AES-NI, SHA and AVX2 backends of a normal
+x86_64 build are not what was interpreted, and `zeroize` leaves out its
+`asm!` barrier. The integration tests and the property tests were not
+run under Miri.
+
+The message of the commit that added the Miri jobs calls the daily
+Shamir test exhaustive. It is not: it splits into 255 shares with
+threshold 2 and recovers from each of the 254 neighbouring pairs and
+from all 255. The GF(2^8) test does cover every product.
+
+### Checked from a clean copy
+
+The commands of `ci.yml`, and the daily ones of `assurance.yml` in the
+forms given below, were run by hand from a `git archive` of the last
+commit of these checks ("Record the checks added after 0.8.0"), with
+rustc 1.90.0 as stable, 1.88.0 as the MSRV, and clippy 1.100.1 as well:
+
+- `cargo fmt`, rustdoc and clippy with warnings denied, for the four
+  feature sets and for the fuzz package.
+- The tests on 1.90.0 and 1.88.0: 309 with all features, 227 with none,
+  229 with `serde`, 307 with `shamir`; the four builds without
+  `testkit`; the wipe checks in a release build.
+- `cargo audit` and `cargo deny` for both lock files.
+- Both minimal-versions resolutions: audit, deny and 307 tests each on
+  both compilers.
+- The fuzz targets for 20 seconds each (lock file unchanged, no
+  failure), the timing test (largest |t| 2.31; control flagged), the
+  properties with 1024 cases from a new seed, and the 65 fast unit
+  tests under Miri.
+
+All passed. The three daily Miri groups were not run again from the
+copy; their 13 tests were run one at a time before, and one group as
+the workflow runs it.
+
+## The grid's z2z transport, read against proposal 19
+
+Proposal 19 (`docs/upstream-proposals.md`) leaves forward secrecy to the
+protocol that uses zid and gives five requirements for it. When it was
+written, that protocol's code had not been read. It was read for this
+record in the-grid at commit `a4d09be4` (7 December 2026). Nothing in
+the-grid was changed, built or run.
+
+Read: the specification `docs/spec/v0.3.0/z2z.md`; in `crates/z2z`,
+`Cargo.toml`, `src/crypto.rs`, `src/handshake/mod.rs` and `parts.rs`,
+`src/identity.rs`, `src/record/mod.rs`, `src/conn.rs`,
+`src/channel/mod.rs`, `envelope.rs` and `recv.rs`, `src/peers/record.rs`,
+the first 120 lines of `src/relay/mod.rs` and `tests/zid_compat.rs`; and
+`crates/grid-net/src/identity.rs`. Not read: the rest of the relay,
+`src/node/`, `src/tcp/`, `src/reqres.rs`, `src/limits.rs`, `src/addr.rs`,
+the rest of `src/peers/`, and the crate's tests.
+
+**What z2z does.** A connection opens with four messages. The initiator
+sends a new ML-KEM-1024 encapsulation key and the responder encapsulates
+to it. Both derive handshake keys with HKDF-SHA-512 from the shared
+secret, salted with a SHA3-256 hash of the messages so far. Each side
+then sends, encrypted under its handshake key, its ML-DSA-87 verifying
+key and a signature over a label and the transcript hash; the initiator
+refuses a responder whose key does not hash to the node id it dialed.
+The data keys come from the same shared secret and the hash of all four
+messages. Records are ChaCha20-Poly1305 under a counter nonce. After
+2^20 records or 1 GiB, a direction's key is replaced by
+`HKDF-SHA-512(old key, "z2z:v1:rekey")`.
+
+| Requirement of proposal 19 | Verdict | What the code does |
+| --- | --- | --- |
+| 1. Session keys from ephemeral ML-KEM-1024 keys, generated from the OS generator, never derived from the root secret, deleted after use | **Met** | The initiator's 64-byte key seed and the responder's 32 bytes of encapsulation randomness come from `getrandom` (`handshake/mod.rs`, `InitiatorRandom`, `ResponderRandom`). The seed, the shared secret and the handshake keys are in zeroizing storage, and `ml-kem` wipes the decapsulation key on drop. No long-term KEM key takes part, so neither a node's signing key nor a zid root secret opens a recorded connection |
+| 2. The exchange is authenticated by zid machine keys: ML-DSA-87 with a signing context, by keys certified under the identity | **Partly** | Both sides sign the transcript with ML-DSA-87 and the dialer pins the node id. But the key is a node key of its own, made from a 32-byte seed (`grid-net`, `NodeKey`), not a zid machine key; no `MachineCertificate` is checked, so nothing ties a node to an identity; and the signatures use the empty FIPS 204 context, with the purpose as a prefix of the message (`z2z:v1:auth:r`, `z2z:v1:auth:i`, `z2z:v1:channel-msg`, `z2z/v1/peer-record`). z2z does not depend on zid; zid is a dev-dependency for one test |
+| 3. A ratchet: a key compromised today opens neither earlier messages nor, after the next exchange, later ones | **Half** | The rekey step is one-way, so a direction key taken today does not give the keys before the last rekey. It is not a new key exchange: every later key of the connection follows from the one taken, until the connection is closed and a new handshake runs. Rekeying is by count only (records or bytes), not by time: a connection that carries nothing but its keepalives, one every 20 s, reaches 2^20 records after about 240 days |
+| 4. The protocol says what a compromise reveals | **Not met** | The specification does not mention forward secrecy or what a stolen node key, session key or root secret gives; a search for "forward secrecy", "compromise" and "ratchet" finds nothing |
+| 5. Inside the profile: ML-KEM-1024, ML-DSA-87, SHA-384 or SHA-512, AES-256 | **Not met** | ML-KEM-1024, ML-DSA-87 and HKDF-SHA-512 are in it. ChaCha20-Poly1305 protects every record and handshake message, and SHA3-256 is the transcript hash, the node id, the channel id and the message id. Neither is known to be weak; this is about the profile, as in proposal 20 |
+
+What follows for zid and for the-grid's upgrade to zid 0.8.0:
+
+- **A z2z node id is no longer a zid fingerprint.** It is
+  `SHA3-256("zid:fingerprint:v2" ‖ 0x01 ‖ key)`, the 32-byte version 2
+  fingerprint that zid 0.8.0 removed (finding M1 of Part 2).
+  `crates/z2z/tests/zid_compat.rs` checks that equality with
+  `fingerprint_v2`, and checks a z2z signature with `verify_legacy`;
+  zid 0.8.0 has neither, so that test stops compiling on upgrade.
+- **A zid 0.8.0 key cannot sign for z2z as it stands.** z2z's `Signer`
+  returns an empty-context signature, and zid 0.8.0 neither makes nor
+  accepts one. To meet requirement 2, z2z's signatures have to move to
+  zid signing contexts, which changes the handshake and every signed
+  message on the wire.
+- **z2z pins older releases than zid does**: `ml-kem` `=0.3.4` (zid:
+  0.3.7, which has the timing fixes for Cortex-M3 and RV32I recorded in
+  the ledger), `sha2` 0.10, `sha3` 0.10, `hkdf` 0.12, and the `hex`
+  crate. Its manifest says "same versions and features as standalone
+  ZID", which was true of zid 0.5.0.
+- No elliptic-curve or other classical public-key crate is among z2z's
+  dependencies (read from its `Cargo.toml`). The grid's lock file (678
+  entries, 617 package names) has none of the 52 names that zid's
+  `deny.toml` bans, and no name that matches a search for curve, pairing
+  and TLS libraries. That is a search by name, not a reading of the
+  grid's dependencies.
+
+Smaller observations, none of them a break:
+
+- Handshake and record encryption pass no associated data. The record
+  header is inside the plaintext and the handshake keys are bound to the
+  transcript through the HKDF salt, so nothing is left unauthenticated;
+  it is noted because it leaves no room for a mistake later.
+- Each handshake key encrypts one message with nonce 0. Correct as long
+  as that stays true.
+- Channel messages are replay-checked by a cache of message ids and a
+  freshness window on the sender's timestamp, both local to a node and
+  bounded in size.
+
+**Verdict.** z2z gives forward secrecy against a later theft of
+long-term keys, which is the part of proposal 19 that zid cannot give.
+It does not yet authenticate with zid machine keys, has no recovery
+inside a connection after a session key is taken, states no compromise
+model, and uses a cipher and a hash from outside the profile. These are
+findings for the-grid; proposal 19 now records them.
+
+## Left to the owner of the repository
+
+Not done here, because each needs an account, a key, a setting on the
+host or a decision to spend:
+
+- **The releases are on `main`.** The hardening work was done on four
+  local branches, each starting from the one before:
+  `harden/phase-2-0.7.1` (ends in the 0.7.1 release commit),
+  `harden/phase-3-0.8.0` (ends in the 0.8.0 release commit),
+  `harden/phase-4-assurance` and `harden/phase-5-record`. They landed on
+  `main` together, through the merge queue, as zid 0.9.0, which also
+  removed the reader of 0.4.0 shares and the `SERVICE_ACCESS` alias.
+  `origin/master`, the default branch, is behind `origin/main` and is its
+  ancestor: fast-forward it to `main`, or make `main` the default and
+  delete `master`.
+- **No release has a tag**, signed or not; the repository has no tags
+  at all and no signing key is configured. Tag the 0.9.0 merge on `main`
+  (and, if wanted, the 0.7.1 and 0.8.0 release commits in its history)
+  with a signed tag once a key is.
+- **Branch protection**, required reviews and required signed commits
+  are settings on the host.
+- **No workflow run is recorded.** Their commands were run by hand; the
+  first run on a hosted runner will show what differs there (the timing
+  test on a shared machine above all).
+- **The compiled-code record was not redone for 0.9.0.** Its only code
+  change removes the 0.4.0 share decoder (and adds a `testkit`
+  constructor); "Compiled code inspected for zid 0.8.0" still describes
+  the other functions it covers. Read the release build of
+  `src/sharing/shamir.rs` again before relying on that record for 0.9.0.
+- **The two requests to RustCrypto** under finding L7 are written and
+  not filed.
+- **An outside audit.** `docs/audit-scope.md` says what to ask for.
 
 ## Sources
 

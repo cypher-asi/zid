@@ -15,13 +15,13 @@ const THIS_FILE: &str = include_str!("readme.rs");
 
 /// How many `rust` code blocks the README holds. Guards against a fence
 /// parser that silently finds nothing.
-const README_RUST_BLOCKS: usize = 4;
+const README_RUST_BLOCKS: usize = 5;
 
 #[test]
 fn readme_identity_keys_and_fingerprints() -> Result<(), zid::CryptoError> {
     use zid::{
-        derive_identity_signing_key, Fingerprint, FingerprintVersion, IdentityId, NeuralKey,
-        SigningContext,
+        derive_identity_signing_key, Fingerprint, IdentityId, NeuralKey, SigningContext,
+        FINGERPRINT_VERSION,
     };
 
     let nk = NeuralKey::generate()?;
@@ -33,27 +33,21 @@ fn readme_identity_keys_and_fingerprints() -> Result<(), zid::CryptoError> {
     let sig = sk.sign(&ctx, b"hello")?;
     vk.verify(&ctx, b"hello", &sig)?;
 
+    // Store the fingerprint's 49 bytes; compare a loaded one with the key's.
     let fingerprint = vk.fingerprint();
-    assert_eq!(fingerprint.version(), FingerprintVersion::V3);
-    assert_eq!(
-        Fingerprint::from_bytes(fingerprint.as_bytes())?,
-        sk.fingerprint()
-    );
-
-    // Read stored v2 bytes for migration only (0.6.0 is the last release with this).
-    let stored = vk.fingerprint_v2();
-    let old = Fingerprint::from_bytes(stored.as_bytes())?;
-    assert_eq!(old.version(), FingerprintVersion::V2);
-    assert!(old == vk.fingerprint_v2());
+    assert_eq!(fingerprint.as_bytes().len(), Fingerprint::LEN);
+    assert_eq!(fingerprint.as_bytes()[0], FINGERPRINT_VERSION);
+    let stored = Fingerprint::from_bytes(fingerprint.as_bytes())?;
+    assert!(stored == sk.fingerprint());
     Ok(())
 }
 
 #[test]
 fn readme_machine_keys_certificates_and_encapsulation() -> Result<(), zid::CryptoError> {
     use zid::{
-        derive_identity_signing_key, derive_machine_keypair, EncapBundle, IdentityId,
-        MachineCertificate, MachineId, MachineKeyCapabilities, MachinePublicKey, NeuralKey,
-        SigningContext,
+        derive_identity_signing_key, derive_machine_keypair, CertificateClaims,
+        CertificateExpectations, EncapBundle, IdentityId, MachineCertificate, MachineId,
+        MachineKeyCapabilities, MachinePublicKey, NeuralKey, SigningContext,
     };
 
     let nk = NeuralKey::generate()?;
@@ -68,23 +62,41 @@ fn readme_machine_keys_certificates_and_encapsulation() -> Result<(), zid::Crypt
         MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT,
     )?;
 
-    // The identity certifies the machine key, its epoch and its capabilities.
+    // The identity certifies the machine key: which machine it is, its epoch
+    // and capabilities, a serial number and the time it is valid for (seconds
+    // since the Unix epoch; here from a fixed clock).
+    let now = 1_800_000_000;
     let cert = MachineCertificate::issue(
         &identity,
-        identity_id,
         &machine.public_key(),
-        machine_id,
-        machine.epoch(),
-        machine.capabilities(),
+        &CertificateClaims {
+            identity_id,
+            machine_id,
+            epoch: machine.epoch(),
+            capabilities: machine.capabilities(),
+            serial: 1,
+            not_before: now,
+            not_after: now + 90 * 86_400,
+        },
     )?;
 
-    // Publish the public key and the certificate. Check the certificate with
-    // the identity key you trust before using the machine key.
+    // Publish the public key and the certificate. Before using the machine
+    // key, check the certificate against what you expect of it: the identity
+    // key you trust, the machine you mean, the lowest epoch and serial you
+    // still accept, the time, and the capabilities you are about to rely on.
     let public = MachinePublicKey::from_bytes(&machine.public_key().to_bytes())?;
     let cert = MachineCertificate::from_bytes(&cert.to_bytes())?;
-    cert.verify(&identity.verifying_key(), &public)?;
-    let caps = cert.capabilities();
-    assert!(caps.contains(MachineKeyCapabilities::ENCRYPT));
+    let verified = cert.verify(&CertificateExpectations {
+        identity_key: &identity.verifying_key(),
+        machine_key: &public,
+        identity_id,
+        machine_id,
+        min_epoch: 0,
+        min_serial: 1,
+        now: now + 3_600,
+        required_capabilities: MachineKeyCapabilities::ENCRYPT,
+    })?;
+    assert_eq!(verified.serial(), 1);
 
     // Anyone can encapsulate to the public key. Get keys from the secret with
     // derive_key, bound to a purpose, the recipient and the bundle.
@@ -105,7 +117,6 @@ fn readme_machine_keys_certificates_and_encapsulation() -> Result<(), zid::Crypt
     Ok(())
 }
 
-#[cfg(feature = "shamir")]
 #[test]
 fn readme_encrypting_to_a_machine_key() -> Result<(), zid::CryptoError> {
     use zid::{
@@ -124,21 +135,55 @@ fn readme_encrypting_to_a_machine_key() -> Result<(), zid::CryptoError> {
     // Check the machine's certificate before sealing to its public key.
     let public = machine.public_key();
 
-    // Bind the envelope to the protocol and purpose with HPKE `info`.
-    let info = Transcript::from_fields(&[b"example-protocol/v1", b"backup-delivery"])?;
-    let envelope = public.seal(info.as_bytes(), b"request-42", b"secret payload")?;
+    // Name the protocol and the purpose in the context (it must not be empty).
+    // zid binds the envelope to it and to the recipient's fingerprint.
+    let context = Transcript::from_fields(&[b"example-protocol/v1", b"backup-delivery"])?;
+    let envelope = public.seal(context.as_bytes(), b"request-42", b"secret payload")?;
 
     let received = SealedEnvelope::from_bytes(&envelope.to_bytes())?;
-    let plaintext = machine.open(info.as_bytes(), b"request-42", &received)?;
+    let plaintext = machine.open(context.as_bytes(), b"request-42", &received)?;
     assert_eq!(plaintext.as_slice(), b"secret payload");
 
     // A shared secret without a payload: send the bundle, keep the key.
-    let (bundle, sender_key) = public.send_export::<32>(info.as_bytes(), b"session")?;
-    let receiver_key = machine.receive_export::<32>(&bundle, info.as_bytes(), b"session")?;
+    let (bundle, sender_key) = public.send_export::<32>(context.as_bytes(), b"session")?;
+    let receiver_key = machine.receive_export::<32>(&bundle, context.as_bytes(), b"session")?;
     assert_eq!(*sender_key, *receiver_key);
     Ok(())
 }
 
+#[test]
+fn readme_signed_envelope() -> Result<(), zid::CryptoError> {
+    use zid::{
+        derive_machine_keypair, IdentityId, MachineId, MachineKeyCapabilities, NeuralKey,
+        SignedEnvelope,
+    };
+
+    let nk = NeuralKey::generate()?;
+    let identity_id = IdentityId::new([1; 16]);
+    let caps = MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT;
+    let laptop = derive_machine_keypair(&nk, identity_id, MachineId::new([2; 16]), 0, caps)?;
+    let phone = derive_machine_keypair(&nk, identity_id, MachineId::new([3; 16]), 0, caps)?;
+
+    // The laptop encrypts to the phone and signs the envelope (it needs SIGN).
+    // Check the phone's certificate first.
+    let context = b"example-protocol/v1:sync";
+    let sealed = laptop.seal_signed(&phone.public_key(), context, b"header", b"secret payload")?;
+
+    // The phone names the sender it expects (after checking the laptop's
+    // certificate, which must grant SIGN). The signature is checked first.
+    let received = SignedEnvelope::from_bytes(&sealed.to_bytes())?;
+    let opened = phone.open_signed(&laptop.public_key(), context, b"header", &received)?;
+    assert_eq!(opened.plaintext.as_slice(), b"secret payload");
+
+    // zid does not refuse replays. Remember the sender's fingerprint with the
+    // message id, and refuse a pair you have already accepted.
+    let seen = (laptop.public_key().fingerprint(), opened.message_id);
+    let again = phone.open_signed(&laptop.public_key(), context, b"header", &received)?;
+    assert_eq!((laptop.public_key().fingerprint(), again.message_id), seen);
+    Ok(())
+}
+
+#[cfg(feature = "shamir")]
 #[test]
 fn readme_shamir_shares() -> Result<(), zid::CryptoError> {
     use zid::{

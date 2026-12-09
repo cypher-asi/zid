@@ -4,6 +4,7 @@
 //! layout does not say which signing context was used: the verifier names
 //! the context it expects (see [`SigningContext`](crate::SigningContext)).
 
+use getrandom::rand_core::{TryCryptoRng, TryRng};
 use ml_dsa::MlDsa87;
 
 use crate::error::CryptoError;
@@ -165,16 +166,72 @@ pub(crate) fn sign_ml_dsa87(
 /// by `ml-dsa` too) and the RNG is the OS generator, so `rnd` is fresh for
 /// every signature. Pure ML-DSA, not HashML-DSA: the message is not
 /// pre-hashed. See review finding code L7 and proposal 17.
+///
+/// A failing OS generator is [`CryptoError::RandomnessUnavailable`], as it
+/// is everywhere else in zid; any other refusal (a context over 255 bytes)
+/// is [`CryptoError::SigningFailed`].
 fn hedged_sign(
     key: &ml_dsa::SigningKey<MlDsa87>,
     ctx: &[u8],
     msg: &[u8],
 ) -> Result<ml_dsa::Signature<MlDsa87>, CryptoError> {
-    let mut rng = getrandom::SysRng;
-    key.expanded_key()
-        .sign_randomized(msg, ctx, &mut rng)
-        .map_err(|_| CryptoError::SigningFailed)
+    hedged_sign_with(key, ctx, msg, getrandom::SysRng)
 }
+
+/// [`hedged_sign`] with the generator as a parameter, so a test can make
+/// it fail. `ml-dsa` reports a failing generator, a long context and an
+/// exhausted rejection loop as one opaque error; the generator is wrapped
+/// to tell the first from the rest.
+fn hedged_sign_with<R: TryCryptoRng>(
+    key: &ml_dsa::SigningKey<MlDsa87>,
+    ctx: &[u8],
+    msg: &[u8],
+    rng: R,
+) -> Result<ml_dsa::Signature<MlDsa87>, CryptoError> {
+    let mut rng = NotingFailure { rng, failure: None };
+    let signed = key.expanded_key().sign_randomized(msg, ctx, &mut rng);
+    match (signed, rng.failure) {
+        (Ok(sig), None) => Ok(sig),
+        (_, Some(detail)) => Err(CryptoError::RandomnessUnavailable(detail)),
+        (Err(_), None) => Err(CryptoError::SigningFailed),
+    }
+}
+
+/// A generator that remembers its first failure.
+struct NotingFailure<R> {
+    rng: R,
+    failure: Option<String>,
+}
+
+impl<R: TryRng> NotingFailure<R> {
+    fn note<T>(&mut self, result: Result<T, R::Error>) -> Result<T, R::Error> {
+        if let Err(error) = &result {
+            self.failure.get_or_insert_with(|| error.to_string());
+        }
+        result
+    }
+}
+
+impl<R: TryRng> TryRng for NotingFailure<R> {
+    type Error = R::Error;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        let result = self.rng.try_next_u32();
+        self.note(result)
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        let result = self.rng.try_next_u64();
+        self.note(result)
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        let result = self.rng.try_fill_bytes(dst);
+        self.note(result)
+    }
+}
+
+impl<R: TryCryptoRng> TryCryptoRng for NotingFailure<R> {}
 
 /// Verify an ML-DSA-87 signature under the FIPS 204 context `ctx`.
 pub(crate) fn verify_ml_dsa87(
@@ -272,6 +329,43 @@ mod tests {
         let empty = hedged_sign(&key, &[], b"msg").unwrap();
         assert!(vk.verify_with_context(b"msg", &[], &empty));
         assert!(!vk.verify_with_context(b"msg", ctx, &empty));
+    }
+
+    /// A generator that always fails, standing in for a broken OS RNG.
+    struct Failing;
+
+    impl TryRng for Failing {
+        type Error = getrandom::Error;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Err(getrandom::Error::UNSUPPORTED)
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Err(getrandom::Error::UNSUPPORTED)
+        }
+
+        fn try_fill_bytes(&mut self, _: &mut [u8]) -> Result<(), Self::Error> {
+            Err(getrandom::Error::UNSUPPORTED)
+        }
+    }
+
+    impl TryCryptoRng for Failing {}
+
+    /// A failing generator must stop signing (never a silent fall back to
+    /// deterministic signing) and be reported as what it is.
+    #[test]
+    fn rng_failure_is_randomness_unavailable() {
+        let key = crate::keys::identity::ml_dsa87_from_seed(&[9u8; 32]);
+        let result = hedged_sign_with(&key, b"zid:v3:identity:test", b"msg", Failing);
+        match result {
+            Err(CryptoError::RandomnessUnavailable(detail)) => {
+                assert_eq!(detail, getrandom::Error::UNSUPPORTED.to_string());
+            }
+            other => panic!("expected RandomnessUnavailable, got {other:?}"),
+        }
+        // With a working generator the same call signs.
+        assert!(hedged_sign_with(&key, b"zid:v3:identity:test", b"msg", getrandom::SysRng).is_ok());
     }
 
     #[test]

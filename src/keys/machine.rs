@@ -11,8 +11,8 @@
 //! policy that changes over a key's life; they are authenticated by a
 //! [`MachineCertificate`](crate::MachineCertificate) signed by the identity
 //! key, never by the key encoding (review finding code H1). The version 1
-//! encoding of zid 0.4.0, which carried them unauthenticated, is read by
-//! [`MachinePublicKeyV1`](crate::MachinePublicKeyV1).
+//! encoding of zid 0.4.0, which carried them unauthenticated, is refused;
+//! the reader for it was removed in 0.8.0.
 //!
 //! Capabilities are enforced on the holder's side: [`MachineKeyPair::sign`]
 //! needs [`SIGN`](MachineKeyCapabilities::SIGN) and
@@ -174,15 +174,7 @@ impl MachinePublicKey {
         verify_ml_dsa87(&self.ml_dsa, ctx.bytes_for(SigningRole::Machine)?, msg, sig)
     }
 
-    /// Verify a signature made by zid 0.4.0, with an empty context.
-    ///
-    /// **Migration only.** An empty-context signature is bound to no role
-    /// or purpose; never accept one for new data.
-    pub fn verify_legacy(&self, msg: &[u8], sig: &Signature) -> Result<(), CryptoError> {
-        verify_ml_dsa87(&self.ml_dsa, &[], msg, sig)
-    }
-
-    /// v3 fingerprint of the machine, in the machine role: it covers both
+    /// Fingerprint of the machine, in the machine role: it covers both
     /// public keys with their algorithm ids.
     pub fn fingerprint(&self) -> Fingerprint {
         Fingerprint::machine(
@@ -191,16 +183,6 @@ impl MachinePublicKey {
             KemAlgorithm::MlKem1024,
             &self.ml_kem_bytes(),
         )
-    }
-
-    /// v2 fingerprint, as zid 0.4.0 computed a machine's: the fingerprint
-    /// of the ML-DSA-87 key alone, with no role.
-    ///
-    /// **Migration only; 0.6.0 is the last release that has it.** It does not cover the ML-KEM
-    /// key (review finding code H1): use it only to recognise a machine
-    /// fingerprint stored before 0.5.0, never to authenticate the machine.
-    pub fn fingerprint_v2(&self) -> Fingerprint {
-        Fingerprint::v2(SignatureAlgorithm::MlDsa87, &self.ml_dsa_bytes())
     }
 
     /// ML-DSA-87 verifying key bytes (2592).
@@ -247,8 +229,7 @@ impl MachinePublicKey {
     /// canonical keys and no trailing bytes.
     ///
     /// Version 1 (zid 0.4.0) is refused with
-    /// [`CryptoError::UnknownAlgorithm`]; read it with
-    /// [`MachinePublicKeyV1`](crate::MachinePublicKeyV1).
+    /// [`CryptoError::UnknownAlgorithm`].
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
         let version = *bytes.first().ok_or(CryptoError::InvalidLength {
             what: "machine public key",
@@ -345,8 +326,6 @@ mod tests {
         )
         .unwrap();
         assert_ne!(identity_view.fingerprint(), pk.fingerprint());
-        // In v2 they were the same, which is what v3 fixes.
-        assert_eq!(identity_view.fingerprint_v2(), pk.fingerprint_v2());
     }
 
     #[test]
@@ -384,7 +363,6 @@ mod tests {
         let pk = kp.public_key();
         let sig = kp.sign(&ctx, b"msg").unwrap();
         assert!(pk.verify(&ctx, b"msg", &sig).is_ok());
-        assert!(pk.verify_legacy(b"msg", &sig).is_err());
 
         let identity_ctx = SigningContext::identity("test").unwrap();
         assert!(matches!(

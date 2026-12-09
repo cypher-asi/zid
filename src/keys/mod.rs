@@ -4,6 +4,5 @@
 pub mod capabilities;
 pub mod certificate;
 pub mod identity;
-pub mod legacy;
 pub mod machine;
 pub mod neural;

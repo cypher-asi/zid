@@ -28,6 +28,16 @@ pub struct IdentitySigningKey {
 
 impl IdentitySigningKey {
     /// Deterministically build the key from a 32-byte ML-DSA seed.
+    ///
+    /// **The caller owns the seed.** The key is exactly as strong as the
+    /// seed is unpredictable: zid does not check it (the entropy check of
+    /// [`NeuralKey`](crate::NeuralKey) does not run here), does not mix
+    /// anything into it, and does not wipe the caller's copy. Use 32 bytes
+    /// from a cryptographic RNG or from a key derivation with a 256-bit
+    /// secret behind it, keep them in a type that is wiped on drop, and
+    /// never use the same seed for anything else. Prefer
+    /// [`derive_identity_signing_key`](crate::derive_identity_signing_key)
+    /// when the key belongs to a `NeuralKey`.
     pub fn from_seed(seed: &[u8; 32]) -> Self {
         Self {
             signing: ml_dsa87_from_seed(seed),
@@ -48,15 +58,9 @@ impl IdentitySigningKey {
         IdentityVerifyingKey { key: vk.clone() }
     }
 
-    /// v3 fingerprint of the verifying key.
+    /// Fingerprint of the verifying key.
     pub fn fingerprint(&self) -> Fingerprint {
         self.verifying_key().fingerprint()
-    }
-
-    /// v2 fingerprint (zid 0.4.0) of the verifying key. **Migration only**;
-    /// see [`IdentityVerifyingKey::fingerprint_v2`].
-    pub fn fingerprint_v2(&self) -> Fingerprint {
-        self.verifying_key().fingerprint_v2()
     }
 }
 
@@ -92,27 +96,9 @@ impl IdentityVerifyingKey {
         verify_ml_dsa87(&self.key, ctx.bytes_for(SigningRole::Identity)?, msg, sig)
     }
 
-    /// Verify a signature made by zid 0.4.0, with an empty context.
-    ///
-    /// **Migration only.** An empty-context signature is bound to no role
-    /// or purpose, so it verifies in any protocol that uses this key. Use it
-    /// to read signatures stored before 0.5.0, never for new ones: zid no
-    /// longer makes them.
-    pub fn verify_legacy(&self, msg: &[u8], sig: &Signature) -> Result<(), CryptoError> {
-        verify_ml_dsa87(&self.key, &[], msg, sig)
-    }
-
-    /// v3 fingerprint of this key, in the identity role.
+    /// Fingerprint of this key, in the identity role.
     pub fn fingerprint(&self) -> Fingerprint {
         Fingerprint::identity(SignatureAlgorithm::MlDsa87, &encode_ml_dsa87_vk(&self.key))
-    }
-
-    /// v2 fingerprint of this key, as zid 0.4.0 computed it
-    /// (`SHA3-256("zid:fingerprint:v2" ‖ alg_id ‖ vk)`, no role).
-    ///
-    /// **Migration only; 0.6.0 is the last release that has it.** Compare with a trusted v2 fingerprint.
-    pub fn fingerprint_v2(&self) -> Fingerprint {
-        Fingerprint::v2(SignatureAlgorithm::MlDsa87, &encode_ml_dsa87_vk(&self.key))
     }
 
     /// The raw ML-DSA-87 verifying key bytes (2592, no tag).
@@ -161,13 +147,10 @@ mod tests {
         let sig = sk.sign(&ctx, b"msg").unwrap();
         assert!(vk.verify(&ctx, b"msg", &sig).is_ok());
         assert!(vk.verify(&ctx, b"other", &sig).is_err());
-        assert!(vk.verify_legacy(b"msg", &sig).is_err());
         let bytes = vk.to_bytes();
         assert_eq!(bytes.len(), IdentityVerifyingKey::ENCODED_LEN);
         assert_eq!(IdentityVerifyingKey::from_bytes(&bytes).unwrap(), vk);
         assert_eq!(sk.fingerprint(), vk.fingerprint());
-        assert_eq!(sk.fingerprint_v2(), vk.fingerprint_v2());
-        assert_ne!(vk.fingerprint(), vk.fingerprint_v2());
     }
 
     #[test]

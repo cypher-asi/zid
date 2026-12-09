@@ -11,10 +11,11 @@ use proptest::test_runner::TestCaseError;
 use zid::{
     derive_identity_signing_key, derive_machine_keypair, derive_machine_keypair_from_shares,
     identity_from_shares, issue_machine_certificate_with_shares, shamir_combine, shamir_split,
-    sign_with_shares, verify_shares, IdentityId, MachineId, NeuralKey, ShamirShare, SigningContext,
+    sign_with_shares, verify_shares, CertificateClaims, CertificateExpectations, IdentityId,
+    MachineId, NeuralKey, ShamirShare, SigningContext,
 };
 
-use crate::{capabilities, config, epoch, fail, id_bytes, message, root_key, Tier};
+use crate::{capabilities, config, epoch, fail, id_bytes, message, root_key, validity, Tier};
 
 /// A split: the threshold, the total and an order to visit the shares in.
 #[derive(Clone, Debug)]
@@ -181,11 +182,9 @@ proptest! {
         let machine = MachineId::new(machine);
 
         let expected = derive_identity_signing_key(&nk, identity).map_err(fail)?.verifying_key();
-        for fingerprint in [expected.fingerprint(), expected.fingerprint_v2()] {
-            let info = verify_shares(&shares, identity, &fingerprint).map_err(fail)?;
-            prop_assert_eq!(&info.verifying_key, &expected);
-            prop_assert_eq!(info.fingerprint, expected.fingerprint());
-        }
+        let info = verify_shares(&shares, identity, &expected.fingerprint()).map_err(fail)?;
+        prop_assert_eq!(&info.verifying_key, &expected);
+        prop_assert_eq!(info.fingerprint, expected.fingerprint());
         let unchecked = identity_from_shares(&shares, identity).map_err(fail)?;
         prop_assert_eq!(&unchecked.verifying_key, &expected);
 
@@ -237,6 +236,8 @@ proptest! {
         (identity, machine) in (id_bytes(), id_bytes()),
         epoch in epoch(),
         caps in capabilities(),
+        serial in any::<u64>(),
+        validity in validity(),
     ) {
         let shares = layout.pick(&split(&root, &layout, &seed)?, layout.threshold);
         let nk = NeuralKey::from_bytes(&root);
@@ -246,18 +247,29 @@ proptest! {
         let pk = derive_machine_keypair(&nk, identity, machine, epoch, caps)
             .map_err(fail)?
             .public_key();
-        let cert = issue_machine_certificate_with_shares(
-            &shares,
-            identity,
-            &vk.fingerprint(),
-            &pk,
-            machine,
+        let claims = CertificateClaims {
+            identity_id: identity,
+            machine_id: machine,
             epoch,
-            caps,
-        )
-        .map_err(fail)?;
-        prop_assert!(cert.verify(&vk, &pk).is_ok());
-        prop_assert_eq!(cert.epoch(), epoch);
-        prop_assert_eq!(cert.capabilities(), caps);
+            capabilities: caps,
+            serial,
+            not_before: validity.0,
+            not_after: validity.1,
+        };
+        let cert = issue_machine_certificate_with_shares(&shares, &vk.fingerprint(), &pk, &claims)
+            .map_err(fail)?;
+        let verified = cert
+            .verify(&CertificateExpectations {
+                identity_key: &vk,
+                machine_key: &pk,
+                identity_id: identity,
+                machine_id: machine,
+                min_epoch: epoch,
+                min_serial: serial,
+                now: validity.0,
+                required_capabilities: caps,
+            })
+            .map_err(fail)?;
+        prop_assert_eq!(verified.claims(), &claims);
     }
 }

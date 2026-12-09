@@ -1,8 +1,8 @@
 use zid::{
     derive_machine_keypair_from_shares, generate_identity, identity_from_shares,
     issue_machine_certificate_with_shares, shamir_combine, shamir_split, sign_with_shares,
-    verify_shares, CryptoError, Fingerprint, IdentityBundle, MachineKeyCapabilities, NeuralKey,
-    ShamirShare,
+    verify_shares, CertificateClaims, CertificateExpectations, CertificateRejection, CryptoError,
+    Fingerprint, IdentityBundle, MachineKeyCapabilities, NeuralKey, ShamirShare,
 };
 
 use crate::{IDENTITY, MACHINE};
@@ -75,7 +75,7 @@ fn generate_identity_end_to_end() {
     assert_eq!(bundle.shares.len(), 5);
     assert_eq!(bundle.threshold, 3);
     assert_eq!(bundle.fingerprint, bundle.verifying_key.fingerprint());
-    assert_eq!(bundle.fingerprint.version(), zid::FingerprintVersion::V3);
+    assert_eq!(bundle.fingerprint.as_bytes()[0], zid::FINGERPRINT_VERSION);
 
     let info = verify_shares(&bundle.shares[2..], IDENTITY, &identity).unwrap();
     assert_eq!(info.verifying_key, bundle.verifying_key);
@@ -122,16 +122,8 @@ fn shares_of_another_identity_are_refused() {
         verify_shares(shares, IDENTITY, &wrong).map(drop),
         sign_with_shares(shares, IDENTITY, &wrong, &ctx, b"m").map(drop),
         derive_machine_keypair_from_shares(shares, IDENTITY, &wrong, MACHINE, 0, caps).map(drop),
-        issue_machine_certificate_with_shares(
-            shares,
-            IDENTITY,
-            &wrong,
-            &machine_key,
-            MACHINE,
-            0,
-            caps,
-        )
-        .map(drop),
+        issue_machine_certificate_with_shares(shares, &wrong, &machine_key, &claims(0, caps))
+            .map(drop),
     ];
     for result in results {
         assert!(matches!(result, Err(CryptoError::FingerprintMismatch)));
@@ -152,24 +144,54 @@ fn certificate_issued_from_shares_verifies() {
         caps,
     )
     .unwrap();
+    let machine_key = machine.public_key();
     let cert = issue_machine_certificate_with_shares(
         &bundle.shares[..3],
-        IDENTITY,
         &identity,
-        &machine.public_key(),
-        MACHINE,
-        machine.epoch(),
-        machine.capabilities(),
+        &machine_key,
+        &claims(machine.epoch(), machine.capabilities()),
     )
     .unwrap();
     let cert = zid::MachineCertificate::from_bytes(&cert.to_bytes()).unwrap();
-    assert!(cert
-        .verify(&bundle.verifying_key, &machine.public_key())
-        .is_ok());
-    assert_eq!(cert.identity_id(), IDENTITY);
-    assert_eq!(cert.machine_id(), MACHINE);
-    assert_eq!(cert.epoch(), 9);
-    assert_eq!(cert.capabilities(), caps);
+    let expectations = CertificateExpectations {
+        identity_key: &bundle.verifying_key,
+        machine_key: &machine_key,
+        identity_id: IDENTITY,
+        machine_id: MACHINE,
+        min_epoch: 9,
+        min_serial: 5,
+        now: 1_500,
+        required_capabilities: caps,
+    };
+    let verified = cert.verify(&expectations).unwrap();
+    assert_eq!(verified.identity_id(), IDENTITY);
+    assert_eq!(verified.machine_id(), MACHINE);
+    assert_eq!(verified.epoch(), 9);
+    assert_eq!(verified.capabilities(), caps);
+    assert_eq!(verified.serial(), 5);
+
+    // Issued from shares or from the key, the same expectations apply.
+    assert!(matches!(
+        cert.verify(&CertificateExpectations {
+            now: 2_001,
+            ..expectations
+        }),
+        Err(CryptoError::CertificateRejected(
+            CertificateRejection::Expired
+        ))
+    ));
+}
+
+fn claims(epoch: u64, capabilities: MachineKeyCapabilities) -> CertificateClaims {
+    CertificateClaims {
+        identity_id: IDENTITY,
+        machine_id: MACHINE,
+        epoch,
+        capabilities,
+        serial: 5,
+        not_before: 1_000,
+        not_after: 2_000,
+    }
 }
 
 /// A seeded split (testkit) is reproducible and recovers the secret.

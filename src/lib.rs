@@ -6,15 +6,13 @@
 //! signature, key and encapsulation bundle carries an algorithm tag or
 //! version byte and is decoded strictly.
 //!
-//! Keys are named by a version 3 [`Fingerprint`]:
+//! Keys are named by a [`Fingerprint`]:
 //! a version byte, then SHA-384 over the key's role (identity or machine)
 //! and its public keys with their algorithm ids. A machine's fingerprint covers both
 //! of its public keys; its capabilities and epoch, and the fact that it
 //! belongs to an identity, are stated by a [`MachineCertificate`] that the
-//! identity key signs. Version 2 fingerprints and machine keys of zid 0.4.0 can
-//! still be read, for migration only ([`Fingerprint::from_bytes`],
-//! [`IdentityVerifyingKey::fingerprint_v2`], [`MachinePublicKeyV1`]). 0.6.0
-//! is the last release that has them.
+//! identity key signs, with a serial number and a validity, and that a
+//! verifier checks against its [`CertificateExpectations`].
 //!
 //! Every signature is made and checked under a [`SigningContext`]
 //! (`zid:v3:<role>:<purpose>`), so it is bound to the role of its key and
@@ -22,8 +20,15 @@
 //! [`SharedSecret::derive_key`], bound to a purpose, the recipient and the
 //! bundle. [`MachinePublicKey::seal`] and [`MachineKeyPair::open`] are
 //! HPKE (RFC 9180) with ML-KEM-1024, HKDF-SHA384 and AES-256-GCM, for
-//! encrypting to a machine key in a standard way; [`Transcript`] builds the
-//! length-prefixed messages to sign or bind.
+//! encrypting to a machine key in a standard way, bound to the recipient's
+//! fingerprint and a context the caller names.
+//! [`MachineKeyPair::seal_signed`] and [`MachineKeyPair::open_signed`] add
+//! the sender's signature, so the recipient knows which machine sent an
+//! envelope. [`Transcript`] builds the length-prefixed messages to sign or
+//! bind.
+//!
+//! zid reads and writes one version of each format. What zid 0.4.0 to
+//! 0.8 wrote and 0.9.0 no longer accepts is listed in the README.
 //!
 //! With the `shamir` feature (default) the root secret can be split into
 //! threshold shares (coefficients from the OS RNG) and used ephemerally to
@@ -40,18 +45,20 @@ pub mod keys;
 pub(crate) mod ops;
 #[cfg(feature = "shamir")]
 pub(crate) mod sharing;
+#[cfg(test)]
+mod standard_vectors;
 pub mod transcript;
 pub mod types;
 pub(crate) mod wire;
 
 pub use error::CryptoError;
-pub use fingerprint::{Fingerprint, FingerprintVersion, FINGERPRINT_VERSION};
+pub use fingerprint::{Fingerprint, FINGERPRINT_VERSION};
 pub use keys::capabilities::MachineKeyCapabilities;
 pub use keys::certificate::{
-    MachineCertificate, MACHINE_CERTIFICATE_PURPOSE, MACHINE_CERTIFICATE_VERSION,
+    CertificateClaims, CertificateExpectations, CertificateRejection, MachineCertificate,
+    VerifiedCertificate, MACHINE_CERTIFICATE_PURPOSE, MACHINE_CERTIFICATE_VERSION,
 };
 pub use keys::identity::{IdentitySigningKey, IdentityVerifyingKey};
-pub use keys::legacy::MachinePublicKeyV1;
 pub use keys::machine::{MachineKeyPair, MachinePublicKey, MACHINE_PUBLIC_KEY_VERSION};
 pub use keys::neural::NeuralKey;
 pub use ops::context::{
@@ -63,8 +70,9 @@ pub use ops::encapsulation::{
     ML_KEM_1024_ENCAPSULATION_KEY_LEN,
 };
 pub use ops::hpke::{
-    SealedEnvelope, AES_256_GCM_TAG_LEN, HPKE_AEAD_ID, HPKE_KDF_ID, HPKE_KEM_ID,
-    SEALED_ENVELOPE_VERSION,
+    OpenedEnvelope, SealedEnvelope, SignedEnvelope, AES_256_GCM_TAG_LEN, HPKE_AEAD_ID,
+    HPKE_EXPORT_LABEL, HPKE_KDF_ID, HPKE_KEM_ID, HPKE_SEAL_LABEL, HPKE_SIGNED_LABEL,
+    MESSAGE_ID_LEN, SEALED_ENVELOPE_VERSION, SIGNED_ENVELOPE_PURPOSE, SIGNED_ENVELOPE_VERSION,
 };
 pub use ops::signing::{
     Signature, SignatureAlgorithm, ML_DSA_87_SIGNATURE_LEN, ML_DSA_87_VERIFYING_KEY_LEN,
@@ -163,5 +171,15 @@ pub mod testkit {
         crate::sharing::shamir::split_with(secret, total, threshold, |coefficients| {
             crate::ops::derivation::hkdf_expand_into(seed, SHAMIR_COEFFICIENTS_INFO, coefficients)
         })
+    }
+
+    /// The share at `x` with value `y`, as
+    /// [`shamir_split`](crate::shamir_split) makes one (the encoding
+    /// carries its checksum). For tests and fuzzing that need every share
+    /// value reachable: such a share belongs to no real secret unless the
+    /// caller made it so. Refuses x = 0.
+    #[cfg(feature = "shamir")]
+    pub fn shamir_share_from_point(x: u8, y: &[u8; 32]) -> Result<crate::ShamirShare, CryptoError> {
+        crate::ShamirShare::from_point(x, y)
     }
 }

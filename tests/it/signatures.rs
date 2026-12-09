@@ -1,7 +1,7 @@
 use zid::{
     CryptoError, IdentitySigningKey, IdentityVerifyingKey, KemAlgorithm, MachineKeyCapabilities,
-    MachinePublicKey, MachinePublicKeyV1, Signature, SignatureAlgorithm, SigningContext,
-    SigningRole, MACHINE_PUBLIC_KEY_VERSION, ML_DSA_87_SIGNATURE_LEN, ML_DSA_87_VERIFYING_KEY_LEN,
+    MachinePublicKey, Signature, SignatureAlgorithm, SigningContext, SigningRole,
+    MACHINE_PUBLIC_KEY_VERSION, ML_DSA_87_SIGNATURE_LEN, ML_DSA_87_VERIFYING_KEY_LEN,
     ML_KEM_1024_ENCAPSULATION_KEY_LEN,
 };
 
@@ -94,7 +94,6 @@ fn signature_is_bound_to_its_purpose() {
             Err(CryptoError::SignatureVerifyFailed)
         ));
     }
-    assert!(vk.verify_legacy(b"msg", &sig).is_err());
 }
 
 /// Code M2: the same ML-DSA key used as a machine key and, re-encoded, as
@@ -118,7 +117,6 @@ fn machine_signature_does_not_verify_as_identity() {
         identity_view.verify(&identity_ctx("login"), b"msg", &sig),
         Err(CryptoError::SignatureVerifyFailed)
     ));
-    assert!(identity_view.verify_legacy(b"msg", &sig).is_err());
 }
 
 #[test]
@@ -243,7 +241,7 @@ fn machine_public_key_decoding_is_strict() {
     // The version is checked first: version 1 (zid 0.4.0) and any other
     // version are refused whatever the length.
     for version in [0, 1, 3, 0xFF] {
-        for len in [bytes.len(), MachinePublicKeyV1::ENCODED_LEN, 1] {
+        for len in [bytes.len(), 4173, 1] {
             let mut wrong_version = bytes.clone();
             wrong_version.resize(len, 0);
             wrong_version[0] = version;
@@ -301,34 +299,22 @@ fn machine_public_key_decoding_is_strict() {
     ));
 }
 
-/// The version 1 encoding of zid 0.4.0 is read by `MachinePublicKeyV1`
-/// only, and holds the same keys.
+/// The version 1 encoding of zid 0.4.0 carried capabilities and an epoch
+/// that nothing authenticated. Nothing reads it any more.
 #[test]
-fn machine_public_key_v1_is_read_separately() {
+fn machine_public_key_v1_is_refused() {
     let pk = machine_keypair(&fixed_neural_key(), 3).public_key();
     let v1 = [
-        &[MachinePublicKeyV1::VERSION][..],
+        &[1][..],
         &pk.ml_dsa_bytes(),
         &pk.ml_kem_bytes(),
         &MachineKeyCapabilities::FULL_DEVICE.bits().to_le_bytes(),
         &3u64.to_le_bytes(),
     ]
     .concat();
-    assert_eq!(v1.len(), MachinePublicKeyV1::ENCODED_LEN);
+    assert_eq!(v1.len(), 4173);
     assert!(matches!(
         MachinePublicKey::from_bytes(&v1),
         Err(CryptoError::UnknownAlgorithm { id: 1, .. })
-    ));
-    let read = MachinePublicKeyV1::from_bytes(&v1).unwrap();
-    assert_eq!(read.key(), &pk);
-    assert_eq!(
-        read.claimed_capabilities(),
-        MachineKeyCapabilities::FULL_DEVICE
-    );
-    assert_eq!(read.claimed_epoch(), 3);
-    assert_eq!(read.into_key().fingerprint(), pk.fingerprint());
-    assert!(matches!(
-        MachinePublicKeyV1::from_bytes(&pk.to_bytes()),
-        Err(CryptoError::UnknownAlgorithm { id: 2, .. })
     ));
 }

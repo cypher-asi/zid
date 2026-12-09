@@ -1,0 +1,214 @@
+name: CI
+
+# What every change must pass. The same commands are listed in
+# docs/security-review-post-quantum.md ("Commands"); keep the two in sync.
+#
+# Supply chain of this workflow itself: the only action used is
+# actions/checkout, pinned to a commit. Toolchains come from the rustup
+# that the runner image ships, and cargo-audit, cargo-deny and cargo-fuzz
+# are built from crates.io at fixed versions with their own lock files.
+# No caches are restored, so one run cannot hand build output to another.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # Keep in sync with `rust-version` in Cargo.toml: bump both together.
+  MSRV: "1.88.0"
+  CARGO_AUDIT_VERSION: "0.23.0"
+  CARGO_DENY_VERSION: "0.22.3"
+  CARGO_FUZZ_VERSION: "0.13.2"
+  # The nightly toolchain of the fuzz and Miri jobs (rustc 1.95.0-nightly).
+  # Fixed, so that a failure can be reproduced and a new nightly cannot
+  # break a run; raise it on purpose. Keep in sync with assurance.yml.
+  NIGHTLY: nightly-2026-02-22
+
+jobs:
+  lint:
+    name: rustfmt, clippy, docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --all-targets --all-features --locked -- -D warnings
+      - run: cargo +stable clippy --all-targets --no-default-features --locked -- -D warnings
+      - run: cargo +stable clippy --all-targets --no-default-features --features serde --locked -- -D warnings
+      - run: cargo +stable clippy --all-targets --no-default-features --features shamir --locked -- -D warnings
+      - run: cargo +stable doc --no-deps --all-features --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  test:
+    name: test (${{ matrix.toolchain }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 1.88.0 is the MSRV (env.MSRV; a matrix cannot read `env`).
+        toolchain: [stable, "1.88.0"]
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --no-self-update
+      # Unit tests (with the NIST ACVP and Wycheproof vectors), integration
+      # tests, known answers, property tests, README examples and the
+      # dependency ledger.
+      - run: cargo +${{ matrix.toolchain }} test --all-features --locked
+      # The wipe checks again with optimization on, where a compiler is
+      # most likely to drop a write to memory that is about to be freed.
+      - run: cargo +${{ matrix.toolchain }} test --release --all-features --locked --test share_allocations
+      # Every feature set a dependent crate can select is built and tested
+      # on its own. The tests always get `testkit` (zid's dev-dependency on
+      # itself asks for it, and for nothing else), so these runs cover the
+      # library without `serde`, without `shamir` and without both.
+      - run: cargo +${{ matrix.toolchain }} test --no-default-features --locked
+      - run: cargo +${{ matrix.toolchain }} test --no-default-features --features serde --locked
+      - run: cargo +${{ matrix.toolchain }} test --no-default-features --features shamir --locked
+      # And the library alone, as a dependent builds it: no `testkit`.
+      - run: cargo +${{ matrix.toolchain }} build --no-default-features --locked
+      - run: cargo +${{ matrix.toolchain }} build --no-default-features --features serde --locked
+      - run: cargo +${{ matrix.toolchain }} build --no-default-features --features shamir --locked
+      - run: cargo +${{ matrix.toolchain }} build --locked
+
+  supply-chain:
+    name: advisories, bans, licenses, sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: cargo +stable install --locked cargo-audit --version "$CARGO_AUDIT_VERSION"
+      - run: cargo +stable install --locked cargo-deny --version "$CARGO_DENY_VERSION"
+      - run: cargo audit --deny warnings
+      - run: cargo deny --all-features check
+      # The fuzz targets are a package with its own lock file: the same
+      # advisory check, and zid's policy with the fuzzing tools added
+      # (tests/dependency_ledger.rs keeps the two policies the same).
+      - run: cargo audit --deny warnings --file fuzz/Cargo.lock
+      - run: cargo deny --manifest-path fuzz/Cargo.toml --config fuzz/deny.toml check
+
+  fuzz:
+    # fuzz/README.md lists the targets and what each one asserts. Here
+    # every target starts from its seed corpus and runs for 30 seconds:
+    # enough to show that the targets build, that the seeds pass, and to
+    # catch a shallow failure. assurance.yml runs them for 15 minutes each.
+    name: fuzz, 30 seconds per target
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - run: rustup toolchain install "$NIGHTLY" --profile minimal --no-self-update
+      - run: cargo +stable install --locked cargo-fuzz --version "$CARGO_FUZZ_VERSION"
+      - run: cargo +stable fmt --manifest-path fuzz/Cargo.toml -- --check
+      - run: cargo +stable clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
+      - run: fuzz/run.sh 30
+        env:
+          ZID_FUZZ_TOOLCHAIN: ${{ env.NIGHTLY }}
+      # cargo-fuzz has no --locked: fail if the build changed the lock file.
+      - run: git diff --exit-code -- fuzz/Cargo.lock
+      # The failing input, when it is too long for libFuzzer to print.
+      - if: failure()
+        run: |
+          for file in fuzz/artifacts/*/*; do
+            [ -f "$file" ] || continue
+            echo "== $file (base64)"
+            base64 -w 0 "$file"
+            echo
+          done
+
+  miri:
+    # zid has no `unsafe` (`#![forbid(unsafe_code)]`), but its dependencies
+    # do: `zeroize`, `hybrid-array`, the hash and cipher backends. Miri
+    # interprets the tests and stops at undefined behaviour in any of it.
+    # It is thousands of times slower than a native run, so this job runs
+    # the unit tests that need no ML-DSA or ML-KEM key: the byte decoders,
+    # the transcript and wire readers, share encoding, GF(2^8) and Shamir
+    # arithmetic, HKDF and the HPKE key schedule. assurance.yml runs the
+    # slow ones, key generation, signing and sealing included.
+    name: Miri (decoders, Shamir, key schedule)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src --no-self-update
+      - run: cargo +"$NIGHTLY" miri setup
+      # The filters are name prefixes; a renamed module would silently
+      # drop out. 65 tests ran when this was written, so fewer than 60 is
+      # a failure.
+      - run: |
+          set -o pipefail
+          cargo +"$NIGHTLY" miri test --all-features --locked --lib -- \
+            fingerprint:: wire:: transcript:: types:: \
+            sharing::hex sharing::gf256 sharing::shamir \
+            ops::context ops::derivation ops::encapsulation \
+            ops::signing::tests::from_bytes ops::signing::tests::algorithm_ids \
+            ops::hpke::tests::export_length ops::hpke::tests::key_schedule \
+            ops::hpke::tests::labeled ops::hpke::tests::suite_id \
+            keys::capabilities keys::neural \
+            --skip every_threshold_subset_of_255 \
+            --skip split_rejects_bad_parameters \
+            --skip mul_matches_reference \
+            --skip mul_is_commutative \
+            --skip every_bit_flip \
+            --skip hkdf_expand_into_limits \
+            --skip checks_agree_with_the_reference \
+            --skip identity_derivation_is_deterministic | tee miri.log
+          passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed; 0 failed.*/\1/p' miri.log)
+          [ "${passed:-0}" -ge 60 ]
+
+  minimal-versions:
+    # A dependent crate's lock file may resolve zid's requirements to the
+    # oldest versions they allow. Those must build, pass the tests and be
+    # free of advisories too. Nightly is used only to resolve.
+    name: minimal versions (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [minimal-versions, direct-minimal-versions]
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable "$MSRV" nightly --profile minimal --no-self-update
+      - run: cargo +stable install --locked cargo-audit --version "$CARGO_AUDIT_VERSION"
+      - run: cargo +stable install --locked cargo-deny --version "$CARGO_DENY_VERSION"
+      - run: rm Cargo.lock
+      - run: cargo +nightly generate-lockfile -Z ${{ matrix.mode }}
+      - run: cargo audit --deny warnings
+      # The allowlist of crate names in deny.toml applies here as well.
+      - run: cargo deny --all-features check
+      # The dependency ledger describes the committed Cargo.lock, not this one.
+      - run: cargo +stable test --all-features --locked -- --skip dependency_ledger
+      - run: cargo +"$MSRV" test --all-features --locked -- --skip dependency_ledger

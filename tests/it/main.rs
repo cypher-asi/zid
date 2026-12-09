@@ -5,8 +5,10 @@ mod derivation;
 mod encapsulation;
 mod fingerprints;
 mod hpke;
+#[cfg(feature = "shamir")]
 mod shares;
 mod signatures;
+mod signed_envelope;
 
 use zid::{IdentityId, MachineId, MachineKeyCapabilities, MachineKeyPair, NeuralKey};
 
