@@ -1739,7 +1739,7 @@ slower than a native run, so the 118 unit tests are divided:
 | Where | Tests | What they exercise | Time here |
 | --- | --- | --- | --- |
 | Every change | 65 | Byte decoders, transcript and wire readers, share encoding, GF(2^8) and Shamir arithmetic, HKDF, the HPKE key schedule | Under a minute |
-| Daily, three jobs | 13 | Key generation, signing and verifying, certificate and machine key decoding, sealing and opening (plain and signed), the exhaustive GF(2^8) and Shamir checks | 48 to 921 s each, 75 minutes together |
+| Daily, three jobs | 13 | Key generation, signing and verifying, certificate and machine key decoding, sealing and opening (plain and signed), every product of GF(2^8), and Shamir with 255 shares | 48 to 921 s each, 75 minutes together |
 | Not run under Miri | 40 | The 11 tests that read the ACVP and Wycheproof files, and 29 others, 27 of which derive keys | |
 
 All 78 pass on `nightly-2026-02-22`.
@@ -1749,6 +1749,35 @@ their portable code, so the AES-NI, SHA and AVX2 backends of a normal
 x86_64 build are not what was interpreted, and `zeroize` leaves out its
 `asm!` barrier. The integration tests and the property tests were not
 run under Miri.
+
+The message of the commit that added the Miri jobs calls the daily
+Shamir test exhaustive. It is not: it splits into 255 shares with
+threshold 2 and recovers from each of the 254 neighbouring pairs and
+from all 255. The GF(2^8) test does cover every product.
+
+### Checked from a clean copy
+
+The commands of `ci.yml`, and the daily ones of `assurance.yml` in the
+forms given below, were run by hand from a `git archive` of the last
+commit of these checks ("Record the checks added after 0.8.0"), with
+rustc 1.90.0 as stable, 1.88.0 as the MSRV, and clippy 1.100.1 as well:
+
+- `cargo fmt`, rustdoc and clippy with warnings denied, for the four
+  feature sets and for the fuzz package.
+- The tests on 1.90.0 and 1.88.0: 309 with all features, 227 with none,
+  229 with `serde`, 307 with `shamir`; the four builds without
+  `testkit`; the wipe checks in a release build.
+- `cargo audit` and `cargo deny` for both lock files.
+- Both minimal-versions resolutions: audit, deny and 307 tests each on
+  both compilers.
+- The fuzz targets for 20 seconds each (lock file unchanged, no
+  failure), the timing test (largest |t| 2.31; control flagged), the
+  properties with 1024 cases from a new seed, and the 65 fast unit
+  tests under Miri.
+
+All passed. The three daily Miri groups were not run again from the
+copy; their 13 tests were run one at a time before, and one group as
+the workflow runs it.
 
 ## Sources
 
