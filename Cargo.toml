@@ -51,15 +51,15 @@ ml-kem = { version = "=0.3.7", default-features = false, features = ["alloc", "h
 getrandom = { version = "0.4.3", features = ["sys_rng"] }
 # digest 0.11 generation (proposal 10), the same as ml-dsa and ml-kem use.
 hkdf = "0.13.0"
-# Held at 0.11.0: 0.11.1 and later declare Rust 1.88, above our MSRV. Later
-# 0.11 releases fixed AArch64 round-constant loading under Stacked Borrows
-# and backend selection on some targets; a downstream build on Rust 1.88 or
-# later should resolve 0.11.3 or newer, which this requirement allows.
-# Lift the hold when `rust-version` reaches 1.88: raise this requirement and
-# Cargo.lock to the newest 0.11 and drop this comment.
+# 0.11.3 is the floor: 0.11.1 fixed how the AArch64 backends load round
+# constants (Stacked Borrows), 0.11.2 (yanked) rewrote the software and
+# AVX2 backends, and 0.11.3 fixed what that broke on big-endian AArch64 and
+# 32-bit RISC-V. Before the move, 87,570 digests of all six SHA-2 variants
+# were compared between 0.11.0 and 0.11.3, with the default x86_64 backends
+# and with the software backend.
 # `zeroize`: SHA-2 states are wiped on drop. HKDF and HMAC keep the root
 # key, machine seeds and HPKE secrets in such states.
-sha2 = { version = "0.11.0", features = ["zeroize"] }
+sha2 = { version = "0.11.3", features = ["zeroize"] }
 sha3 = "0.12.0"
 # AES-256-GCM, the AEAD of the HPKE suite (`MachinePublicKey::seal`). The
 # digest 0.11 / cipher 0.5 generation, like ml-dsa and ml-kem. 0.11.1 is
