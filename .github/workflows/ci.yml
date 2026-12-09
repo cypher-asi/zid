@@ -142,6 +142,48 @@ jobs:
             echo
           done
 
+  miri:
+    # zid has no `unsafe` (`#![forbid(unsafe_code)]`), but its dependencies
+    # do: `zeroize`, `hybrid-array`, the hash and cipher backends. Miri
+    # interprets the tests and stops at undefined behaviour in any of it.
+    # It is thousands of times slower than a native run, so this job runs
+    # the unit tests that need no ML-DSA or ML-KEM key: the byte decoders,
+    # the transcript and wire readers, share encoding, GF(2^8) and Shamir
+    # arithmetic, HKDF and the HPKE key schedule. assurance.yml runs the
+    # slow ones, key generation, signing and sealing included.
+    name: Miri (decoders, Shamir, key schedule)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src --no-self-update
+      - run: cargo +"$NIGHTLY" miri setup
+      # The filters are name prefixes; a renamed module would silently
+      # drop out. 65 tests ran when this was written, so fewer than 60 is
+      # a failure.
+      - run: |
+          set -o pipefail
+          cargo +"$NIGHTLY" miri test --all-features --locked --lib -- \
+            fingerprint:: wire:: transcript:: types:: \
+            sharing::hex sharing::gf256 sharing::shamir \
+            ops::context ops::derivation ops::encapsulation \
+            ops::signing::tests::from_bytes ops::signing::tests::algorithm_ids \
+            ops::hpke::tests::export_length ops::hpke::tests::key_schedule \
+            ops::hpke::tests::labeled ops::hpke::tests::suite_id \
+            keys::capabilities keys::neural \
+            --skip every_threshold_subset_of_255 \
+            --skip split_rejects_bad_parameters \
+            --skip mul_matches_reference \
+            --skip mul_is_commutative \
+            --skip every_bit_flip \
+            --skip hkdf_expand_into_limits \
+            --skip checks_agree_with_the_reference \
+            --skip identity_derivation_is_deterministic | tee miri.log
+          passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed; 0 failed.*/\1/p' miri.log)
+          [ "${passed:-0}" -ge 60 ]
+
   minimal-versions:
     # A dependent crate's lock file may resolve zid's requirements to the
     # oldest versions they allow. Those must build, pass the tests and be

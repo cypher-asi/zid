@@ -64,6 +64,58 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --no-self-update
       - run: cargo +stable test --release --all-features --locked --test timing -- --ignored --test-threads 1 --nocapture
 
+  miri:
+    # The unit tests that ci.yml's Miri job leaves out because they take
+    # minutes each under the interpreter: the ones that generate ML-DSA-87
+    # and ML-KEM-1024 keys, sign, verify, seal and open, and the exhaustive
+    # GF(2^8) and Shamir checks. Three groups, so that each finishes well
+    # inside the limit of a hosted job; on the machine where they were
+    # first run a group took 22 to 28 minutes.
+    #
+    # What Miri does not see: under Miri the hash and cipher crates use
+    # their portable code, not the AES-NI, SHA or AVX2 backends of a normal
+    # build, and `zeroize` leaves out its `asm!` barrier.
+    name: Miri (${{ matrix.group }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: keys and certificates
+            tests: >-
+              keys::machine::tests::encoded_len_is_4171
+              keys::machine::tests::decoding_refuses_bad_ids_and_length_fields
+              keys::identity::tests::sign_verify_and_encoding
+              keys::certificate::tests::decoding_is_strict
+          - group: envelopes
+            tests: >-
+              ops::hpke::tests::version_2_seal_known_answer
+              ops::hpke::tests::opens_the_hpke_pq_vector
+              ops::hpke::tests::signed_envelope_known_answer
+          - group: shares
+            tests: >-
+              sharing::gf256::tests::mul_matches_reference_for_every_product
+              sharing::gf256::tests::mul_is_commutative_and_has_identity
+              sharing::shamir::tests::every_bit_flip_of_a_version_1_share_is_refused
+              sharing::shamir::tests::every_threshold_subset_of_255_shares_recovers
+              sharing::shares_api::tests::generate_then_verify_and_sign
+              ops::derivation::tests::hkdf_expand_into_limits
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src --no-self-update
+      - run: cargo +"$NIGHTLY" miri setup
+      # A name that matches no test would pass with "0 tests"; count them.
+      - run: |
+          set -o pipefail
+          cargo +"$NIGHTLY" miri test --all-features --locked --lib -- --exact $TESTS | tee miri.log
+          expected=$(echo $TESTS | wc -w)
+          grep -q "test result: ok. $expected passed; 0 failed" miri.log
+        env:
+          TESTS: ${{ matrix.tests }}
+
   fuzz:
     # Every target of fuzz/ for 15 minutes, from its seed corpus. Nothing
     # is kept between runs, so each day starts from the seeds again;
