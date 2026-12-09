@@ -28,7 +28,7 @@
 //! bind.
 //!
 //! zid reads and writes one version of each format. What zid 0.4.0 to
-//! 0.7 wrote and 0.8.0 no longer accepts is listed in the README.
+//! 0.8 wrote and 0.9.0 no longer accepts is listed in the README.
 //!
 //! With the `shamir` feature (default) the root secret can be split into
 //! threshold shares (coefficients from the OS RNG) and used ephemerally to
@@ -171,5 +171,15 @@ pub mod testkit {
         crate::sharing::shamir::split_with(secret, total, threshold, |coefficients| {
             crate::ops::derivation::hkdf_expand_into(seed, SHAMIR_COEFFICIENTS_INFO, coefficients)
         })
+    }
+
+    /// The share at `x` with value `y`, as
+    /// [`shamir_split`](crate::shamir_split) makes one (the encoding
+    /// carries its checksum). For tests and fuzzing that need every share
+    /// value reachable: such a share belongs to no real secret unless the
+    /// caller made it so. Refuses x = 0.
+    #[cfg(feature = "shamir")]
+    pub fn shamir_share_from_point(x: u8, y: &[u8; 32]) -> Result<crate::ShamirShare, CryptoError> {
+        crate::ShamirShare::from_point(x, y)
     }
 }

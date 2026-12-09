@@ -9,6 +9,8 @@ use proptest::test_runner::TestCaseError;
 #[cfg(feature = "serde")]
 use serde_test::{assert_de_tokens_error, assert_tokens, Token};
 #[cfg(feature = "shamir")]
+use zid::testkit::shamir_share_from_point;
+#[cfg(feature = "shamir")]
 use zid::ShamirShare;
 use zid::{
     CryptoError, EncapBundle, Fingerprint, IdentitySigningKey, IdentityVerifyingKey, KemAlgorithm,
@@ -276,44 +278,43 @@ proptest! {
         prop_assert!(is_unknown_algorithm(&Signature::from_bytes(&sig)));
     }
 
-    /// A zid 0.4.0 share, `index ‖ 32 bytes ‖ x` with index and x non-zero,
-    /// decodes and re-encodes unchanged.
+    /// A share at any non-zero x with any value encodes as
+    /// `0x01 ‖ x ‖ y ‖ checksum` and decodes and re-encodes unchanged.
     #[cfg(feature = "shamir")]
     #[test]
-    fn shamir_share_round_trips(
-        index in 1u8..=u8::MAX,
-        data in any::<[u8; 32]>(),
-        x in 1u8..=u8::MAX,
-    ) {
-        let mut raw = vec![index];
-        raw.extend_from_slice(&data);
-        raw.push(x);
-        let share = ShamirShare::from_bytes(&raw).map_err(fail)?;
-        prop_assert_eq!(share.index(), index);
-        prop_assert_eq!(share.to_bytes().to_vec(), raw.clone());
+    fn shamir_share_round_trips(x in 1u8..=u8::MAX, data in any::<[u8; 32]>()) {
+        let share = shamir_share_from_point(x, &data).map_err(fail)?;
+        prop_assert_eq!(share.index(), x);
+        let raw = share.to_bytes().to_vec();
+        prop_assert_eq!(raw.len(), 38);
+        prop_assert_eq!(&raw[..2], &[1, x]);
+        prop_assert_eq!(&raw[2..34], &data);
+        let decoded = ShamirShare::from_bytes(&raw).map_err(fail)?;
+        prop_assert_eq!(decoded.index(), x);
+        prop_assert_eq!(decoded.to_bytes().to_vec(), raw.clone());
 
         let hex = share.to_hex();
         prop_assert_eq!(hex.len(), 2 * raw.len());
         prop_assert!(hex.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
         let from_hex = ShamirShare::from_hex(&hex).map_err(fail)?;
-        prop_assert_eq!(from_hex.index(), index);
+        prop_assert_eq!(from_hex.index(), x);
         prop_assert_eq!(from_hex.to_bytes().to_vec(), raw);
     }
 
-    /// Only 34 bytes (zid 0.4.0, index and x non-zero) and 38 bytes
-    /// (version 1, whose checksum the unit tests cover) can decode.
+    /// Only 38 bytes starting with version 1 can decode (the unit tests
+    /// cover the checksum and x = 0). The 34-byte shares of zid 0.4.0 are
+    /// refused whatever they hold.
     #[cfg(feature = "shamir")]
     #[test]
-    fn shamir_share_rejects_wrong_length_zero_index_or_zero_x(
-        index in any::<u8>(),
+    fn shamir_share_rejects_wrong_length_or_version(
+        version in any::<u8>(),
         data in vec(any::<u8>(), 0..64),
     ) {
-        let mut raw = vec![index];
+        let mut raw = vec![version];
         raw.extend_from_slice(&data);
         let accepted = ShamirShare::from_bytes(&raw).is_ok();
         match raw.len() {
-            34 => prop_assert_eq!(accepted, index != 0 && raw.last() != Some(&0)),
-            38 => prop_assert!(!accepted || index == 1),
+            38 => prop_assert!(!accepted || version == 1),
             _ => prop_assert!(!accepted, "{} bytes accepted", raw.len()),
         }
         prop_assert!(ShamirShare::from_bytes(&[]).is_err());

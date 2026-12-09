@@ -38,11 +38,10 @@ fn case(target: &str, name: &str, selector: u8, parts: &[&[u8]]) {
     seed(target, name, &bytes);
 }
 
-/// A share in the encoding without a checksum: `index ‖ y ‖ x`.
-fn legacy_share(x: u8, y: u8) -> [u8; 34] {
-    let mut bytes = [y; 34];
+/// A point `x ‖ y` for the `shamir` target, with every byte of y the same.
+fn point(x: u8, y: u8) -> [u8; 33] {
+    let mut bytes = [y; 33];
     bytes[0] = x;
-    bytes[33] = x;
     bytes
 }
 
@@ -110,9 +109,8 @@ fn main() -> Result<(), CryptoError> {
     seed(target, "sealed_envelope", &sealed.to_bytes());
     seed(target, "signed_envelope", &signed.to_bytes());
     seed(target, "share", &share.to_bytes());
-    seed(target, "share_legacy", &legacy_share(1, 0x33));
 
-    // share_hex: both encodings, and uppercase.
+    // share_hex: lowercase and uppercase.
     let target = "share_hex";
     let hex = share.to_hex();
     seed(target, "share", hex.as_bytes());
@@ -121,29 +119,20 @@ fn main() -> Result<(), CryptoError> {
         "share_uppercase",
         hex.to_ascii_uppercase().as_bytes(),
     );
-    seed(
-        target,
-        "share_legacy",
-        format!("01{}01", "3c".repeat(32)).as_bytes(),
-    );
 
-    // shamir: 0 = combine 34-byte shares, 1 = split and combine.
+    // shamir: 0 = combine 33-byte points, 1 = split and combine.
     let target = "shamir";
     case(
         target,
         "combine_three",
         0,
-        &[
-            &legacy_share(1, 0x11),
-            &legacy_share(2, 0x22),
-            &legacy_share(3, 0x33),
-        ],
+        &[&point(1, 0x11), &point(2, 0x22), &point(3, 0x33)],
     );
     case(
         target,
         "combine_duplicate_x",
         0,
-        &[&legacy_share(1, 0x11), &legacy_share(1, 0x22)],
+        &[&point(1, 0x11), &point(1, 0x22)],
     );
     // secret, seed, total, threshold, extra shares, shuffle bytes.
     case(

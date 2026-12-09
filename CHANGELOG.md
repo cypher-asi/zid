@@ -1,10 +1,51 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
-Tests, CI, documentation and one policy fix. The library's code is that
-of 0.8.0 (one comment in `src/sharing/gf256.rs` changed), and the version
-does not change.
+The first release on `main` since 0.7.0. It brings the hardening work of
+0.7.1 and 0.8.0 (below; neither was published or tagged on its own) onto
+the main line with the checks added after 0.8.0, and, since backwards
+compatibility is no longer a constraint, removes the last two things that
+0.8.0 kept for old callers. Identity and machine keys do not change, and
+neither does any encoding that 0.8.0 writes.
+
+### What this breaks
+
+Everything in "What this breaks" under 0.8.0 applies to anyone coming
+from 0.7.0, the last release on `main`; convert with 0.7 first. In
+addition:
+
+- **Shamir shares of zid 0.4.0 no longer decode.** They were 34 bytes
+  (68 hex characters), `index ‖ y ‖ x`, with no checksum, and the only
+  format zid still read in two versions. `ShamirShare::from_bytes` takes
+  exactly 38 bytes and `from_hex` exactly 76 characters. Recombine old
+  shares with zid 0.5.0 to 0.8.0 and split the root secret again; the
+  secret, and every key, stays the same. The README section "Upgrading
+  to 0.9.0" has the steps.
+- **`ShamirShare::index` is the x-coordinate** of every share (it was a
+  free label for 0.4.0 shares), and `Debug` of a share no longer names
+  an encoding.
+- **`MachineKeyCapabilities::SERVICE_ACCESS` is removed.** It was an
+  alias of `SERVICE_MACHINE` (`0x23`); use that.
+
+### Kept from main over the branch, and the other way round
+
+- The HPKE work of 0.7.0 (`seal`, `open`, `SealedEnvelope`, `Transcript`,
+  PR #18) is the base the hardening branch was built on; nothing of it
+  was dropped. Its envelope encoding (version 1, the caller's `info`
+  passed to HPKE unchanged and possibly empty) is replaced by envelope
+  version 2 of 0.8.0, which binds every envelope to the recipient's
+  fingerprint and a non-empty context. That is the one place where the
+  branch's design replaces main's, on purpose.
+- The removal of the `did:zid:` strings (0.6.0) stands; the branch was
+  built after it.
+
+### Added
+
+- `zid::testkit::shamir_share_from_point(x, y)`: a share at a chosen
+  point with a valid checksum, for tests and fuzzing that need every
+  share value. It replaces the 0.4.0 encoding, which those tests used
+  because it had no checksum.
 
 ### Fixed
 
@@ -39,6 +80,19 @@ check does not show.
 - **Miri:** 65 unit tests on every change and 13 slow ones daily, for
   undefined behaviour in the `unsafe` code of the dependencies. 40 unit
   tests are not run under it.
+- **Known answers:** the three stored 0.4.0 shares are kept unchanged and
+  must now be refused. Their points are stored again as 38-byte shares,
+  with the checksum computed outside zid (Python `hashlib`), and those
+  recover the pinned root key, identity, machine keys and certificate as
+  the 0.4.0 shares did. This is the first known answer for the share
+  checksum.
+- The property tests, `tests/timing.rs`, `tests/share_allocations.rs`
+  and the `shamir` fuzz target build their shares with
+  `shamir_share_from_point` instead of the 0.4.0 encoding. The timing
+  tests pass in a release build on x86_64; the `shamir`, `share_hex` and
+  `decoders` fuzz targets ran 20 seconds each without a finding.
+- Tests: 311 with all features, 227 with none, 229 with `serde`, 309
+  with `shamir`, on stable and on 1.88.
 
 ### Documentation
 
@@ -58,8 +112,12 @@ check does not show.
   the Shamir code, derivation and contexts, and the use of `ml-dsa` and
   `ml-kem`.
 - The review record lists what is left to the owner of the repository:
-  nothing is pushed or tagged, the workflows have never run on a host,
-  and the two requests to RustCrypto are not filed.
+  no release is tagged, no run of the workflows on a hosted runner is
+  recorded, and the two requests to RustCrypto are not filed.
+- The compiled-code record was not redone for 0.9.0. Its one change to
+  the library's code is the removal of the 0.4.0 share decoder; the
+  functions that were disassembled for 0.8.0 (the Shamir engine, the hex
+  codec, `validate_entropy`) are otherwise unchanged.
 
 ## 0.8.0
 

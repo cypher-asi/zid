@@ -21,8 +21,8 @@ if [ "$#" -eq 0 ]; then
 fi
 for target in "$@"; do
     case $target in
-        # Up to 256 shares of 34 bytes after the selector byte.
-        shamir) max_len=8705 ;;
+        # Up to 256 points of 33 bytes after the selector byte.
+        shamir) max_len=8449 ;;
         # The longest seed is a signed envelope of 6245 bytes.
         *) max_len=8192 ;;
     esac

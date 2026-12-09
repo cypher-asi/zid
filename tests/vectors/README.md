@@ -67,6 +67,13 @@ recomputed from the pinned keys. The 32-byte version 2 fingerprints that
 zid 0.4.0 computed for the same keys are kept as constants too; since
 0.8.0 the tests require that they do not decode.
 
+The Shamir shares are inline hex constants in `tests/known_answers.rs`
+too. The 2-of-3 split of the root key that zid 0.4.0 made (34 bytes each,
+`index ‖ y ‖ x`, no checksum) is kept unchanged; since 0.9.0 the tests
+require that it does not decode. Its points are stored again as 38-byte
+shares, `0x01 ‖ x ‖ y ‖ checksum`, with the checksum computed outside
+zid, and those must recover the pinned root key.
+
 The keys and the encapsulation bundle are deterministic and can be
 reproduced from the inputs. The signatures are hedged (randomized), so they
 were made once and kept; any valid ML-DSA-87 signature would do, but these

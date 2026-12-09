@@ -44,9 +44,6 @@ bitflags! {
         const LIMITED_DEVICE = Self::AUTHENTICATE.bits()
             | Self::SIGN.bits()
             | Self::MLS_MESSAGING.bits();
-
-        /// Service access alias.
-        const SERVICE_ACCESS = Self::SERVICE_MACHINE.bits();
     }
 }
 

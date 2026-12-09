@@ -55,7 +55,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use zid::testkit::shamir_split_from_seed;
+use zid::testkit::{shamir_share_from_point, shamir_split_from_seed};
 use zid::{shamir_combine, shamir_split, ShamirShare};
 
 /// |t| above this counts as a timing difference (dudect's threshold).
@@ -73,9 +73,6 @@ const DEFAULT_SEED: u64 = 0x7a69_642d_7469_6d65;
 /// The share of the fastest runs kept for each t statistic. 1.0 keeps all.
 const KEPT_FRACTIONS: [f64; 6] = [1.0, 0.99, 0.95, 0.9, 0.75, 0.5];
 
-/// Bytes in a legacy share: `index ‖ y (32) ‖ x`. It has no checksum, so
-/// a test can give `y` any value.
-const LEGACY_LEN: usize = 34;
 /// Shares combined per run, at x = 1, 2, 3.
 const SHARES: u8 = 3;
 /// Operations per timed run in the hex tests, where one takes well under
@@ -301,24 +298,20 @@ fn assert_same_time<I>(
     }
 }
 
-/// A legacy share at `x` whose 32 value bytes have the given class.
-fn legacy_share_bytes(class: Class, x: u8, generator: &mut Generator) -> [u8; LEGACY_LEN] {
-    let mut bytes = [0u8; LEGACY_LEN];
-    bytes[0] = x;
-    bytes[1..33].copy_from_slice(&generator.secret(class));
-    bytes[33] = x;
-    bytes
+/// A share at `x` whose 32 value bytes have the given class. The testkit
+/// builds it from the point, so any value is reachable and the checksum
+/// is valid.
+fn share(class: Class, x: u8, generator: &mut Generator) -> ShamirShare {
+    shamir_share_from_point(x, &generator.secret(class)).expect("a valid share")
 }
 
-fn legacy_share(class: Class, x: u8, generator: &mut Generator) -> ShamirShare {
-    ShamirShare::from_bytes(&legacy_share_bytes(class, x, generator)).expect("a valid share")
-}
-
-/// Lowercase hex of a legacy share, written here so that no code of zid
-/// runs on the input before it is timed.
-fn legacy_share_hex(class: Class, generator: &mut Generator) -> String {
+/// Lowercase hex of a share at x = 1, written here rather than by
+/// `to_hex`, so that zid's hex encoder does not run on the input before
+/// it is timed. (The checksum in it comes from zid, outside the clock.)
+fn share_hex(class: Class, generator: &mut Generator) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    legacy_share_bytes(class, 1, generator)
+    share(class, 1, generator)
+        .to_bytes()
         .iter()
         .flat_map(|byte| {
             [
@@ -358,9 +351,7 @@ fn combine_time_does_not_depend_on_the_share_values() {
     assert_same_time(
         "combine 3 shares",
         |class, generator| -> Vec<ShamirShare> {
-            (1..=SHARES)
-                .map(|x| legacy_share(class, x, generator))
-                .collect()
+            (1..=SHARES).map(|x| share(class, x, generator)).collect()
         },
         |shares| {
             black_box(shamir_combine(shares).expect("combinable shares"));
@@ -375,7 +366,7 @@ fn hex_decoding_time_does_not_depend_on_the_share_value() {
         "from_hex, 16 shares",
         |class, generator| -> Vec<String> {
             (0..HEX_BATCH)
-                .map(|_| legacy_share_hex(class, generator))
+                .map(|_| share_hex(class, generator))
                 .collect()
         },
         |texts| {
@@ -392,9 +383,7 @@ fn hex_encoding_time_does_not_depend_on_the_share_value() {
     assert_same_time(
         "to_hex, 16 shares",
         |class, generator| -> Vec<ShamirShare> {
-            (0..HEX_BATCH)
-                .map(|_| legacy_share(class, 1, generator))
-                .collect()
+            (0..HEX_BATCH).map(|_| share(class, 1, generator)).collect()
         },
         |shares| {
             for share in shares {
@@ -436,17 +425,15 @@ fn a_secret_dependent_early_exit_is_caught() {
         let caught = differs(
             "control: early-exit multiplication",
             fixed,
-            |class, generator| -> Vec<[u8; LEGACY_LEN]> {
-                (1..=SHARES)
-                    .map(|x| legacy_share_bytes(class, x, generator))
-                    .collect()
+            |class, generator| -> Vec<(u8, [u8; 32])> {
+                (1..=SHARES).map(|x| (x, generator.secret(class))).collect()
             },
-            |shares| {
+            |points| {
                 let mut secret = [0u8; 32];
-                for share in shares {
+                for (x, value) in points {
                     // A public multiplier, as a Lagrange basis is.
-                    let basis = share[33].wrapping_mul(0x53) | 1;
-                    for (byte, &y) in secret.iter_mut().zip(&share[1..33]) {
+                    let basis = x.wrapping_mul(0x53) | 1;
+                    for (byte, &y) in secret.iter_mut().zip(value) {
                         *byte ^= early_exit_mul(black_box(y), basis);
                     }
                 }

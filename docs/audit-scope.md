@@ -10,9 +10,11 @@ been commissioned.
 
 ## What to audit
 
-The 0.8.0 release commit (`zid 0.8.0: README, CHANGELOG, review record,
-version`), or a later one that changes no code under `src/`; the commits
-after it so far change one comment there. About 7,100
+The 0.9.0 release on `main`. Its code under `src/` is that of the 0.8.0
+release commit (`zid 0.8.0: README, CHANGELOG, review record, version`)
+with one comment changed, the decoder of zid 0.4.0 shares removed from
+`src/sharing/shamir.rs`, a `testkit` constructor for shares added, and
+the `SERVICE_ACCESS` alias removed. About 7,000
 lines of Rust in `src/`, unit tests included, with
 `#![forbid(unsafe_code)]`. One target has been examined in compiled
 form: `x86_64-unknown-linux-gnu`, rustc 1.90.0, release profile.
@@ -61,7 +63,7 @@ single-shot.
 ### 3. Shamir secret sharing (`src/sharing/`, about 1,470 lines)
 
 Written for zid, to replace the `shamir-vault` crate: GF(2^8)
-arithmetic, split, combine, the share encodings and a hex codec.
+arithmetic, split, combine, the share encoding and a hex codec.
 
 - Correctness of the field and of the interpolation. Every product of
   the field is tested against a second implementation; split and

@@ -90,6 +90,12 @@
 //! - The two version 2 fingerprints of 0.4.0 (32 bytes) must not decode.
 //!   Their SHA3-256 recomputation was dropped with zid's use of `sha3`.
 //!
+//! Changed for zid 0.9.0 (the 0.4.0 share reader is removed). The three
+//! 0.4.0 shares are kept unchanged and must now be refused. Their points
+//! are stored again in today's share encoding, with the checksum computed
+//! outside zid, and those shares pin the recovery that the 0.4.0 shares
+//! pinned before.
+//!
 //! A mismatch here is a compatibility break: existing keys, fingerprints, stored
 //! signatures or ciphertexts would no longer match. Fix the code, or add a
 //! new derivation version on purpose and keep the old one. Never just
@@ -1444,14 +1450,31 @@ fn stored_signed_envelope_refuses_changes_and_other_keys() {
 #[cfg(feature = "shamir")]
 mod shamir {
     use super::*;
+    use zid::testkit::shamir_share_from_point;
     use zid::ShamirShare;
 
-    /// A 2-of-3 split of the root key, made once with `shamir_split`.
-    const SHARES_HEX: [&str; 3] = [
+    /// A 2-of-3 split of the root key, made once by zid 0.4.0 with
+    /// `shamir_split`: `index ‖ y (32) ‖ x`, no checksum. Refused since
+    /// 0.9.0, and kept unchanged: the points in it still pin the
+    /// recovery.
+    const SHARES_0_4_0_HEX: [&str; 3] = [
         "017bd8990b72b9f5ce1965f7a837cea72be50a693e679db834e44763fa16eb402426",
         "02e4a452c96cada3c38be6a3c97437a8646d5b15b4cdc7cda960c3af01183ba8863b",
         "03a2f8e6ea9dfa86e1ef865155e0695d344dfa4943e526063884279f880b2df2dffb",
     ];
+
+    /// The same three points as shares of today's encoding,
+    /// `0x01 ‖ x ‖ y ‖ checksum`, computed for zid 0.9.0 outside zid
+    /// (Python `hashlib`) from the 0.4.0 shares above.
+    const SHARES_HEX: [&str; 3] = [
+        "01267bd8990b72b9f5ce1965f7a837cea72be50a693e679db834e44763fa16eb40249d64c4f6",
+        "013be4a452c96cada3c38be6a3c97437a8646d5b15b4cdc7cda960c3af01183ba886ad3b6b5f",
+        "01fba2f8e6ea9dfa86e1ef865155e0695d344dfa4943e526063884279f880b2df2dffa3bd2df",
+    ];
+
+    /// The x-coordinates of the stored shares. A 0.4.0 share's index was
+    /// a label; today a share's index is its x.
+    const SHARE_XS: [u8; 3] = [0x26, 0x3b, 0xfb];
 
     fn shares() -> Vec<ShamirShare> {
         SHARES_HEX.iter().map(|h| share(h)).collect()
@@ -1461,12 +1484,30 @@ mod shamir {
         ShamirShare::from_hex(hex).unwrap()
     }
 
+    /// `(x, y)` of a 0.4.0 share, read by offset.
+    fn point_0_4_0(hex: &str) -> (u8, [u8; 32]) {
+        let raw = unhex(hex);
+        assert_eq!(raw.len(), 34);
+        (raw[33], raw[1..33].try_into().unwrap())
+    }
+
+    /// The share checksum from its documented construction: the first 4
+    /// bytes of `SHA-512("zid:shamir-share:v1" ‖ 0x01 ‖ x ‖ y)`.
+    fn checksum(x: u8, y: &[u8; 32]) -> [u8; 4] {
+        let digest = Sha512::new()
+            .chain_update(b"zid:shamir-share:v1")
+            .chain_update([1, x])
+            .chain_update(y)
+            .finalize();
+        digest[..4].try_into().unwrap()
+    }
+
     #[test]
     fn stored_shares_recombine_to_the_root_key() {
         let all = shares();
         let root = unhex32(NEURAL_KEY_HEX);
         for (i, share) in all.iter().enumerate() {
-            assert_eq!(usize::from(share.index()), i + 1);
+            assert_eq!(share.index(), SHARE_XS[i]);
             assert_eq!(*share.to_hex(), SHARES_HEX[i]);
         }
         for pair in [[0, 1], [0, 2], [1, 2]] {
@@ -1476,7 +1517,39 @@ mod shamir {
         assert_eq!(*zid::shamir_combine(&all).unwrap(), root);
     }
 
-    /// The stored 0.4.0 shares recover the pinned identity, checked
+    /// The stored shares are the 0.4.0 points in today's encoding, with
+    /// the checksum recomputed here, and zid encodes those points the
+    /// same way.
+    #[test]
+    fn stored_shares_are_the_0_4_0_points() {
+        for (i, old) in SHARES_0_4_0_HEX.iter().enumerate() {
+            let (x, y) = point_0_4_0(old);
+            assert_eq!(x, SHARE_XS[i]);
+            let mut expected = vec![1, x];
+            expected.extend_from_slice(&y);
+            expected.extend_from_slice(&checksum(x, &y));
+            assert_eq!(unhex(SHARES_HEX[i]), expected);
+            let made = shamir_share_from_point(x, &y).unwrap();
+            assert_eq!(*made.to_bytes(), expected);
+        }
+    }
+
+    /// zid 0.4.0 shares are refused since 0.9.0, as hex and as bytes.
+    #[test]
+    fn stored_0_4_0_shares_are_refused() {
+        for old in SHARES_0_4_0_HEX {
+            assert!(matches!(
+                ShamirShare::from_hex(old),
+                Err(CryptoError::ShamirRecoveryFailed(_))
+            ));
+            assert!(matches!(
+                ShamirShare::from_bytes(&unhex(old)),
+                Err(CryptoError::ShamirRecoveryFailed(_))
+            ));
+        }
+    }
+
+    /// The stored shares recover the pinned identity, checked
     /// against its fingerprint. The version 2 fingerprint that 0.4.0
     /// stored with them does not decode, so it cannot be the expected
     /// identity.
@@ -1607,7 +1680,6 @@ fn capability_bits() {
     assert_eq!(C::FULL_DEVICE.bits(), 0xff);
     assert_eq!(C::SERVICE_MACHINE.bits(), 0x23);
     assert_eq!(C::LIMITED_DEVICE.bits(), 0x13);
-    assert_eq!(C::SERVICE_ACCESS.bits(), 0x23);
     assert_eq!(C::all().bits(), 0xff);
     assert_eq!(
         C::FULL_DEVICE.to_string_vec(),

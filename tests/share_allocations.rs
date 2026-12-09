@@ -122,14 +122,6 @@ fn shares() -> Vec<ShamirShare> {
     shamir_split_from_seed(&secret, 3, 2, &[7u8; 32]).unwrap()
 }
 
-/// A zid 0.4.0 share (`index ‖ y ‖ x`, 34 bytes) in hex.
-fn legacy_hex() -> String {
-    let mut text = String::from("05");
-    text.push_str(&"a7".repeat(32));
-    text.push_str("09");
-    text
-}
-
 #[test]
 fn the_counter_sees_growth() {
     let (_, allocations, reallocations) = counted(|| {
@@ -145,10 +137,9 @@ fn the_counter_sees_growth() {
 
 #[test]
 fn decoding_a_share_from_hex_does_not_touch_the_heap() {
-    let version_1 = shares()[0].to_hex();
-    let upper = version_1.to_uppercase();
-    let legacy = legacy_hex();
-    for text in [version_1.as_str(), upper.as_str(), legacy.as_str()] {
+    let lower = shares()[0].to_hex();
+    let upper = lower.to_uppercase();
+    for text in [lower.as_str(), upper.as_str()] {
         let (share, allocations, reallocations) = counted(|| ShamirShare::from_hex(text));
         assert!(share.is_ok());
         assert_eq!((allocations, reallocations), (0, 0), "{} chars", text.len());

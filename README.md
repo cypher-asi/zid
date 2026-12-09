@@ -25,6 +25,12 @@ one version of each format. Keys did not change. Certificates must be
 reissued: see [Upgrading to 0.8.0](#upgrading-to-080), `CHANGELOG.md` and
 [Tracking the-grid](#tracking-the-grid).
 
+0.9.0 brings 0.7.1 and 0.8.0 onto the main line together with their
+tests, fuzzing and CI, and removes the last two things kept for old
+callers: the shares of zid 0.4.0 no longer decode, and the
+`SERVICE_ACCESS` alias is gone. Keys did not change. See
+[Upgrading to 0.9.0](#upgrading-to-090).
+
 0.4.0 is not compatible with 0.3 or earlier. Ed25519 and X25519 are gone, and
 the same NeuralKey derives different keys. See `CHANGELOG.md`.
 
@@ -135,15 +141,14 @@ integers have no prefix and are big-endian.
 | `SignedEnvelope` | `version (1) = 1 ‖ message id (16) ‖ enc: ML-KEM-1024 ciphertext (1568) ‖ signature (4628) ‖ AES-256-GCM ciphertext and tag (plaintext + 16)` | 6229 + plaintext |
 | `Transcript` | `lp(field_1) ‖ lp(field_2) ‖ …` | 4 per field + fields |
 | `ShamirShare` | `0x01 ‖ x (1, non-zero) ‖ y (32) ‖ checksum (4)` (or hex), written by `shamir_split` | 38 |
-| `ShamirShare` from 0.4.0 | `index (1, non-zero) ‖ y (32) ‖ x (1, non-zero)` (or hex), still read | 34 |
 
 `alg_id` is 1 for ML-DSA-87 (`SignatureAlgorithm`) and 1 for ML-KEM-1024
 (`KemAlgorithm`); both enums are `#[non_exhaustive]`. A share's checksum
 is the first 4 bytes of
 SHA-512(`"zid:shamir-share:v1" ‖ 0x01 ‖ x ‖ y`); it catches typing and
-storage errors, not tampering. Shares of any other length, or with x = 0,
-are refused. A new share's index is its x-coordinate; a 0.4.0 share's
-index is a label that recovery ignores. With the `serde` feature a
+storage errors, not tampering. Shares of any other length (the 34-byte
+shares of zid 0.4.0 included), or with x = 0, are refused. A share's index
+is its x-coordinate. With the `serde` feature a
 `Signature` serializes as its tagged bytes and is decoded strictly.
 
 The input of a fingerprint is a list of `lp` fields, with role 1 for an
@@ -445,11 +450,28 @@ another identity. Pass a fingerprint you already trust.
 `identity_from_shares` returns the recovered identity without checking it,
 for when there is nothing to compare with yet. `ShamirShare` is not
 `Clone` (copy one with `from_bytes(&share.to_bytes())`), and `to_hex`
-returns a `Zeroizing<String>`. `from_hex` takes exactly 76 hex characters
-(68 for a 0.4.0 share), upper or lower case, with no whitespace; it decodes
+returns a `Zeroizing<String>`. `from_hex` takes exactly 76 hex characters,
+upper or lower case, with no whitespace; it decodes
 without tables or branches on the digits, into a fixed buffer that is
 wiped, and its errors never quote the input. The string you pass in is
 yours to wipe.
+
+## Upgrading to 0.9.0
+
+Keys, fingerprints, signatures, certificates and envelopes are as in
+0.8.0. Two things that 0.8.0 still accepted are gone:
+
+| Stored by | What | In 0.9.0 | Before upgrading |
+|-----------|------|----------|------------------|
+| 0.4.0 | Shamir shares (34 bytes, 68 hex characters, no checksum) | `ShamirShare::from_bytes` and `from_hex` refuse them | With zid 0.5.0 to 0.8.0, recombine them under the expected identity (`verify_shares`), split the root secret again with `shamir_split` and hand out the new shares. The root secret, and so every key, stays the same. |
+| any | Code naming `MachineKeyCapabilities::SERVICE_ACCESS` | Does not compile | Use `SERVICE_MACHINE`: it has the same bits (`0x23`). |
+
+Coming from 0.7 or earlier, convert with zid 0.7 first, as the next
+section says; 0.8.0 was never published, so there is no 0.8 release to
+stop at.
+
+`ShamirShare::index` is now always the share's x-coordinate, and its
+`Debug` output no longer names an encoding.
 
 ## Upgrading to 0.8.0
 
@@ -484,7 +506,8 @@ Changes in calls:
   the input of a derivation of your own.
 - `FingerprintVersion`, `Fingerprint::version` and `Fingerprint::V2_LEN`
   are gone. Every `Fingerprint` is version 3.
-- Shares written by zid 0.4.0 (34 bytes) are still read.
+- Shares written by zid 0.4.0 (34 bytes) were still read by 0.8.0. 0.9.0
+  refuses them: see above.
 - Rust 1.88 or later.
 
 The `did:zid:` strings went in 0.6.0. To convert those, parse each one
@@ -621,8 +644,8 @@ The full post-quantum review of zid 0.4.0, dependencies and code, with
 what was checked and what was not, and the final status of every finding
 in 0.5.0, is in
 [`docs/security-review-post-quantum.md`](docs/security-review-post-quantum.md).
-The same record has the review of 0.7.0 that led to 0.7.1 and 0.8.0 and
-the checks added since. zid has had no outside audit;
+The same record has the review of 0.7.0 that led to 0.7.1 and 0.8.0, and
+the checks added since, which 0.9.0 releases. zid has had no outside audit;
 [`docs/audit-scope.md`](docs/audit-scope.md) says what one should cover.
 The dependency tree contains no classical public-key cryptography, and
 `deny.toml` keeps it that way: it bans the known classical crates by
@@ -637,8 +660,8 @@ both minimal-versions resolutions, the fuzz targets of `fuzz/` for 30
 seconds each and part of the unit tests under Miri on every change. Daily
 it runs the advisory checks, and the long forms: the property tests from
 a new seed, the fuzz targets for 15 minutes each, the timing test and
-the slow unit tests under Miri. The workflows have not run on a host
-yet; the commands were run by hand.
+the slow unit tests under Miri. Their commands were run by hand for each
+release; no run of the workflows on a hosted runner is recorded yet.
 
 ## Minimum supported Rust version
 
@@ -662,7 +685,7 @@ grid commit `ce78353` (2026-12-06). From 0.5.0 zid diverges from the-grid
   as not taken, with the reason. For 0.5.0 the grid was checked up to
   `3bee265`; its one change since `42336fa`, taking `rust-version` from
   the grid workspace, was not taken.
-- `Cargo.toml` is this crate's own: version 0.8.0 (this repo released a
+- `Cargo.toml` is this crate's own: version 0.9.0 (this repo released a
   different 0.3.0, so the grid's crate became 0.4.0 here), MSRV 1.88,
   dependency floors, and an empty `[workspace]` table so the crate builds
   inside another workspace.

@@ -2,8 +2,8 @@
 //!
 //! The field is the one AES uses: polynomials over GF(2) modulo
 //! `x^8 + x^4 + x^3 + x + 1` (0x11b). It is the field of the
-//! `shamir-vault` crate that zid 0.4.0 used, so shares made by 0.4.0 still
-//! combine; the tests pin that against `shamir-vault`'s exponent table.
+//! `shamir-vault` crate that zid 0.4.0 used; the tests pin that against
+//! `shamir-vault`'s exponent table.
 //! Addition is xor and is written at the call sites.
 //!
 //! Invariants:
@@ -114,8 +114,8 @@ mod tests {
     }
 
     /// The first entries of `EXP_TABLE` in `shamir-vault` 1.3 (powers of
-    /// the generator 0xe5). Matching them shows this is the field 0.4.0
-    /// shares were made in.
+    /// the generator 0xe5). Matching them shows this is the field zid
+    /// 0.4.0 made shares in, which zid has used ever since.
     #[test]
     fn powers_of_generator_match_shamir_vault() {
         const EXP_TABLE_START: [u8; 16] = [

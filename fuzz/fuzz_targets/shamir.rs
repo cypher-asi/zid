@@ -2,8 +2,9 @@
 //!
 //! The first byte picks one of two cases.
 //!
-//! **Combine.** The rest is cut into 34-byte shares (`index ‖ y ‖ x`, the
-//! encoding without a checksum, so every `y` is reachable). `combine`
+//! **Combine.** The rest is cut into 33-byte points (`x ‖ y`), made into
+//! shares by `zid::testkit::shamir_share_from_point` (which refuses x = 0)
+//! so that every `y` is reachable without forging a checksum. `combine`
 //! must succeed exactly when there are 2 to 255 shares with distinct x,
 //! and then return what `zid_fuzz::reference_combine` computes from the
 //! same points.
@@ -16,32 +17,34 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use zid::testkit::shamir_split_from_seed;
+use zid::testkit::{shamir_share_from_point, shamir_split_from_seed};
 use zid::{shamir_combine, ShamirShare};
 use zid_fuzz::{reference_combine, Input};
 
-const LEGACY_LEN: usize = 34;
+/// `x ‖ y`.
+const POINT_LEN: usize = 33;
 
-/// `(x, y)` of a share, read from its encoding.
+/// `(x, y)` of a share, read from its encoding `0x01 ‖ x ‖ y ‖ checksum`.
 fn point(share: &ShamirShare) -> (u8, [u8; 32]) {
     let bytes = share.to_bytes();
-    let (x, y) = match bytes.len() {
-        // `index ‖ y ‖ x`
-        LEGACY_LEN => (bytes[33], &bytes[1..33]),
-        // `0x01 ‖ x ‖ y ‖ checksum`
-        38 => (bytes[1], &bytes[2..34]),
-        other => panic!("a share of {other} bytes"),
-    };
-    (x, y.try_into().expect("32 bytes"))
+    assert_eq!(bytes.len(), 38, "a share of {} bytes", bytes.len());
+    assert_eq!(bytes[0], 1, "a share of version {}", bytes[0]);
+    (bytes[1], bytes[2..34].try_into().expect("32 bytes"))
 }
 
 fn combine_case(mut input: Input<'_>) {
     let shares: Vec<ShamirShare> = input
         .rest()
-        .as_chunks::<LEGACY_LEN>()
+        .as_chunks::<POINT_LEN>()
         .0
         .iter()
-        .filter_map(|chunk| ShamirShare::from_bytes(chunk).ok())
+        .filter_map(|chunk| {
+            let (&x, y) = chunk.split_first_chunk::<1>()?;
+            let y: &[u8; 32] = y.try_into().ok()?;
+            let share = shamir_share_from_point(x[0], y).ok()?;
+            assert_eq!(point(&share), (x[0], *y), "the share holds its point");
+            Some(share)
+        })
         .collect();
     let points: Vec<_> = shares.iter().map(point).collect();
     assert!(

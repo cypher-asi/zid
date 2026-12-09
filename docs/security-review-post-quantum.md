@@ -1865,22 +1865,30 @@ findings for the-grid; proposal 19 now records them.
 Not done here, because each needs an account, a key, a setting on the
 host or a decision to spend:
 
-- **Nothing is pushed or tagged.** The work is on four local branches,
-  each starting from the one before: `harden/phase-2-0.7.1` (ends in the
-  0.7.1 release commit), `harden/phase-3-0.8.0` (ends in the 0.8.0
-  release commit), `harden/phase-4-assurance` and
-  `harden/phase-5-record`. `origin/master`, the default branch, is four
-  commits behind `origin/main` and is its ancestor, so one branch can
-  hold the releases without a merge: fast-forward it to the reviewed
-  head, make it the default and delete the other.
+- **The releases are on `main`.** The hardening work was done on four
+  local branches, each starting from the one before:
+  `harden/phase-2-0.7.1` (ends in the 0.7.1 release commit),
+  `harden/phase-3-0.8.0` (ends in the 0.8.0 release commit),
+  `harden/phase-4-assurance` and `harden/phase-5-record`. They landed on
+  `main` together, through the merge queue, as zid 0.9.0, which also
+  removed the reader of 0.4.0 shares and the `SERVICE_ACCESS` alias.
+  `origin/master`, the default branch, is behind `origin/main` and is its
+  ancestor: fast-forward it to `main`, or make `main` the default and
+  delete `master`.
 - **No release has a tag**, signed or not; the repository has no tags
-  at all and no signing key is configured. Tag the two release commits
+  at all and no signing key is configured. Tag the 0.9.0 merge on `main`
+  (and, if wanted, the 0.7.1 and 0.8.0 release commits in its history)
   with a signed tag once a key is.
 - **Branch protection**, required reviews and required signed commits
   are settings on the host.
-- **The workflows have never run.** Their commands were run by hand; the
-  first push will show what differs on a hosted runner (the timing test
-  on a shared machine above all).
+- **No workflow run is recorded.** Their commands were run by hand; the
+  first run on a hosted runner will show what differs there (the timing
+  test on a shared machine above all).
+- **The compiled-code record was not redone for 0.9.0.** Its only code
+  change removes the 0.4.0 share decoder (and adds a `testkit`
+  constructor); "Compiled code inspected for zid 0.8.0" still describes
+  the other functions it covers. Read the release build of
+  `src/sharing/shamir.rs` again before relying on that record for 0.9.0.
 - **The two requests to RustCrypto** under finding L7 are written and
   not filed.
 - **An outside audit.** `docs/audit-scope.md` says what to ask for.
