@@ -40,6 +40,8 @@ pub mod keys;
 pub(crate) mod ops;
 #[cfg(feature = "shamir")]
 pub(crate) mod sharing;
+#[cfg(test)]
+mod standard_vectors;
 pub mod transcript;
 pub mod types;
 pub(crate) mod wire;

@@ -56,3 +56,46 @@ published HPKE post-quantum test vectors
 ML-KEM-1024 / HKDF-SHA384 / AES-256-GCM, base mode), with the vector's
 small values inline in `src/ops/hpke.rs` and `tests/it/hpke.rs`. A mismatch
 there means zid's HPKE no longer interoperates.
+
+## Published vectors (`standard/`)
+
+`standard/` holds test vectors that zid did not produce: NIST ACVP and
+Wycheproof vectors for ML-KEM-1024, ML-DSA-87 and HPKE base mode with
+ML-KEM-1024 / HKDF-SHA384 / AES-256-GCM. `src/standard_vectors.rs` runs
+them through the functions zid itself calls (added in 0.7.1).
+
+| File | Cases | Checks |
+| --- | --- | --- |
+| `acvp_mlkem1024_keygen.txt` | 25 | seed `d ‖ z` gives the encapsulation key |
+| `acvp_mlkem1024_encap.txt` | 25 | key and `m` give the ciphertext and shared secret |
+| `acvp_mlkem1024_ek_check.txt` | 10 | encapsulation keys that must be accepted or refused |
+| `acvp_mldsa87_keygen.txt` | 25 | seed gives the verifying key |
+| `acvp_mldsa87_sigver.txt` | 15 | signatures with a context that must verify or fail |
+| `wycheproof_mlkem1024_keygen_seed.txt` | 100 | seed gives the encapsulation key |
+| `wycheproof_mlkem1024_decaps.txt` | 202 | decapsulation, implicit rejection, wrong lengths |
+| `wycheproof_mlkem1024_encaps.txt` | 269 | encapsulation, unreduced and wrong-length keys |
+| `wycheproof_mldsa87_verify.txt` | 241 | boundary signatures, bad hints, norms, contexts, keys |
+| `wycheproof_hpke_mlkem1024_encap.txt` | 22 | HPKE sender side with fixed `ikmE` |
+| `wycheproof_hpke_mlkem1024_decrypt.txt` | 45 | HPKE recipient side, altered `enc`, ciphertext, `info`, `aad` |
+
+Sources, pinned by commit in `tools/convert_standard_vectors.py` and named
+with the SHA-256 of the source file in each file's header:
+
+- <https://github.com/usnistgov/ACVP-Server> at `c719d09ba78c58c8a2083f0967c23fafb2e088bc`,
+  `gen-val/json-files/*/internalProjection.json`.
+- <https://github.com/C2SP/wycheproof> at `c0cfeee0654850a5f407628a00381e6e685227cd`,
+  `testvectors_v1/`.
+
+The converter keeps only the ML-KEM-1024 and ML-DSA-87 groups, drops
+fields zid has no use for (expanded private keys, DER encodings) and
+rewrites the JSON as `key = value` lines so the tests need no JSON
+parser. It changes no value. To refresh from a newer upstream commit,
+change the two commit ids in the script and run it with `--fetch`.
+
+**These tests gate every change of the `ml-kem` and `ml-dsa` pins**: run
+them before and after, and do not update if one fails.
+
+Not covered by published vectors: signing known answers (zid signs hedged
+only, so its signatures are not reproducible), the ACVP pre-hash and
+internal-interface groups (zid does not offer them), and Wycheproof's HPKE
+multi-message sequences (zid is single shot).

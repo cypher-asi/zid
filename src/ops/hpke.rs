@@ -303,7 +303,7 @@ impl SealedEnvelope {
 }
 
 /// `SealBase` after the encapsulation.
-fn seal_encapsulated(
+pub(crate) fn seal_encapsulated(
     encapsulated: (SharedSecret, EncapBundle),
     info: &[u8],
     aad: &[u8],
@@ -313,6 +313,21 @@ fn seal_encapsulated(
     let schedule = key_schedule(&SUITE, shared.expose_raw(), info)?;
     let ciphertext = schedule.seal(aad, plaintext)?;
     SealedEnvelope::from_parts(enc, ciphertext)
+}
+
+/// `OpenBase` on the raw parts another implementation exchanges, for the
+/// published vectors in `standard_vectors`.
+#[cfg(test)]
+pub(crate) fn open_parts(
+    recipient: &MachineKeyPair,
+    enc: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    ciphertext: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    let enc = EncapBundle::new(KemAlgorithm::MlKem1024, enc.to_vec())?;
+    let envelope = SealedEnvelope::from_parts(enc, ciphertext.to_vec())?;
+    recipient.open(info, aad, &envelope)
 }
 
 impl MachinePublicKey {
