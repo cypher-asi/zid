@@ -11,12 +11,20 @@
 //!
 //! The allowlist of crate names in `deny.toml` must be the ledger's crates
 //! too, so that `cargo deny` admits exactly what the ledger describes.
+//!
+//! The fuzz targets in `fuzz/` are a package with a lock file of its own.
+//! It must lock every package it shares with zid at zid's version (what
+//! is fuzzed is what ships), list the rest in `fuzz/README.md`, and keep
+//! zid's cargo-deny policy.
 
 use std::collections::BTreeSet;
 
 const LOCK: &str = include_str!("../Cargo.lock");
 const LEDGER: &str = include_str!("../docs/dependency-ledger.md");
 const DENY: &str = include_str!("../deny.toml");
+const FUZZ_LOCK: &str = include_str!("../fuzz/Cargo.lock");
+const FUZZ_LEDGER: &str = include_str!("../fuzz/README.md");
+const FUZZ_DENY: &str = include_str!("../fuzz/deny.toml");
 
 const ROLES: [&str; 6] = [
     "shipped",
@@ -29,12 +37,17 @@ const ROLES: [&str; 6] = [
 
 /// `(name, version)` of every `[[package]]` in Cargo.lock except zid.
 fn locked() -> BTreeSet<(String, String)> {
+    packages(LOCK)
+}
+
+/// `(name, version)` of every `[[package]]` in a lock file except zid.
+fn packages(lock: &str) -> BTreeSet<(String, String)> {
     let quoted = |line: &str, key: &str| -> Option<String> {
         let rest = line.strip_prefix(key)?.strip_prefix(" = \"")?;
         Some(rest.strip_suffix('"')?.to_owned())
     };
     let mut out = BTreeSet::new();
-    for package in LOCK.split("[[package]]").skip(1) {
+    for package in lock.split("[[package]]").skip(1) {
         let mut lines = package.lines().filter(|line| !line.is_empty());
         let name = lines.next().and_then(|line| quoted(line, "name"));
         let version = lines.next().and_then(|line| quoted(line, "version"));
@@ -50,12 +63,18 @@ fn locked() -> BTreeSet<(String, String)> {
 
 /// The rows between the ledger markers, as their cells.
 fn ledger_rows() -> Vec<Vec<String>> {
-    let (_, rest) = LEDGER
-        .split_once("<!-- ledger:begin -->")
-        .expect("ledger:begin marker");
+    table_rows(LEDGER, "ledger")
+}
+
+/// The rows of the table between `<!-- {marker}:begin -->` and
+/// `<!-- {marker}:end -->`, as their cells.
+fn table_rows(document: &str, marker: &str) -> Vec<Vec<String>> {
+    let (_, rest) = document
+        .split_once(&format!("<!-- {marker}:begin -->"))
+        .expect("begin marker");
     let (table, _) = rest
-        .split_once("<!-- ledger:end -->")
-        .expect("ledger:end marker");
+        .split_once(&format!("<!-- {marker}:end -->"))
+        .expect("end marker");
     table
         .lines()
         .filter(|line| line.starts_with('|'))
@@ -148,4 +167,96 @@ fn dependency_ledger_matches_cargo_lock() {
          Review the change (changelog, advisories, published vectors), then \
          update the ledger row. See the rules at the top of the ledger."
     );
+}
+
+#[test]
+fn dependency_ledger_covers_the_fuzz_lock() {
+    let zid = locked();
+    let fuzz = packages(FUZZ_LOCK);
+    assert!(fuzz.len() > 40, "fuzz/Cargo.lock was not parsed");
+    let zid_names: BTreeSet<&str> = zid.iter().map(|(name, _)| name.as_str()).collect();
+
+    // A package of both lock files has zid's version in both.
+    let moved: Vec<_> = fuzz
+        .iter()
+        .filter(|package| zid_names.contains(package.0.as_str()) && !zid.contains(package))
+        .collect();
+    assert!(
+        moved.is_empty(),
+        "fuzz/Cargo.lock locks these at another version than Cargo.lock: {moved:?}\n\
+         Move them with `cargo update --manifest-path fuzz/Cargo.toml -p NAME --precise VERSION`."
+    );
+
+    // The others are the rows of fuzz/README.md.
+    let extra: BTreeSet<(String, String)> = fuzz
+        .into_iter()
+        .filter(|(name, _)| !zid_names.contains(name.as_str()) && name != "zid-fuzz")
+        .collect();
+    let mut listed = BTreeSet::new();
+    for row in table_rows(FUZZ_LEDGER, "fuzz-ledger") {
+        let [name, version, pulled_in_by, what, history] = row.as_slice() else {
+            panic!("fuzz ledger row does not have five cells: {row:?}");
+        };
+        for cell in [pulled_in_by, what, history] {
+            assert!(!cell.is_empty(), "fuzz ledger: {name} has an empty cell");
+        }
+        listed.insert((name.trim_matches('`').to_owned(), version.clone()));
+    }
+    assert_eq!(
+        extra, listed,
+        "the table in fuzz/README.md (right) does not list the packages that only \
+         fuzz/Cargo.lock has (left)"
+    );
+}
+
+#[test]
+fn fuzz_deny_toml_is_zids_policy() {
+    // The same lines, apart from the header comment, the marked license
+    // exception, the allowlist and blank lines.
+    let policy = |config: &str| -> Vec<String> {
+        let (_, body) = config.split_once("\n[graph]\n").expect("[graph]");
+        let body = match body.split_once("# fuzz-only:begin\n") {
+            Some((before, rest)) => {
+                let (_, after) = rest.split_once("# fuzz-only:end\n").expect("fuzz-only:end");
+                format!("{before}{after}")
+            }
+            None => body.to_owned(),
+        };
+        let (before, rest) = body.split_once("\nallow = [\n").expect("first allow list");
+        let (licenses, rest) = rest.split_once("\n[bans]\n").expect("[bans]");
+        let (bans, rest) = rest.split_once("\nallow = [\n").expect("allowlist");
+        let (_, after) = rest.split_once("\n]\n").expect("end of the allowlist");
+        format!("{before}\n{licenses}\n{bans}\n{after}")
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let (zid, fuzz) = (policy(DENY), policy(FUZZ_DENY));
+    for (number, (ours, theirs)) in zid.iter().zip(&fuzz).enumerate() {
+        assert_eq!(
+            ours, theirs,
+            "deny.toml and fuzz/deny.toml differ at policy line {number}"
+        );
+    }
+    assert_eq!(zid.len(), fuzz.len());
+    // The comparison covered the bans and the sources, not two empty lists.
+    for needle in ["curve25519-dalek", "unknown-registry", "yanked"] {
+        assert!(zid.iter().any(|line| line.contains(needle)), "{needle}");
+    }
+
+    // The fuzz allowlist is the packages of fuzz/Cargo.lock, without the
+    // ones that zid's ledger marks as never built.
+    let lock_only: BTreeSet<String> = ledger_rows()
+        .into_iter()
+        .filter(|row| row[2] == "lock-only")
+        .map(|row| row[0].trim_matches('`').to_owned())
+        .collect();
+    let mut expected: BTreeSet<String> = packages(FUZZ_LOCK)
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| !lock_only.contains(name))
+        .collect();
+    expected.insert("zid".to_owned());
+    assert_eq!(allowlist(FUZZ_DENY, "\n[bans]\n"), expected);
 }

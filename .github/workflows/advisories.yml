@@ -34,3 +34,6 @@ jobs:
       - run: cargo +stable install --locked cargo-deny --version "$CARGO_DENY_VERSION"
       - run: cargo audit --deny warnings
       - run: cargo deny --all-features check
+      # The lock file of the fuzz targets, under the same policy.
+      - run: cargo audit --deny warnings --file fuzz/Cargo.lock
+      - run: cargo deny --manifest-path fuzz/Cargo.toml --config fuzz/deny.toml check

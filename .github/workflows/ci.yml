@@ -5,9 +5,9 @@ name: CI
 #
 # Supply chain of this workflow itself: the only action used is
 # actions/checkout, pinned to a commit. Toolchains come from the rustup
-# that the runner image ships, and cargo-audit and cargo-deny are built
-# from crates.io at fixed versions with their own lock files. No caches
-# are restored, so one run cannot hand build output to another.
+# that the runner image ships, and cargo-audit, cargo-deny and cargo-fuzz
+# are built from crates.io at fixed versions with their own lock files.
+# No caches are restored, so one run cannot hand build output to another.
 
 on:
   push:
@@ -30,6 +30,11 @@ env:
   MSRV: "1.88.0"
   CARGO_AUDIT_VERSION: "0.23.0"
   CARGO_DENY_VERSION: "0.22.3"
+  CARGO_FUZZ_VERSION: "0.13.2"
+  # The nightly toolchain of the fuzz and Miri jobs (rustc 1.95.0-nightly).
+  # Fixed, so that a failure can be reproduced and a new nightly cannot
+  # break a run; raise it on purpose. Keep in sync with assurance.yml.
+  NIGHTLY: nightly-2026-02-22
 
 jobs:
   lint:
@@ -99,6 +104,43 @@ jobs:
       - run: cargo +stable install --locked cargo-deny --version "$CARGO_DENY_VERSION"
       - run: cargo audit --deny warnings
       - run: cargo deny --all-features check
+      # The fuzz targets are a package with its own lock file: the same
+      # advisory check, and zid's policy with the fuzzing tools added
+      # (tests/dependency_ledger.rs keeps the two policies the same).
+      - run: cargo audit --deny warnings --file fuzz/Cargo.lock
+      - run: cargo deny --manifest-path fuzz/Cargo.toml --config fuzz/deny.toml check
+
+  fuzz:
+    # fuzz/README.md lists the targets and what each one asserts. Here
+    # every target starts from its seed corpus and runs for 30 seconds:
+    # enough to show that the targets build, that the seeds pass, and to
+    # catch a shallow failure. assurance.yml runs them for 15 minutes each.
+    name: fuzz, 30 seconds per target
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - run: rustup toolchain install "$NIGHTLY" --profile minimal --no-self-update
+      - run: cargo +stable install --locked cargo-fuzz --version "$CARGO_FUZZ_VERSION"
+      - run: cargo +stable fmt --manifest-path fuzz/Cargo.toml -- --check
+      - run: cargo +stable clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
+      - run: fuzz/run.sh 30
+        env:
+          ZID_FUZZ_TOOLCHAIN: ${{ env.NIGHTLY }}
+      # cargo-fuzz has no --locked: fail if the build changed the lock file.
+      - run: git diff --exit-code -- fuzz/Cargo.lock
+      # The failing input, when it is too long for libFuzzer to print.
+      - if: failure()
+        run: |
+          for file in fuzz/artifacts/*/*; do
+            [ -f "$file" ] || continue
+            echo "== $file (base64)"
+            base64 -w 0 "$file"
+            echo
+          done
 
   minimal-versions:
     # A dependent crate's lock file may resolve zid's requirements to the
