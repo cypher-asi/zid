@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-Tests, CI and one policy fix. The library's code is that of 0.8.0, and
-the version does not change.
+Tests, CI, documentation and one policy fix. The library's code is that
+of 0.8.0 (one comment in `src/sharing/gf256.rs` changed), and the version
+does not change.
 
 ### Fixed
 

@@ -11,7 +11,8 @@ been commissioned.
 ## What to audit
 
 The 0.8.0 release commit (`zid 0.8.0: README, CHANGELOG, review record,
-version`) or a later one that changes nothing under `src/`. About 7,100
+version`), or a later one that changes no code under `src/`; the commits
+after it so far change one comment there. About 7,100
 lines of Rust in `src/`, unit tests included, with
 `#![forbid(unsafe_code)]`. One target has been examined in compiled
 form: `x86_64-unknown-linux-gnu`, rustc 1.90.0, release profile.
