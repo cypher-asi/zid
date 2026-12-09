@@ -119,8 +119,8 @@ filed against the crate, and no security fix is known in any release.
 | `wit-bindgen` | 0.57.1 | shipped (target) | wasip2 | WASI preview 2 bindings, on `wasm32-wasip2` only | None |
 | `zerocopy` | 0.8.40 | tests | ppv-lite86 | Byte casts | RUSTSEC-2023-0074 (unsound `Ref` methods), fixed in 0.7.31; locked version is past it |
 | `zerocopy-derive` | 0.8.40 | tests | zerocopy | Procedural macro of zerocopy | None |
-| `zeroize` | 1.8.2 | shipped | zid and most RustCrypto crates above | Wiping secrets from memory | None |
-| `zeroize_derive` | 1.4.3 | build | zeroize, zid (floor only) | `Zeroize` and `ZeroizeOnDrop` derive macros | RUSTSEC-2021-0115 (`#[zeroize(drop)]` did nothing for enums), fixed in 1.1.1; locked version is past it |
+| `zeroize` | 1.9.2 | shipped | zid and most RustCrypto crates above | Wiping secrets from memory | No advisory. 1.9.1 made `Zeroizing`'s `Debug` opaque (1.8 derived it and printed the secret inside) and fixed a read of uninitialized memory in code that 1.9.0 had added; locked version has both. 1.9 protects a wipe of a slice with an empty `asm!` block that may read the memory, where `asm!` is stable, and with volatile writes elsewhere; the source was read before the move and `tests/share_allocations.rs` checks the result |
+| `zeroize_derive` | 1.5.0 | build | zeroize | `Zeroize` and `ZeroizeOnDrop` derive macros | RUSTSEC-2021-0115 (`#[zeroize(drop)]` did nothing for enums), fixed in 1.1.1; locked version is past it |
 <!-- ledger:end -->
 
 `zid` itself is the one package of `Cargo.lock` not listed.
@@ -135,7 +135,6 @@ Versions that are not the newest, and why. Rule 2 applies to each.
 | `proptest` | 1.11.0 | 1.12.0 | Needs Rust 1.88; tests only | No |
 | `rand` | 0.9.5 | 0.10.4 | proptest 1.11 uses 0.9; tests only | No: 0.9.5 is past RUSTSEC-2026-0097 |
 | `ctutils` | 0.4.8 | 0.4.9 | Not yet reviewed | No: the fix is in `CtLookup`, which nothing here calls |
-| `zeroize` | 1.8.2 | 1.9.2 | Not yet reviewed: 1.9 changed how a wipe is kept from being optimized away, the one thing this crate must get right | No fix is missing: those in 1.9.1 are to code added in 1.9.0. One hardening is: from 1.9.1 `Zeroizing` no longer prints the wrapped secret under `{:?}`. zid never formats one, but a caller holding a derived key could. **Decided with the 0.8.0 refresh**, after the source diff is read |
 | `getrandom` | 0.4.3 | 0.4.4 | Not yet reviewed | No: new targets, and fixes for ESP-IDF and WASI preview 1 |
 | `block-buffer` | 0.12.1 | 0.12.2 | Not yet reviewed | No: marks an internal trait method `unsafe` |
 
