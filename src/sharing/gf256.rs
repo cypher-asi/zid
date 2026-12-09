@@ -9,25 +9,38 @@
 //! Invariants:
 //! - No operation indexes a table or branches on an operand. Multiplication
 //!   is shift-and-xor with masks; inversion is a fixed chain of
-//!   multiplications. Secret bytes (the root key, polynomial coefficients
-//!   and share values) can be passed to either function.
-//! - Constant time holds for the source. The compiled code has not been
-//!   inspected and no timing has been measured.
+//!   multiplications.
+//! - **Secret bytes go in the first argument of [`mul`].** The callers in
+//!   `shamir` pass the secret value (a share value, a coefficient, the
+//!   running Horner value) as `a` and the public one (an x-coordinate, a
+//!   Lagrange basis) as `b`; [`inv`] is only ever given public values. Keep
+//!   it that way: see the next point for why the order matters.
+//! - Constant time holds for the source, and the compiler may undo it. In
+//!   the x86_64 release build of zid 0.7.0 (rustc 1.90) the masks derived
+//!   from `b` had been turned into conditional branches on the bits of
+//!   `b`, while `a` went through branch-free vector code. Since 0.7.1 both
+//!   masks pass through `core::hint::black_box`, which keeps the optimizer
+//!   from reasoning about their value; `black_box` is a hint, not a
+//!   guarantee, so the argument order above stays the rule. The builds
+//!   that were disassembled are listed in
+//!   `docs/security-review-post-quantum.md`. No timing has been measured.
+
+use core::hint::black_box;
 
 /// The low byte of the reduction polynomial 0x11b.
 const REDUCTION: u8 = 0x1b;
 
-/// Multiply `a` by `b` in GF(2^8).
+/// Multiply `a` by `b` in GF(2^8). A secret operand goes in `a`.
 pub(crate) fn mul(a: u8, b: u8) -> u8 {
     let mut a = a;
     let mut b = b;
     let mut product = 0u8;
     for _ in 0..8 {
         // All ones when the low bit of `b` is set, else zero.
-        let take = (b & 1).wrapping_neg();
+        let take = black_box((b & 1).wrapping_neg());
         product ^= a & take;
         // All ones when shifting `a` carries out of the top bit.
-        let carry = (a >> 7).wrapping_neg();
+        let carry = black_box((a >> 7).wrapping_neg());
         a = (a << 1) ^ (REDUCTION & carry);
         b >>= 1;
     }
