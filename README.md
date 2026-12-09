@@ -9,7 +9,9 @@ releases the fixes of a post-quantum security review as zid's own code:
 signing contexts, a bound KDF for shared secrets, enforced capabilities,
 zid's own Shamir engine with OS-random coefficients and identity-checked
 recovery, and version 3 fingerprints with identity-signed machine certificates.
-Keys did not change. 0.6.0 removes the `did:zid:` strings: use `Fingerprint`.
+Keys did not change. 0.6.0 removes the `did:zid:` strings: use `Fingerprint`. 0.7.0 adds HPKE
+(RFC 9180) with ML-KEM-1024 for encrypting to a machine key, and
+`Transcript` for unambiguous signed messages.
 For the changes since 0.5.0, including how to migrate
 stored identifiers, see [Migrating stored DIDs](#migrating-stored-dids),
 `CHANGELOG.md` and
@@ -53,6 +55,18 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
   public key. It is anonymous: the bundle does not identify or authenticate
   the sender. `SharedSecret::derive_key` turns the secret into a key bound
   to a purpose, the recipient's public keys and the bundle.
+- **SealedEnvelope (HPKE)**: `MachinePublicKey::seal` encrypts to a
+  machine key with HPKE (RFC 9180), base mode, single shot, in one suite:
+  ML-KEM-1024 (KEM `0x0042`, draft-ietf-hpke-pq), HKDF-SHA384 (`0x0002`)
+  and AES-256-GCM (`0x0002`). `MachineKeyPair::open` decrypts (it needs
+  `ENCRYPT`). `send_export` / `receive_export` establish a shared secret
+  without a payload. HPKE's `enc` is the raw ML-KEM ciphertext and the
+  recipient key the raw ML-KEM key, so other HPKE implementations of the
+  suite interoperate. Prefer it to building your own envelope from
+  `encapsulate` and `derive_key`.
+- **Transcript**: a list of fields, each behind its length as u32
+  big-endian, to build the messages you sign (or pass as HPKE `info` or
+  `aad`) without ambiguity.
 - **Fingerprint**: `fingerprint()` returns a 49-byte v3 fingerprint: `0x03`
   followed by SHA-384 over the key's role and its public keys with their
   algorithm ids. A machine fingerprint binds both public keys and is
@@ -99,6 +113,8 @@ integers have no prefix and are big-endian.
 | `MachinePublicKey` | `version (1) = 2 ‖ sig_alg (1) ‖ lp(ML-DSA-87 vk (2592)) ‖ kem_alg (1) ‖ lp(ML-KEM-1024 ek (1568))` | 4171 |
 | `MachinePublicKeyV1` (0.4.0, read only; 0.6.0 is the last release that has it) | `version (1) = 1 ‖ ML-DSA-87 vk (2592) ‖ ML-KEM-1024 ek (1568) ‖ caps (u32 LE) ‖ epoch (u64 LE)` | 4173 |
 | `MachineCertificate` | `version (1) = 1 ‖ lp(identity fingerprint (49)) ‖ identity_id (16) ‖ machine_id (16) ‖ epoch (u64 BE) ‖ caps (u32 BE) ‖ lp(machine fingerprint (49)) ‖ lp(signature (4628))` | 4783 |
+| `SealedEnvelope` | `version (1) = 1 ‖ enc: ML-KEM-1024 ciphertext (1568) ‖ AES-256-GCM ciphertext and tag (plaintext + 16)` | 1585 + plaintext |
+| `Transcript` | `lp(field_1) ‖ lp(field_2) ‖ …` | 4 per field + fields |
 | `ShamirShare` | `0x01 ‖ x (1, non-zero) ‖ y (32) ‖ checksum (4)` (or hex), written by `shamir_split` | 38 |
 | `ShamirShare` from 0.4.0 | `index (1, non-zero) ‖ y (32) ‖ x (1, non-zero)` (or hex), still read | 34 |
 
@@ -144,6 +160,12 @@ lp("zid:v3:kem-derive-key") ‖ lp(purpose)
   ‖ lp(kem_alg ‖ ciphertext)                               (the bundle)
   ‖ N as u32 big-endian
 ```
+
+`SealedEnvelope` version 1 is HPKE base mode with suite id
+`"HPKE" ‖ 0x0042 ‖ 0x0002 ‖ 0x0002`, sequence number 0 (one message per
+encapsulation), and `info`, `aad` passed through unchanged. It is checked
+against the test vectors of draft-ietf-hpke-pq (appendix A.3) and the key
+schedule against RFC 9180. Exported secrets are 16 to 64 bytes.
 
 ## Features
 
@@ -251,6 +273,40 @@ public.verify(&ctx, b"payload", &sig)?;
 # Ok::<(), zid::CryptoError>(())
 ```
 
+### Encrypting to a machine key (HPKE)
+
+```rust
+use zid::{
+    derive_machine_keypair, IdentityId, MachineId, MachineKeyCapabilities, NeuralKey,
+    SealedEnvelope, Transcript,
+};
+
+let nk = NeuralKey::generate()?;
+let machine = derive_machine_keypair(
+    &nk,
+    IdentityId::new([1; 16]),
+    MachineId::new([2; 16]),
+    0,
+    MachineKeyCapabilities::FULL_DEVICE,
+)?;
+// Check the machine's certificate before sealing to its public key.
+let public = machine.public_key();
+
+// Bind the envelope to the protocol and purpose with HPKE `info`.
+let info = Transcript::from_fields(&[b"example-protocol/v1", b"backup-delivery"])?;
+let envelope = public.seal(info.as_bytes(), b"request-42", b"secret payload")?;
+
+let received = SealedEnvelope::from_bytes(&envelope.to_bytes())?;
+let plaintext = machine.open(info.as_bytes(), b"request-42", &received)?;
+assert_eq!(plaintext.as_slice(), b"secret payload");
+
+// A shared secret without a payload: send the bundle, keep the key.
+let (bundle, sender_key) = public.send_export::<32>(info.as_bytes(), b"session")?;
+let receiver_key = machine.receive_export::<32>(&bundle, info.as_bytes(), b"session")?;
+assert_eq!(*sender_key, *receiver_key);
+# Ok::<(), zid::CryptoError>(())
+```
+
 ### Shamir shares
 
 ```rust
@@ -322,7 +378,8 @@ returns a `Zeroizing<String>`.
 ## Security
 
 zid is post-quantum only. It uses the CNSA 2.0 algorithms for signatures
-and key establishment (ML-DSA-87 and ML-KEM-1024), with two caveats: v3
+and key establishment (ML-DSA-87 and ML-KEM-1024; HPKE with HKDF-SHA384
+and AES-256-GCM), with two caveats: v3
 fingerprints use SHA-384, but the v2 fingerprints accepted for migration
 use SHA3-256, which CNSA 2.0 does not approve as a
 general-purpose hash; and the implementations (the pre-1.0 `ml-dsa` and
@@ -357,6 +414,12 @@ fix):
   an unrelated secret for a ciphertext made for another key, so only an
   authenticated decryption with the derived key shows it was right; a
   sender who must be known signs the bundle under a signing context.
+- **HPKE envelopes are anonymous.** `seal` proves nothing about the
+  sender, and `open` fails with `DecryptionFailed` for any wrong key,
+  `info`, `aad` or byte. Sign the envelope (or a transcript naming it)
+  when the sender must be known. `receive_export` cannot detect a wrong
+  bundle (ML-KEM implicit rejection): confirm the exported key before
+  relying on it.
 - **Capabilities guard the holder, not the verifier.** `sign` refuses
   without `SIGN` and `decapsulate` without `ENCRYPT`, which stops mistakes
   by whoever holds the key. Trust a machine's capabilities and epoch only

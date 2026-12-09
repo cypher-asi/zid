@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.7.0
+
+Adds standardized post-quantum encryption to a machine key, and a
+transcript encoder for signed messages. Taken from a review of
+cypher-asi/zauth#1, which pins zid 0.5.0 and built both by hand. Nothing
+existing changes: keys, derivation, fingerprints and every encoding stay
+as in 0.6.0.
+
+### Added
+
+- **HPKE (RFC 9180) to a machine key.** `MachinePublicKey::seal(info,
+  aad, plaintext)` returns a `SealedEnvelope`; `MachineKeyPair::open`
+  decrypts it (needs `ENCRYPT`) into a zeroizing buffer.
+  `MachinePublicKey::send_export` / `MachineKeyPair::receive_export` give a
+  16- to 64-byte shared secret without a payload. One suite, base mode,
+  single shot: ML-KEM-1024 (KEM `0x0042`, draft-ietf-hpke-pq),
+  HKDF-SHA384 (`0x0002`) and AES-256-GCM (`0x0002`), all inside the CNSA
+  2.0 profile. Checked against the draft-ietf-hpke-pq-05 A.3 test vectors
+  (open, deterministic seal, key schedule, exports) and the RFC 9180 A.6.1
+  key schedule. Prefer it to an envelope of your own from `encapsulate`,
+  `derive_key` and a cipher.
+- `SealedEnvelope`: `version (1) = 1 ‖ enc (1568) ‖ ciphertext`, strict
+  `from_bytes`, and `from_parts` / `enc` / `ciphertext` to exchange the
+  parts with another HPKE implementation. Constants `HPKE_KEM_ID`,
+  `HPKE_KDF_ID`, `HPKE_AEAD_ID`, `SEALED_ENVELOPE_VERSION`,
+  `AES_256_GCM_TAG_LEN`.
+- `Transcript`: fields behind their length as u32 big-endian (the `lp`
+  rule of zid's own formats), with a fallible `push` instead of a panic.
+  It encodes zauth's `zero-auth/v1` frame byte for byte.
+- `CryptoError::EncryptionFailed` and `CryptoError::DecryptionFailed`
+  (the enum is `#[non_exhaustive]`).
+
+### Dependencies
+
+- `aes-gcm` 0.11.1 (default features off; `aes`, `alloc`, `zeroize`), the
+  digest 0.11 / cipher 0.5 generation that ml-dsa and ml-kem use. It brings
+  `aead`, `aes`, `cipher`, `ctr`, `ghash`, `polyval`, `universal-hash`,
+  `inout` and `cpubits`, all MIT OR Apache-2.0, with no duplicate versions.
+  MSRV stays 1.87 (`cargo +1.87 test --locked --all-features` passes).
+
 ## 0.6.0
 
 Removes the `did:zid:` string representation of fingerprints. Keys, key
