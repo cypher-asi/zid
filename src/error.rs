@@ -55,6 +55,16 @@ pub enum CryptoError {
         &'static str,
     ),
 
+    /// Authenticated encryption failed (the plaintext is too long for the
+    /// AEAD).
+    #[error("encryption failed")]
+    EncryptionFailed,
+
+    /// Authenticated decryption failed: the ciphertext was made for another
+    /// key or context, or was changed.
+    #[error("decryption failed")]
+    DecryptionFailed,
+
     /// A key's fingerprint does not match the expected fingerprint.
     #[error("fingerprint mismatch")]
     FingerprintMismatch,

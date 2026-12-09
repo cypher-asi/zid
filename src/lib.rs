@@ -20,7 +20,10 @@
 //! (`zid:v3:<role>:<purpose>`), so it is bound to the role of its key and
 //! the purpose it was made for. Keys from an encapsulated secret come from
 //! [`SharedSecret::derive_key`], bound to a purpose, the recipient and the
-//! bundle.
+//! bundle. [`MachinePublicKey::seal`] and [`MachineKeyPair::open`] are
+//! HPKE (RFC 9180) with ML-KEM-1024, HKDF-SHA384 and AES-256-GCM, for
+//! encrypting to a machine key in a standard way; [`Transcript`] builds the
+//! length-prefixed messages to sign or bind.
 //!
 //! With the `shamir` feature (default) the root secret can be split into
 //! threshold shares (coefficients from the OS RNG) and used ephemerally to
@@ -37,6 +40,7 @@ pub mod keys;
 pub(crate) mod ops;
 #[cfg(feature = "shamir")]
 pub(crate) mod sharing;
+pub mod transcript;
 pub mod types;
 pub(crate) mod wire;
 
@@ -58,6 +62,10 @@ pub use ops::encapsulation::{
     MAX_DERIVE_KEY_PURPOSE_LEN, MIN_DERIVED_KEY_LEN, ML_KEM_1024_CIPHERTEXT_LEN,
     ML_KEM_1024_ENCAPSULATION_KEY_LEN,
 };
+pub use ops::hpke::{
+    SealedEnvelope, AES_256_GCM_TAG_LEN, HPKE_AEAD_ID, HPKE_KDF_ID, HPKE_KEM_ID,
+    SEALED_ENVELOPE_VERSION,
+};
 pub use ops::signing::{
     Signature, SignatureAlgorithm, ML_DSA_87_SIGNATURE_LEN, ML_DSA_87_VERIFYING_KEY_LEN,
 };
@@ -69,6 +77,7 @@ pub use sharing::shares_api::{
     issue_machine_certificate_with_shares, sign_with_shares, verify_shares, IdentityBundle,
     IdentityInfo,
 };
+pub use transcript::Transcript;
 pub use types::{IdentityId, MachineId};
 
 /// Derive an [`IdentitySigningKey`] (ML-DSA-87) from a NeuralKey and identity ID.

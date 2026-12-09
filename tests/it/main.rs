@@ -4,6 +4,7 @@ mod certificates;
 mod derivation;
 mod encapsulation;
 mod fingerprints;
+mod hpke;
 mod shares;
 mod signatures;
 

@@ -273,6 +273,22 @@ impl MachinePublicKey {
         let bundle = EncapBundle::new(KemAlgorithm::MlKem1024, ct.to_vec())?;
         Ok((secret, bundle))
     }
+
+    /// FIPS 203 `Encaps_internal` with a caller-chosen `m`, for
+    /// known-answer tests only: a repeated or predictable `m` reveals the
+    /// shared secret.
+    #[cfg(test)]
+    pub(crate) fn encapsulate_with_m(
+        &self,
+        m: &[u8; 32],
+    ) -> Result<(SharedSecret, EncapBundle), CryptoError> {
+        let (ct, mut key) = self
+            .ml_kem
+            .encapsulate_deterministic(&ml_kem::B32::from(*m));
+        let secret = shared_secret(&mut key);
+        let bundle = EncapBundle::new(KemAlgorithm::MlKem1024, ct.to_vec())?;
+        Ok((secret, bundle))
+    }
 }
 
 impl MachineKeyPair {

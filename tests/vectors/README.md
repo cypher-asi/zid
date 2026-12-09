@@ -18,6 +18,8 @@ per line. Whitespace is ignored.
 | `identity_signature_ctx.hex` | 4628 | Tagged signature by the identity key under `zid:v3:identity:known-answer` (added in 0.5.0) |
 | `machine_signature_ctx.hex` | 4628 | Tagged signature by the machine key under `zid:v3:machine:known-answer` (added in 0.5.0) |
 | `machine_public_key_v2.hex` | 4171 | Version 2 machine public key: both keys behind their algorithm ids and u32 big-endian lengths (added in 0.5.0) |
+| `hpke_pk_r.hex` | 1568 | HPKE recipient ML-KEM-1024 encapsulation key `pkRm` of draft-ietf-hpke-pq-05 A.3 (added in 0.7.0, not produced by zid) |
+| `hpke_enc.hex` | 1568 | HPKE `enc` (ML-KEM-1024 ciphertext) of the same vector (added in 0.7.0) |
 | `machine_certificate.hex` | 4783 | Machine certificate issued by the identity key for the machine key, signed under `zid:v3:identity:machine-cert` (added in 0.5.0) |
 
 The two `_ctx` files were added for zid 0.5.0, which signs only under a
@@ -47,3 +49,10 @@ exact bytes must keep decoding and verifying.
 **A mismatch is a compatibility break.** Every user's keys, fingerprints or stored
 data would change. Fix the code, or introduce a new derivation version on
 purpose and keep the old one; never just regenerate these files.
+
+The two `hpke_*.hex` files are not zid outputs: they are copied from the
+published HPKE post-quantum test vectors
+(<https://github.com/hpkewg/hpke-pq/blob/main/test-vectors.json>, suite
+ML-KEM-1024 / HKDF-SHA384 / AES-256-GCM, base mode), with the vector's
+small values inline in `src/ops/hpke.rs` and `tests/it/hpke.rs`. A mismatch
+there means zid's HPKE no longer interoperates.

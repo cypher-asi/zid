@@ -1,6 +1,6 @@
 [package]
 name = "zid"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 rust-version = "1.87"
 # Resolver 3 picks dependency versions whose rust-version fits ours, so a
@@ -51,6 +51,11 @@ hkdf = "0.13.0"
 # Cargo.lock to the newest 0.11 and drop this comment.
 sha2 = "0.11.0"
 sha3 = "0.12.0"
+# AES-256-GCM, the AEAD of the HPKE suite (`MachinePublicKey::seal`). The
+# digest 0.11 / cipher 0.5 generation, like ml-dsa and ml-kem. 0.11.1 is
+# past RUSTSEC-2023-0096 (fixed in 0.10.3). Default features off: no
+# `getrandom` (HPKE nonces come from the key schedule, never from an RNG).
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
 subtle = "2.6.1"
 zeroize = { version = "1.8.2", features = ["derive"] }
 bitflags = "2.11.0"

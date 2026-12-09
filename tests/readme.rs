@@ -15,7 +15,7 @@ const THIS_FILE: &str = include_str!("readme.rs");
 
 /// How many `rust` code blocks the README holds. Guards against a fence
 /// parser that silently finds nothing.
-const README_RUST_BLOCKS: usize = 3;
+const README_RUST_BLOCKS: usize = 4;
 
 #[test]
 fn readme_identity_keys_and_fingerprints() -> Result<(), zid::CryptoError> {
@@ -106,6 +106,39 @@ fn readme_machine_keys_certificates_and_encapsulation() -> Result<(), zid::Crypt
 }
 
 #[cfg(feature = "shamir")]
+#[test]
+fn readme_encrypting_to_a_machine_key() -> Result<(), zid::CryptoError> {
+    use zid::{
+        derive_machine_keypair, IdentityId, MachineId, MachineKeyCapabilities, NeuralKey,
+        SealedEnvelope, Transcript,
+    };
+
+    let nk = NeuralKey::generate()?;
+    let machine = derive_machine_keypair(
+        &nk,
+        IdentityId::new([1; 16]),
+        MachineId::new([2; 16]),
+        0,
+        MachineKeyCapabilities::FULL_DEVICE,
+    )?;
+    // Check the machine's certificate before sealing to its public key.
+    let public = machine.public_key();
+
+    // Bind the envelope to the protocol and purpose with HPKE `info`.
+    let info = Transcript::from_fields(&[b"example-protocol/v1", b"backup-delivery"])?;
+    let envelope = public.seal(info.as_bytes(), b"request-42", b"secret payload")?;
+
+    let received = SealedEnvelope::from_bytes(&envelope.to_bytes())?;
+    let plaintext = machine.open(info.as_bytes(), b"request-42", &received)?;
+    assert_eq!(plaintext.as_slice(), b"secret payload");
+
+    // A shared secret without a payload: send the bundle, keep the key.
+    let (bundle, sender_key) = public.send_export::<32>(info.as_bytes(), b"session")?;
+    let receiver_key = machine.receive_export::<32>(&bundle, info.as_bytes(), b"session")?;
+    assert_eq!(*sender_key, *receiver_key);
+    Ok(())
+}
+
 #[test]
 fn readme_shamir_shares() -> Result<(), zid::CryptoError> {
     use zid::{

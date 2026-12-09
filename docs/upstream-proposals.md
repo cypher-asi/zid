@@ -1116,3 +1116,11 @@ need a format version and a migration.
 key derivation zid offers for this, `SharedSecret::derive_key`
 (HKDF-SHA-512, proposal 14), is inside the profile. The password KDF
 choice is the user's.
+
+**Update, zid 0.7.0.** zid now offers the envelope this proposal asks
+for: `MachinePublicKey::seal` / `MachineKeyPair::open`, HPKE (RFC 9180)
+with ML-KEM-1024, HKDF-SHA384 and AES-256-GCM, a fresh key and nonce per
+envelope from the HPKE key schedule. It came from reviewing
+cypher-asi/zauth#1, which hand-rolled the same pattern with
+XChaCha20-Poly1305. The grid's envelopes can move to it when they get
+their format version.
