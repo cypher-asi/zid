@@ -18,7 +18,9 @@ name = "zid"
 [features]
 default = ["serde", "shamir"]
 serde = ["dep:serde", "dep:serde_bytes"]
-shamir = ["dep:hex"]
+# Threshold shares of the root secret. Needs no extra dependency: the
+# GF(2^8) arithmetic and the hex encoding of shares are zid's own.
+shamir = []
 # Deterministic key derivation from raw seeds. Enable only from
 # `[dev-dependencies]`, never in a shipped build.
 testkit = []
@@ -67,7 +69,6 @@ bitflags = "2.11.0"
 thiserror = "2.0.18"
 
 # Optional deps gated by features
-hex = { version = "0.4.3", optional = true }
 serde = { version = "1.0.228", features = ["derive"], optional = true }
 serde_bytes = { version = "0.11.19", optional = true }
 

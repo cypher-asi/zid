@@ -41,6 +41,7 @@ use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::gf256;
+use super::hex::{self, HexError};
 use crate::error::CryptoError;
 
 /// Bytes in the shared secret, and in each share's value.
@@ -53,6 +54,10 @@ const VERSION_1: u8 = 1;
 const CHECKSUM_LEN: usize = 4;
 /// `version ‖ x ‖ y ‖ checksum`.
 const VERSION_1_LEN: usize = 2 + SECRET_LEN + CHECKSUM_LEN;
+/// Hex characters of a version 1 share.
+const HEX_VERSION_1_LEN: usize = 2 * VERSION_1_LEN;
+/// Hex characters of a legacy share.
+const HEX_LEGACY_LEN: usize = 2 * LEGACY_LEN;
 /// Domain separation for the share checksum.
 const CHECKSUM_DOMAIN: &[u8] = b"zid:shamir-share:v1";
 /// One share alone must never recover the secret.
@@ -117,7 +122,7 @@ impl ShamirShare {
     /// Encode this share as a hex string of [`to_bytes`](Self::to_bytes),
     /// in a buffer that is zeroized on drop.
     pub fn to_hex(&self) -> Zeroizing<String> {
-        Zeroizing::new(hex::encode(self.to_bytes().as_slice()))
+        hex::encode(self.to_bytes().as_slice())
     }
 
     /// Decode a share from raw bytes produced by [`to_bytes`](Self::to_bytes).
@@ -136,10 +141,32 @@ impl ShamirShare {
     }
 
     /// Decode a share from a hex string produced by [`to_hex`](Self::to_hex).
+    ///
+    /// Accepts exactly 76 hex characters (version 1) or 68 (zid 0.4.0), in
+    /// either case, with no whitespace or prefix. The share is decoded
+    /// into one fixed buffer that is zeroized on every path, without
+    /// tables or branches on the digits, and no error quotes the input.
     pub fn from_hex(h: &str) -> Result<Self, CryptoError> {
-        let raw =
-            Zeroizing::new(hex::decode(h).map_err(|e| recovery_error(format!("hex decode: {e}")))?);
-        Self::from_bytes(&raw)
+        let len = match h.len() {
+            HEX_VERSION_1_LEN => VERSION_1_LEN,
+            HEX_LEGACY_LEN => LEGACY_LEN,
+            len => {
+                return Err(recovery_error(format!(
+                "share must be {HEX_VERSION_1_LEN} or {HEX_LEGACY_LEN} hex characters, got {len}"
+            )))
+            }
+        };
+        let mut raw = Zeroizing::new([0u8; VERSION_1_LEN]);
+        let raw = raw
+            .get_mut(..len)
+            .ok_or_else(|| length_error(h.as_bytes()))?;
+        hex::decode(h.as_bytes(), raw).map_err(|e| {
+            recovery_error(match e {
+                HexError::Length => "share has the wrong number of hex characters".into(),
+                HexError::Character => "share has a character that is not a hex digit".into(),
+            })
+        })?;
+        Self::from_bytes(raw)
     }
 
     /// `0x01 ‖ x ‖ y ‖ checksum`; the caller has checked the length.
@@ -617,6 +644,63 @@ mod tests {
         assert!(ShamirShare::from_hex("zzzz").is_err());
         assert!(ShamirShare::from_hex("01").is_err());
         assert!(ShamirShare::from_hex("00ff").is_err());
+    }
+
+    fn recovery_message(result: Result<ShamirShare, CryptoError>) -> String {
+        match result {
+            Err(CryptoError::ShamirRecoveryFailed(message)) => message,
+            other => panic!("expected a recovery error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn from_hex_accepts_both_cases_and_both_encodings() {
+        let shares = test_split(&secret(), 3, 2).unwrap();
+        let text = shares[0].to_hex();
+        assert_eq!(text.len(), HEX_VERSION_1_LEN);
+        assert_eq!(*text, text.to_lowercase());
+        let upper = ShamirShare::from_hex(&text.to_uppercase()).unwrap();
+        assert_eq!(*upper.to_bytes(), *shares[0].to_bytes());
+
+        let legacy = ShamirShare::from_bytes(&legacy_bytes(7, &[0x5au8; 32], 3)).unwrap();
+        let text = legacy.to_hex();
+        assert_eq!(text.len(), HEX_LEGACY_LEN);
+        let back = ShamirShare::from_hex(&text).unwrap();
+        assert_eq!(*back.to_bytes(), *legacy.to_bytes());
+    }
+
+    #[test]
+    fn from_hex_refuses_every_other_length() {
+        let text = "01".repeat(64);
+        for len in 0..=128usize {
+            if len == HEX_VERSION_1_LEN || len == HEX_LEGACY_LEN {
+                continue;
+            }
+            let message = recovery_message(ShamirShare::from_hex(&text[..len]));
+            assert!(
+                message.contains("hex characters"),
+                "length {len}: {message}"
+            );
+        }
+    }
+
+    /// An error must not repeat any of the share: a bad character and the
+    /// digits around it stay out of the message.
+    #[test]
+    fn from_hex_errors_do_not_quote_the_input() {
+        let shares = test_split(&secret(), 3, 2).unwrap();
+        let good = shares[1].to_hex();
+        for (position, bad) in [(0usize, 'g'), (11, 'Z'), (40, ' '), (75, '!')] {
+            let mut text = good.to_string();
+            text.replace_range(position..=position, &bad.to_string());
+            let message = recovery_message(ShamirShare::from_hex(&text));
+            assert_eq!(message, "share has a character that is not a hex digit");
+        }
+        // Non-ASCII input of the right byte length is refused the same way.
+        let multibyte = "é".repeat(HEX_VERSION_1_LEN / 2);
+        assert_eq!(multibyte.len(), HEX_VERSION_1_LEN);
+        let message = recovery_message(ShamirShare::from_hex(&multibyte));
+        assert_eq!(message, "share has a character that is not a hex digit");
     }
 
     /// Legacy shares carry an index that the mathematics does not read:
