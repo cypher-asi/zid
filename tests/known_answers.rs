@@ -66,6 +66,19 @@
 //! - The version 1 certificate of 0.5.0 is kept unchanged as
 //!   `tests/vectors/machine_certificate_v1.hex` and must be refused.
 //!
+//! Added for zid 0.8.0 (HPKE envelope version 2 and signed envelopes),
+//! recorded once from the 0.8.0 code by a throwaway test that was then
+//! deleted. Encapsulation and signing are randomized, so what is pinned is
+//! that the stored bytes keep decoding, verifying and decrypting, and
+//! their layout:
+//!
+//! - `tests/vectors/sealed_envelope.hex`: `seal` to the machine key, with
+//!   context `zid-kat:hpke`, aad `zid known-answer aad` and the machine
+//!   message as the plaintext.
+//! - `tests/vectors/signed_envelope.hex`: `seal_signed` by the machine key
+//!   to the machine key of the next epoch, with the same context, aad and
+//!   plaintext.
+//!
 //! A mismatch here is a compatibility break: existing keys, fingerprints, stored
 //! signatures or ciphertexts would no longer match. Fix the code, or add a
 //! new derivation version on purpose and keep the old one. Never just
@@ -87,6 +100,7 @@ use zid::{
     ML_DSA_87_VERIFYING_KEY_LEN, ML_KEM_1024_CIPHERTEXT_LEN, ML_KEM_1024_ENCAPSULATION_KEY_LEN,
     SIGNING_CONTEXT_PREFIX,
 };
+use zid::{SealedEnvelope, SignedEnvelope, MESSAGE_ID_LEN, SIGNED_ENVELOPE_VERSION};
 
 // ---------------------------------------------------------------------------
 // Fixed inputs
@@ -103,6 +117,10 @@ const MACHINE_MESSAGE: &[u8] = b"zid known-answer machine signature";
 const KNOWN_ANSWER_PURPOSE: &str = "known-answer";
 const IDENTITY_CONTEXT: &[u8] = b"zid:v3:identity:known-answer";
 const MACHINE_CONTEXT: &[u8] = b"zid:v3:machine:known-answer";
+
+/// Application context and aad of the stored HPKE envelopes.
+const HPKE_CONTEXT: &[u8] = b"zid-kat:hpke";
+const HPKE_AAD: &[u8] = b"zid known-answer aad";
 
 fn capabilities() -> MachineKeyCapabilities {
     MachineKeyCapabilities::SERVICE_MACHINE | MachineKeyCapabilities::ENCRYPT
@@ -150,6 +168,8 @@ const MACHINE_SIGNATURE_CTX: &str = include_str!("vectors/machine_signature_ctx.
 const MACHINE_PUBLIC_KEY_V2: &str = include_str!("vectors/machine_public_key_v2.hex");
 const MACHINE_CERTIFICATE: &str = include_str!("vectors/machine_certificate.hex");
 const MACHINE_CERTIFICATE_V1: &str = include_str!("vectors/machine_certificate_v1.hex");
+const SEALED_ENVELOPE: &str = include_str!("vectors/sealed_envelope.hex");
+const SIGNED_ENVELOPE: &str = include_str!("vectors/signed_envelope.hex");
 
 /// Byte offsets of the version 1 [`MachinePublicKeyV1`] fields.
 const MPK_DSA: core::ops::Range<usize> = 1..2593;
@@ -245,6 +265,13 @@ fn identity_key() -> IdentitySigningKey {
 
 fn machine_keypair() -> MachineKeyPair {
     zid::derive_machine_keypair(&neural_key(), IDENTITY, MACHINE, EPOCH, capabilities()).unwrap()
+}
+
+/// The machine key of the next epoch: the recipient of the stored signed
+/// envelope.
+fn next_machine_keypair() -> MachineKeyPair {
+    zid::derive_machine_keypair(&neural_key(), IDENTITY, MACHINE, EPOCH + 1, capabilities())
+        .unwrap()
 }
 
 /// The claims of the stored certificate.
@@ -1210,6 +1237,175 @@ fn stored_version_1_certificate_is_refused() {
             Err(CryptoError::SignatureVerifyFailed)
         ));
     }
+}
+
+// ---------------------------------------------------------------------------
+// HPKE envelopes
+// ---------------------------------------------------------------------------
+
+/// Byte offsets of the fixed fields of a [`SignedEnvelope`].
+const SIGNED_ID: core::ops::Range<usize> = 1..17;
+const SIGNED_ENC: core::ops::Range<usize> = 17..1585;
+const SIGNED_SIGNATURE: core::ops::Range<usize> = 1585..6213;
+const SIGNED_CIPHERTEXT: usize = 6213;
+
+#[test]
+fn stored_sealed_envelope_opens() {
+    let bytes = unhex(SEALED_ENVELOPE);
+    assert_eq!(bytes[0], 0x02);
+    assert_eq!(
+        bytes.len(),
+        1 + ML_KEM_1024_CIPHERTEXT_LEN + MACHINE_MESSAGE.len() + 16
+    );
+    let envelope = SealedEnvelope::from_bytes(&bytes).unwrap();
+    assert_eq!(envelope.to_bytes(), bytes);
+    assert_eq!(envelope.enc().ciphertext(), &bytes[1..1569]);
+    assert_eq!(envelope.ciphertext(), &bytes[1569..]);
+
+    let machine = machine_keypair();
+    let plaintext = machine.open(HPKE_CONTEXT, HPKE_AAD, &envelope).unwrap();
+    assert_eq!(plaintext.as_slice(), MACHINE_MESSAGE);
+
+    let failed = |r: Result<_, CryptoError>| matches!(r, Err(CryptoError::DecryptionFailed));
+    assert!(failed(machine.open(b"zid-kat:other", HPKE_AAD, &envelope)));
+    assert!(failed(machine.open(HPKE_CONTEXT, b"", &envelope)));
+    assert!(failed(next_machine_keypair().open(
+        HPKE_CONTEXT,
+        HPKE_AAD,
+        &envelope
+    )));
+    let mut changed = bytes.clone();
+    *changed.last_mut().unwrap() ^= 0x01;
+    assert!(failed(machine.open(
+        HPKE_CONTEXT,
+        HPKE_AAD,
+        &SealedEnvelope::from_bytes(&changed).unwrap()
+    )));
+    // As version 1 it is refused outright.
+    changed[0] = 0x01;
+    assert!(matches!(
+        SealedEnvelope::from_bytes(&changed),
+        Err(CryptoError::UnknownAlgorithm { id: 1, .. })
+    ));
+}
+
+#[test]
+fn stored_signed_envelope_opens() {
+    let bytes = unhex(SIGNED_ENVELOPE);
+    assert_eq!(bytes[0], 0x01);
+    assert_eq!(
+        bytes.len(),
+        SignedEnvelope::MIN_ENCODED_LEN + MACHINE_MESSAGE.len()
+    );
+    let envelope = SignedEnvelope::from_bytes(&bytes).unwrap();
+    assert_eq!(envelope.to_bytes(), bytes);
+    assert_eq!(envelope.message_id(), &bytes[SIGNED_ID]);
+
+    let sender = machine_keypair().public_key();
+    let recipient = next_machine_keypair();
+    let opened = recipient
+        .open_signed(&sender, HPKE_CONTEXT, HPKE_AAD, &envelope)
+        .unwrap();
+    assert_eq!(opened.plaintext.as_slice(), MACHINE_MESSAGE);
+    assert_eq!(opened.message_id, bytes[SIGNED_ID]);
+
+    // Against the stored sender key too.
+    let stored_sender = MachinePublicKey::from_bytes(&unhex(MACHINE_PUBLIC_KEY_V2)).unwrap();
+    assert!(recipient
+        .open_signed(&stored_sender, HPKE_CONTEXT, HPKE_AAD, &envelope)
+        .is_ok());
+}
+
+#[test]
+fn stored_signed_envelope_layout() {
+    let bytes = unhex(SIGNED_ENVELOPE);
+    assert_eq!(bytes[SIGNED_SIGNATURE][0], 0x01);
+    assert_eq!(SIGNED_SIGNATURE.len(), 1 + ML_DSA_87_SIGNATURE_LEN);
+    assert_eq!(SIGNED_ENC.len(), ML_KEM_1024_CIPHERTEXT_LEN);
+    assert_eq!(SignedEnvelope::MIN_ENCODED_LEN, SIGNED_CIPHERTEXT + 16);
+    assert_eq!(SIGNED_ENVELOPE_VERSION, 1);
+    assert_eq!(MESSAGE_ID_LEN, 16);
+
+    // The signed message, rebuilt from the documented layout, and the
+    // signature checked with ml-dsa under the literal context.
+    let recipient_fingerprint = next_machine_keypair().public_key().fingerprint();
+    let signed = [
+        &lp(&[0x01])[..],
+        &lp(&bytes[SIGNED_ID]),
+        &lp(&unhex(MACHINE_FINGERPRINT_V3_HEX)),
+        &lp(recipient_fingerprint.as_bytes()),
+        &lp(HPKE_CONTEXT),
+        &lp(HPKE_AAD),
+        &lp(&bytes[SIGNED_ENC]),
+        &lp(&bytes[SIGNED_CIPHERTEXT..]),
+    ]
+    .concat();
+    let mpk = unhex(MACHINE_PUBLIC_KEY_V2);
+    let sig = &bytes[SIGNED_SIGNATURE];
+    assert!(ml_dsa_verifies(
+        &mpk[MPK2_DSA],
+        b"zid:v3:machine:hpke-envelope",
+        &signed,
+        sig
+    ));
+    assert!(!ml_dsa_verifies(&mpk[MPK2_DSA], &[], &signed, sig));
+    assert!(!ml_dsa_verifies(
+        &mpk[MPK2_DSA],
+        b"zid:v3:identity:hpke-envelope",
+        &signed,
+        sig
+    ));
+}
+
+#[test]
+fn stored_signed_envelope_refuses_changes_and_other_keys() {
+    let bytes = unhex(SIGNED_ENVELOPE);
+    let sender = machine_keypair().public_key();
+    let recipient = next_machine_keypair();
+    let envelope = SignedEnvelope::from_bytes(&bytes).unwrap();
+    let failed = |r: Result<zid::OpenedEnvelope, CryptoError>| {
+        matches!(r, Err(CryptoError::SignatureVerifyFailed))
+    };
+
+    for at in [
+        SIGNED_ID.start,
+        SIGNED_ENC.start,
+        SIGNED_CIPHERTEXT,
+        bytes.len() - 1,
+    ] {
+        let mut changed = bytes.clone();
+        changed[at] ^= 0x01;
+        let changed = SignedEnvelope::from_bytes(&changed).unwrap();
+        assert!(
+            failed(recipient.open_signed(&sender, HPKE_CONTEXT, HPKE_AAD, &changed)),
+            "byte {at}"
+        );
+    }
+    assert!(failed(recipient.open_signed(
+        &sender,
+        b"zid-kat:other",
+        HPKE_AAD,
+        &envelope
+    )));
+    assert!(failed(recipient.open_signed(
+        &sender,
+        HPKE_CONTEXT,
+        b"",
+        &envelope
+    )));
+    // The recipient is not the sender, and the sender is not the recipient.
+    assert!(failed(recipient.open_signed(
+        &recipient.public_key(),
+        HPKE_CONTEXT,
+        HPKE_AAD,
+        &envelope
+    )));
+    assert!(failed(machine_keypair().open_signed(
+        &sender,
+        HPKE_CONTEXT,
+        HPKE_AAD,
+        &envelope
+    )));
 }
 
 // ---------------------------------------------------------------------------

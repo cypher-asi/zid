@@ -39,6 +39,39 @@
 //! to, in the context it was sealed for, and a `seal` encapsulation cannot
 //! be used as an export or the reverse.
 //!
+//! # Signed envelopes
+//!
+//! [`MachineKeyPair::seal_signed`] and [`MachineKeyPair::open_signed`] add
+//! the sender. ML-KEM has no authenticated HPKE mode, so the sender signs
+//! with its ML-DSA-87 key, and three things tie the signature to the
+//! encryption:
+//!
+//! - `info` holds the fingerprints of both machines and a message id:
+//!
+//!   ```text
+//!   info = lp("zid:v3:hpke-signed") ‖ lp(sender fingerprint)
+//!        ‖ lp(recipient fingerprint) ‖ lp(message id (16)) ‖ lp(context)
+//!   ```
+//!
+//!   The keys of the envelope therefore depend on who the sender is.
+//!   Someone who replaces the signature with their own gets an envelope
+//!   that verifies as theirs and does not decrypt.
+//! - The signature, under the signing context
+//!   `zid:v3:machine:hpke-envelope`, covers
+//!
+//!   ```text
+//!   lp(version) ‖ lp(message id) ‖ lp(sender fingerprint)
+//!     ‖ lp(recipient fingerprint) ‖ lp(context) ‖ lp(aad) ‖ lp(enc)
+//!     ‖ lp(ciphertext)
+//!   ```
+//!
+//! - The recipient checks the signature first and decapsulates only when
+//!   it holds.
+//!
+//! The message id is 16 bytes from the OS generator, new for every
+//! envelope. zid keeps no state and cannot refuse a replay; the id is the
+//! value for the caller to remember (see [`OpenedEnvelope`]).
+//!
 //! # Interoperation
 //!
 //! `enc` is the raw ML-KEM-1024 ciphertext and the recipient's public key
@@ -57,8 +90,9 @@
 //! [`SigningContext`](crate::SigningContext). Authenticate the recipient's
 //! full public key (through its
 //! [`MachineCertificate`](crate::MachineCertificate)) before sealing to it.
-//! There is no forward secrecy: whoever later gets the recipient's key
-//! opens every envelope sealed to it.
+//! There is no forward secrecy, signed or not: whoever later gets the
+//! recipient's key opens every envelope sealed to it. A signed envelope is
+//! not deniable: the signature proves to anyone that the sender made it.
 
 use aes_gcm::aead::consts::U12;
 use aes_gcm::aead::{Aead, AeadInOut, KeyInit, Payload};
@@ -68,11 +102,15 @@ use sha2::Sha384;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::CryptoError;
+use crate::fingerprint::Fingerprint;
+use crate::keys::capabilities::MachineKeyCapabilities;
 use crate::keys::machine::{MachineKeyPair, MachinePublicKey};
+use crate::ops::context::SigningContext;
 use crate::ops::encapsulation::{
     EncapBundle, KemAlgorithm, SharedSecret, MAX_DERIVED_KEY_LEN, MIN_DERIVED_KEY_LEN,
     ML_KEM_1024_CIPHERTEXT_LEN,
 };
+use crate::ops::signing::{Signature, ML_DSA_87_SIGNATURE_LEN};
 use crate::transcript::Transcript;
 
 /// HPKE KEM id of ML-KEM-1024 (IANA HPKE registry, draft-ietf-hpke-pq).
@@ -108,6 +146,26 @@ pub const HPKE_EXPORT_LABEL: &str = "zid:v3:hpke-export";
 /// AES-256-GCM tag length in bytes; every sealed ciphertext is the
 /// plaintext plus this.
 pub const AES_256_GCM_TAG_LEN: usize = 16;
+
+/// Version byte of the [`SignedEnvelope`] encoding.
+pub const SIGNED_ENVELOPE_VERSION: u8 = 1;
+/// First field of the HPKE `info` of [`MachineKeyPair::seal_signed`] and
+/// [`MachineKeyPair::open_signed`]:
+///
+/// ```text
+/// info = lp(label) ‖ lp(sender fingerprint, v3 (49))
+///      ‖ lp(recipient fingerprint, v3 (49)) ‖ lp(message id (16))
+///      ‖ lp(context)
+/// ```
+pub const HPKE_SIGNED_LABEL: &str = "zid:v3:hpke-signed";
+/// Purpose of the machine signing context of a [`SignedEnvelope`]
+/// (`zid:v3:machine:hpke-envelope`).
+pub const SIGNED_ENVELOPE_PURPOSE: &str = "hpke-envelope";
+/// Length in bytes of the message id of a [`SignedEnvelope`].
+pub const MESSAGE_ID_LEN: usize = 16;
+
+/// Length of a tagged ML-DSA-87 signature.
+const SIGNATURE_FIELD_LEN: usize = 1 + ML_DSA_87_SIGNATURE_LEN;
 
 /// `mode_base` (RFC 9180 section 5).
 const MODE_BASE: u8 = 0x00;
@@ -502,7 +560,7 @@ impl MachineKeyPair {
         aad: &[u8],
         envelope: &SealedEnvelope,
     ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-        self.require(crate::MachineKeyCapabilities::ENCRYPT, "ENCRYPT")?;
+        self.require(MachineKeyCapabilities::ENCRYPT, "ENCRYPT")?;
         let info = bound_info(HPKE_SEAL_LABEL, &self.public_key(), context)?;
         open_with_info(self, &info, aad, envelope)
     }
@@ -522,10 +580,319 @@ impl MachineKeyPair {
         context: &[u8],
         exporter_context: &[u8],
     ) -> Result<Zeroizing<[u8; N]>, CryptoError> {
-        self.require(crate::MachineKeyCapabilities::ENCRYPT, "ENCRYPT")?;
+        self.require(MachineKeyCapabilities::ENCRYPT, "ENCRYPT")?;
         let info = bound_info(HPKE_EXPORT_LABEL, &self.public_key(), context)?;
         let shared = self.decapsulate(enc)?;
         key_schedule(&SUITE, shared.expose_raw(), &info)?.export::<N>(&SUITE, exporter_context)
+    }
+}
+
+/// An HPKE single-shot ciphertext with its sender: a message id, the KEM
+/// output `enc`, the sender's ML-DSA-87 signature and the AEAD ciphertext
+/// (plaintext plus a 16-byte tag). Made by
+/// [`MachineKeyPair::seal_signed`], opened by
+/// [`MachineKeyPair::open_signed`].
+///
+/// Encoded as
+/// `version (1) ‖ message id (16) ‖ enc (1568) ‖ signature (4628) ‖ ciphertext`,
+/// version [`SIGNED_ENVELOPE_VERSION`]. The signature is zid's
+/// [`Signature`] encoding, with its algorithm byte.
+///
+/// Nothing in it is authenticated until `open_signed` returns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedEnvelope {
+    message_id: [u8; MESSAGE_ID_LEN],
+    enc: EncapBundle,
+    signature: Signature,
+    ciphertext: Vec<u8>,
+}
+
+impl SignedEnvelope {
+    /// Shortest encoding: version, message id, `enc`, signature and an
+    /// empty plaintext's tag.
+    pub const MIN_ENCODED_LEN: usize =
+        1 + MESSAGE_ID_LEN + ML_KEM_1024_CIPHERTEXT_LEN + SIGNATURE_FIELD_LEN + AES_256_GCM_TAG_LEN;
+
+    /// The message id the envelope claims. **Not authenticated** until
+    /// [`MachineKeyPair::open_signed`] returns the same value: use it
+    /// before that only to skip work, never to record a message as seen.
+    pub fn message_id(&self) -> &[u8; MESSAGE_ID_LEN] {
+        &self.message_id
+    }
+
+    /// Encode (see the type's docs).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let enc = self.enc.ciphertext();
+        let signature = self.signature.to_bytes();
+        let mut out = Vec::with_capacity(
+            1 + MESSAGE_ID_LEN + enc.len() + signature.len() + self.ciphertext.len(),
+        );
+        out.push(SIGNED_ENVELOPE_VERSION);
+        out.extend_from_slice(&self.message_id);
+        out.extend_from_slice(enc);
+        out.extend_from_slice(&signature);
+        out.extend_from_slice(&self.ciphertext);
+        out
+    }
+
+    /// Decode strictly: known version, at least
+    /// [`MIN_ENCODED_LEN`](Self::MIN_ENCODED_LEN) bytes, and a well-formed
+    /// ML-DSA-87 signature. Decoding does not verify.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
+        let too_short = || CryptoError::InvalidLength {
+            what: "signed envelope",
+            expected: Self::MIN_ENCODED_LEN,
+            got: bytes.len(),
+        };
+        let (&version, rest) = bytes.split_first().ok_or_else(too_short)?;
+        if version != SIGNED_ENVELOPE_VERSION {
+            return Err(CryptoError::UnknownAlgorithm {
+                kind: "signed envelope",
+                id: version,
+            });
+        }
+        if bytes.len() < Self::MIN_ENCODED_LEN {
+            return Err(too_short());
+        }
+        let (message_id, rest) = rest
+            .split_first_chunk::<MESSAGE_ID_LEN>()
+            .ok_or_else(too_short)?;
+        let (enc, rest) = rest
+            .split_at_checked(ML_KEM_1024_CIPHERTEXT_LEN)
+            .ok_or_else(too_short)?;
+        let (signature, ciphertext) = rest
+            .split_at_checked(SIGNATURE_FIELD_LEN)
+            .ok_or_else(too_short)?;
+        Ok(Self {
+            message_id: *message_id,
+            enc: EncapBundle::new(KemAlgorithm::MlKem1024, enc.to_vec())?,
+            signature: Signature::from_bytes(signature)?,
+            ciphertext: ciphertext.to_vec(),
+        })
+    }
+}
+
+/// What [`MachineKeyPair::open_signed`] returns: the plaintext, and the
+/// message id the sender signed.
+///
+/// # Replays
+///
+/// zid keeps no state, so it opens the same envelope as often as it is
+/// given. To refuse replays, remember **the sender's fingerprint together
+/// with the message id** of every envelope you accept, for as long as you
+/// would accept it again, and refuse a pair you have seen. Key the record
+/// on both: another sender can choose to reuse an id it has observed, and
+/// a record keyed on the id alone would then refuse the first sender's
+/// message. Put a counter in `aad` or the plaintext if order matters; the
+/// id carries none.
+pub struct OpenedEnvelope {
+    /// The id of this message, authenticated.
+    pub message_id: [u8; MESSAGE_ID_LEN],
+    /// The plaintext, zeroized on drop.
+    pub plaintext: Zeroizing<Vec<u8>>,
+}
+
+impl core::fmt::Debug for OpenedEnvelope {
+    /// Never prints the plaintext.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("OpenedEnvelope")
+            .field("message_id", &self.message_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// HPKE's `info` of a signed envelope.
+fn signed_info(
+    sender: &Fingerprint,
+    recipient: &Fingerprint,
+    message_id: &[u8; MESSAGE_ID_LEN],
+    context: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    if context.is_empty() {
+        return Err(CryptoError::InvalidKeyDerivation(
+            "HPKE application context must not be empty",
+        ));
+    }
+    Ok(Transcript::from_fields(&[
+        HPKE_SIGNED_LABEL.as_bytes(),
+        sender.as_bytes(),
+        recipient.as_bytes(),
+        message_id,
+        context,
+    ])?
+    .into_bytes())
+}
+
+/// What the sender of a signed envelope signs.
+fn signed_message(
+    message_id: &[u8; MESSAGE_ID_LEN],
+    sender: &Fingerprint,
+    recipient: &Fingerprint,
+    context: &[u8],
+    aad: &[u8],
+    enc: &EncapBundle,
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    Ok(Transcript::from_fields(&[
+        &[SIGNED_ENVELOPE_VERSION],
+        message_id,
+        sender.as_bytes(),
+        recipient.as_bytes(),
+        context,
+        aad,
+        enc.ciphertext(),
+        ciphertext,
+    ])?
+    .into_bytes())
+}
+
+fn signed_envelope_context() -> Result<SigningContext, CryptoError> {
+    SigningContext::machine(SIGNED_ENVELOPE_PURPOSE)
+}
+
+/// [`MachineKeyPair::seal_signed`] after the message id is drawn and the
+/// encapsulation is made.
+fn seal_signed_encapsulated(
+    sender: &MachineKeyPair,
+    recipient: &MachinePublicKey,
+    context: &[u8],
+    aad: &[u8],
+    plaintext: &[u8],
+    message_id: [u8; MESSAGE_ID_LEN],
+    encapsulated: (SharedSecret, EncapBundle),
+) -> Result<SignedEnvelope, CryptoError> {
+    let sender_fingerprint = sender.public_key().fingerprint();
+    let recipient_fingerprint = recipient.fingerprint();
+    let info = signed_info(
+        &sender_fingerprint,
+        &recipient_fingerprint,
+        &message_id,
+        context,
+    )?;
+    let (shared, enc) = encapsulated;
+    let ciphertext = key_schedule(&SUITE, shared.expose_raw(), &info)?.seal(aad, plaintext)?;
+    let message = signed_message(
+        &message_id,
+        &sender_fingerprint,
+        &recipient_fingerprint,
+        context,
+        aad,
+        &enc,
+        &ciphertext,
+    )?;
+    let signature = sender.sign(&signed_envelope_context()?, &message)?;
+    Ok(SignedEnvelope {
+        message_id,
+        enc,
+        signature,
+        ciphertext,
+    })
+}
+
+impl MachineKeyPair {
+    /// Encrypt `plaintext` to `recipient` and sign the envelope as this
+    /// machine: HPKE as in [`MachinePublicKey::seal`], with both machines'
+    /// fingerprints and a fresh message id in `info`, and an ML-DSA-87
+    /// signature over the envelope under `zid:v3:machine:hpke-envelope`.
+    ///
+    /// `context` names the application's protocol and purpose and must not
+    /// be empty; `aad` is authenticated but not encrypted. The recipient
+    /// passes the same two, and this machine's public key, to
+    /// [`open_signed`](Self::open_signed).
+    ///
+    /// What it does not give: forward secrecy (a later compromise of the
+    /// recipient's key opens the envelope), replay protection inside zid
+    /// (see [`OpenedEnvelope`]) and deniability (the signature proves
+    /// authorship to anyone). Authenticate `recipient` before sealing to
+    /// it.
+    ///
+    /// Fails with [`CryptoError::CapabilityDenied`] without the
+    /// [`SIGN`](MachineKeyCapabilities::SIGN) capability, and with
+    /// [`CryptoError::InvalidKeyDerivation`] for an empty `context`.
+    pub fn seal_signed(
+        &self,
+        recipient: &MachinePublicKey,
+        context: &[u8],
+        aad: &[u8],
+        plaintext: &[u8],
+    ) -> Result<SignedEnvelope, CryptoError> {
+        self.require(MachineKeyCapabilities::SIGN, "SIGN")?;
+        if context.is_empty() {
+            return Err(CryptoError::InvalidKeyDerivation(
+                "HPKE application context must not be empty",
+            ));
+        }
+        let mut message_id = [0u8; MESSAGE_ID_LEN];
+        getrandom::fill(&mut message_id)
+            .map_err(|e| CryptoError::RandomnessUnavailable(e.to_string()))?;
+        seal_signed_encapsulated(
+            self,
+            recipient,
+            context,
+            aad,
+            plaintext,
+            message_id,
+            recipient.encapsulate()?,
+        )
+    }
+
+    /// Open an envelope that `sender` made for this machine with
+    /// [`seal_signed`](Self::seal_signed): check the sender's signature,
+    /// and only then decapsulate and decrypt.
+    ///
+    /// `sender` is the machine key the caller expects the envelope to be
+    /// from, already authenticated (through its
+    /// [`MachineCertificate`](crate::MachineCertificate), which must grant
+    /// `SIGN`). zid does not look the sender up.
+    ///
+    /// Returns the plaintext and the message id; **read [`OpenedEnvelope`]
+    /// on replays**.
+    ///
+    /// Fails with:
+    ///
+    /// - [`CryptoError::CapabilityDenied`] without the
+    ///   [`ENCRYPT`](MachineKeyCapabilities::ENCRYPT) capability;
+    /// - [`CryptoError::InvalidKeyDerivation`] for an empty `context`;
+    /// - [`CryptoError::SignatureVerifyFailed`] when the envelope was not
+    ///   signed by `sender`, was made for another recipient, `context` or
+    ///   `aad`, or was changed;
+    /// - [`CryptoError::DecryptionFailed`] when the signature is
+    ///   `sender`'s but the envelope was encrypted as another sender's
+    ///   (someone replaced the signature with their own).
+    pub fn open_signed(
+        &self,
+        sender: &MachinePublicKey,
+        context: &[u8],
+        aad: &[u8],
+        envelope: &SignedEnvelope,
+    ) -> Result<OpenedEnvelope, CryptoError> {
+        self.require(MachineKeyCapabilities::ENCRYPT, "ENCRYPT")?;
+        let sender_fingerprint = sender.fingerprint();
+        let recipient_fingerprint = self.public_key().fingerprint();
+        let info = signed_info(
+            &sender_fingerprint,
+            &recipient_fingerprint,
+            &envelope.message_id,
+            context,
+        )?;
+        let message = signed_message(
+            &envelope.message_id,
+            &sender_fingerprint,
+            &recipient_fingerprint,
+            context,
+            aad,
+            &envelope.enc,
+            &envelope.ciphertext,
+        )?;
+        sender.verify(&signed_envelope_context()?, &message, &envelope.signature)?;
+
+        let shared = self.decapsulate(&envelope.enc)?;
+        let plaintext =
+            key_schedule(&SUITE, shared.expose_raw(), &info)?.open(aad, &envelope.ciphertext)?;
+        Ok(OpenedEnvelope {
+            message_id: envelope.message_id,
+            plaintext,
+        })
     }
 }
 
@@ -691,7 +1058,7 @@ mod tests {
         MachineKeyPair::from_derived_seeds(
             &[1u8; 32],
             &kem_seed,
-            crate::MachineKeyCapabilities::ENCRYPT,
+            MachineKeyCapabilities::ENCRYPT,
             0,
         )
     }
@@ -755,7 +1122,7 @@ mod tests {
         let other = MachineKeyPair::from_derived_seeds(
             &[2u8; 32],
             &kem_seed,
-            crate::MachineKeyCapabilities::ENCRYPT,
+            MachineKeyCapabilities::ENCRYPT,
             0,
         )
         .public_key();
@@ -869,6 +1236,159 @@ mod tests {
         ));
         assert!(matches!(
             pair.open(&unhex(PQ_INFO), &unhex(PQ_AAD_0), &v1),
+            Err(CryptoError::DecryptionFailed)
+        ));
+    }
+
+    fn signed_sender() -> MachineKeyPair {
+        MachineKeyPair::from_derived_seeds(&[3u8; 32], &[4u8; 64], MachineKeyCapabilities::SIGN, 0)
+    }
+
+    const MESSAGE_ID: [u8; MESSAGE_ID_LEN] = *b"zid-kat-message1";
+
+    /// The `info` and the signed message of a signed envelope, byte for
+    /// byte.
+    #[test]
+    fn signed_envelope_layouts() {
+        let sender = signed_sender().public_key().fingerprint();
+        let recipient = vector_pair().public_key().fingerprint();
+        assert_ne!(sender, recipient);
+        let info = signed_info(&sender, &recipient, &MESSAGE_ID, b"context").unwrap();
+        assert_eq!(
+            info,
+            [
+                &[0, 0, 0, 18][..],
+                b"zid:v3:hpke-signed",
+                &[0, 0, 0, 49],
+                sender.as_bytes(),
+                &[0, 0, 0, 49],
+                recipient.as_bytes(),
+                &[0, 0, 0, 16],
+                b"zid-kat-message1",
+                &[0, 0, 0, 7],
+                b"context",
+            ]
+            .concat()
+        );
+        assert!(matches!(
+            signed_info(&sender, &recipient, &MESSAGE_ID, b""),
+            Err(CryptoError::InvalidKeyDerivation(_))
+        ));
+        // Sender and recipient are not interchangeable.
+        assert_ne!(
+            info,
+            signed_info(&recipient, &sender, &MESSAGE_ID, b"context").unwrap()
+        );
+
+        let enc = EncapBundle::new(KemAlgorithm::MlKem1024, unhex(PQ_ENC)).unwrap();
+        let message = signed_message(
+            &MESSAGE_ID,
+            &sender,
+            &recipient,
+            b"context",
+            b"aad",
+            &enc,
+            b"ciphertext and tag",
+        )
+        .unwrap();
+        assert_eq!(
+            message,
+            [
+                &[0, 0, 0, 1, 1][..],
+                &[0, 0, 0, 16],
+                b"zid-kat-message1",
+                &[0, 0, 0, 49],
+                sender.as_bytes(),
+                &[0, 0, 0, 49],
+                recipient.as_bytes(),
+                &[0, 0, 0, 7],
+                b"context",
+                &[0, 0, 0, 3],
+                b"aad",
+                &1568u32.to_be_bytes(),
+                &unhex(PQ_ENC),
+                &[0, 0, 0, 18],
+                b"ciphertext and tag",
+            ]
+            .concat()
+        );
+        assert_eq!(
+            signed_envelope_context().unwrap().as_bytes(),
+            b"zid:v3:machine:hpke-envelope"
+        );
+    }
+
+    /// Known answer for a signed envelope: the draft vector's recipient
+    /// key, encapsulation randomness, `aad` and plaintext, a fixed message
+    /// id and a fixed sender, in the context `zid-kat:hpke`. The
+    /// ciphertext was recorded once from zid 0.8.0 and recomputed outside
+    /// zid like the one of `version_2_seal_known_answer`. The signature is
+    /// hedged, so only its verification is checked.
+    #[test]
+    fn signed_envelope_known_answer() {
+        const CT: &str = "5f467cb7d39112870856545fb620c53f9ac3c0d0e5d8407c972963b75b14cdd69555fa760258eb497e1b382ba694a08b58ca4d4e0d628b3379fa2b2a68f6afc3c83be666593eb4de2733";
+        // v3 fingerprint of the sender: ML-DSA-87 key of seed 0x03 * 32
+        // and ML-KEM-1024 key of seed 0x04 * 64.
+        const SENDER: &str = "03f5b756932fc4eea1e1cfdf8509a4d221ad7546de4171bb48e915a1028eaa7257c5caa8cbe947bbb6ebe1cec2bd3608f9";
+        let sender = signed_sender();
+        let pair = vector_pair();
+        assert_eq!(sender.public_key().fingerprint().as_bytes(), unhex(SENDER));
+        let ikm_e: [u8; 32] = unhex(PQ_IKM_E).try_into().unwrap();
+        let envelope = seal_signed_encapsulated(
+            &sender,
+            &pair.public_key(),
+            b"zid-kat:hpke",
+            &unhex(PQ_AAD_0),
+            &unhex(PQ_PT),
+            MESSAGE_ID,
+            pair.public_key().encapsulate_with_m(&ikm_e).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(envelope.enc.ciphertext(), unhex(PQ_ENC).as_slice());
+        assert_eq!(envelope.ciphertext, unhex(CT));
+
+        let bytes = envelope.to_bytes();
+        assert_eq!(
+            bytes.len(),
+            SignedEnvelope::MIN_ENCODED_LEN + unhex(PQ_PT).len()
+        );
+        assert_eq!(SignedEnvelope::MIN_ENCODED_LEN, 6229);
+        assert_eq!(bytes[0], 1);
+        assert_eq!(&bytes[1..17], b"zid-kat-message1");
+        assert_eq!(&bytes[17..1585], unhex(PQ_ENC).as_slice());
+        assert_eq!(&bytes[1585..6213], envelope.signature.to_bytes().as_slice());
+        assert_eq!(&bytes[6213..], unhex(CT).as_slice());
+
+        let decoded = SignedEnvelope::from_bytes(&bytes).unwrap();
+        assert_eq!(decoded, envelope);
+        let opened = pair
+            .open_signed(
+                &sender.public_key(),
+                b"zid-kat:hpke",
+                &unhex(PQ_AAD_0),
+                &decoded,
+            )
+            .unwrap();
+        assert_eq!(opened.message_id, MESSAGE_ID);
+        assert_eq!(*opened.plaintext, unhex(PQ_PT));
+        let shown = format!("{opened:?}");
+        assert!(shown.starts_with("OpenedEnvelope { message_id: ["));
+        assert!(!shown.contains("plaintext"));
+    }
+
+    /// The parts of a signed envelope are not a plain envelope, and the
+    /// reverse: the labels in `info` differ.
+    #[test]
+    fn signed_and_plain_envelopes_are_separated() {
+        let sender = signed_sender();
+        let pair = vector_pair();
+        let signed = sender
+            .seal_signed(&pair.public_key(), b"context", b"", b"payload")
+            .unwrap();
+        let as_plain =
+            SealedEnvelope::from_parts(signed.enc.clone(), signed.ciphertext.clone()).unwrap();
+        assert!(matches!(
+            pair.open(b"context", b"", &as_plain),
             Err(CryptoError::DecryptionFailed)
         ));
     }

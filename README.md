@@ -73,6 +73,14 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
   the raw ML-KEM key, so other HPKE implementations of the suite
   interoperate when they build the same `info`. Prefer it to building your
   own envelope from `encapsulate` and `derive_key`.
+- **SignedEnvelope**: `MachineKeyPair::seal_signed` encrypts to a machine
+  key like `seal` and signs the envelope with the sender's ML-DSA-87 key
+  (it needs `SIGN`); `open_signed` checks the signature of the sender the
+  caller names, then decrypts (it needs `ENCRYPT`). Both machines'
+  fingerprints and a random 16-byte message id go into the key schedule and
+  under the signature, so replacing the signature does not make the
+  envelope someone else's. `open_signed` returns the message id with the
+  plaintext for the caller to refuse replays with.
 - **Transcript**: a list of fields, each behind its length as u32
   big-endian, to build the messages you sign (or pass as HPKE `info` or
   `aad`) without ambiguity.
@@ -123,6 +131,7 @@ integers have no prefix and are big-endian.
 | `MachinePublicKeyV1` (0.4.0, read only; 0.6.0 is the last release that has it) | `version (1) = 1 ‖ ML-DSA-87 vk (2592) ‖ ML-KEM-1024 ek (1568) ‖ caps (u32 LE) ‖ epoch (u64 LE)` | 4173 |
 | `MachineCertificate` | `version (1) = 2 ‖ lp(identity fingerprint (49)) ‖ identity_id (16) ‖ machine_id (16) ‖ epoch (u64 BE) ‖ caps (u32 BE) ‖ serial (u64 BE) ‖ not_before (u64 BE) ‖ not_after (u64 BE) ‖ lp(machine fingerprint (49)) ‖ lp(signature (4628))` | 4807 |
 | `SealedEnvelope` | `version (1) = 2 ‖ enc: ML-KEM-1024 ciphertext (1568) ‖ AES-256-GCM ciphertext and tag (plaintext + 16)` | 1585 + plaintext |
+| `SignedEnvelope` | `version (1) = 1 ‖ message id (16) ‖ enc: ML-KEM-1024 ciphertext (1568) ‖ signature (4628) ‖ AES-256-GCM ciphertext and tag (plaintext + 16)` | 6229 + plaintext |
 | `Transcript` | `lp(field_1) ‖ lp(field_2) ‖ …` | 4 per field + fields |
 | `ShamirShare` | `0x01 ‖ x (1, non-zero) ‖ y (32) ‖ checksum (4)` (or hex), written by `shamir_split` | 38 |
 | `ShamirShare` from 0.4.0 | `index (1, non-zero) ‖ y (32) ‖ x (1, non-zero)` (or hex), still read | 34 |
@@ -189,6 +198,23 @@ checked against the test vectors of draft-ietf-hpke-pq (appendix A.3) and
 Wycheproof, the key schedule against RFC 9180, and the `info` layout by a
 known answer recomputed outside zid. Exported secrets are 16 to 64 bytes.
 Version 1 envelopes (zid 0.7, `info` passed through unchanged) are refused.
+
+`SignedEnvelope` version 1 is the same HPKE with
+
+```text
+info = lp("zid:v3:hpke-signed") ‖ lp(sender fingerprint, v3 (49))
+     ‖ lp(recipient fingerprint, v3 (49)) ‖ lp(message id (16)) ‖ lp(context)
+```
+
+and the sender's signature, under the signing context
+`zid:v3:machine:hpke-envelope`, over
+
+```text
+lp(version) ‖ lp(message id) ‖ lp(sender fingerprint) ‖ lp(recipient fingerprint)
+  ‖ lp(context) ‖ lp(aad) ‖ lp(enc) ‖ lp(ciphertext)
+```
+
+The message id is 16 bytes from the operating system's generator.
 
 ## Features
 
@@ -349,6 +375,39 @@ assert_eq!(*sender_key, *receiver_key);
 # Ok::<(), zid::CryptoError>(())
 ```
 
+### Encrypting to a machine key and signing as another
+
+```rust
+use zid::{
+    derive_machine_keypair, IdentityId, MachineId, MachineKeyCapabilities, NeuralKey,
+    SignedEnvelope,
+};
+
+let nk = NeuralKey::generate()?;
+let identity_id = IdentityId::new([1; 16]);
+let caps = MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT;
+let laptop = derive_machine_keypair(&nk, identity_id, MachineId::new([2; 16]), 0, caps)?;
+let phone = derive_machine_keypair(&nk, identity_id, MachineId::new([3; 16]), 0, caps)?;
+
+// The laptop encrypts to the phone and signs the envelope (it needs SIGN).
+// Check the phone's certificate first.
+let context = b"example-protocol/v1:sync";
+let sealed = laptop.seal_signed(&phone.public_key(), context, b"header", b"secret payload")?;
+
+// The phone names the sender it expects (after checking the laptop's
+// certificate, which must grant SIGN). The signature is checked first.
+let received = SignedEnvelope::from_bytes(&sealed.to_bytes())?;
+let opened = phone.open_signed(&laptop.public_key(), context, b"header", &received)?;
+assert_eq!(opened.plaintext.as_slice(), b"secret payload");
+
+// zid does not refuse replays. Remember the sender's fingerprint with the
+// message id, and refuse a pair you have already accepted.
+let seen = (laptop.public_key().fingerprint(), opened.message_id);
+let again = phone.open_signed(&laptop.public_key(), context, b"header", &received)?;
+assert_eq!((laptop.public_key().fingerprint(), again.message_id), seen);
+# Ok::<(), zid::CryptoError>(())
+```
+
 ### Shamir shares
 
 ```rust
@@ -498,6 +557,25 @@ fix):
 - **Accept v2 fingerprints only for migration.** A machine's v2 fingerprint
   covers only its ML-DSA key. Use v3 for new records. zid 0.6.0 is the last
   release that reads v2 fingerprints.
+- **A signed envelope names its sender, and that is all it adds.**
+  `open_signed` shows that the machine key you named made this envelope
+  for this recipient, context and `aad`. What it does not give:
+  - **Replay protection.** zid keeps no state and opens the same envelope
+    every time. Record the sender's fingerprint together with the message
+    id that `open_signed` returns, for as long as you would accept the
+    envelope again, and refuse a pair you have seen. Key the record on
+    both: another sender can reuse an id it has observed, and a record
+    keyed on the id alone would then refuse the first sender's message.
+    The id carries no order; put a counter in `aad` if order matters.
+  - **Forward secrecy.** As for every envelope: whoever later gets the
+    recipient's key opens it. That needs a session protocol with ephemeral
+    keys.
+  - **Deniability.** The signature proves to anyone, not only the
+    recipient, that the sender made the envelope. Where that matters, send
+    a plain `seal` envelope inside a session that is authenticated some
+    other way.
+  - **Trust in the sender's key.** Check the sender's certificate (with
+    `SIGN` required) before you name it to `open_signed`.
 - **There is no forward secrecy, and zid is not a session protocol.** Every
   machine KEM key of every epoch derives from the root secret, so whoever
   gets the root secret or enough shares can decrypt everything recorded.

@@ -15,7 +15,7 @@ const THIS_FILE: &str = include_str!("readme.rs");
 
 /// How many `rust` code blocks the README holds. Guards against a fence
 /// parser that silently finds nothing.
-const README_RUST_BLOCKS: usize = 4;
+const README_RUST_BLOCKS: usize = 5;
 
 #[test]
 fn readme_identity_keys_and_fingerprints() -> Result<(), zid::CryptoError> {
@@ -154,6 +154,38 @@ fn readme_encrypting_to_a_machine_key() -> Result<(), zid::CryptoError> {
     let (bundle, sender_key) = public.send_export::<32>(context.as_bytes(), b"session")?;
     let receiver_key = machine.receive_export::<32>(&bundle, context.as_bytes(), b"session")?;
     assert_eq!(*sender_key, *receiver_key);
+    Ok(())
+}
+
+#[test]
+fn readme_signed_envelope() -> Result<(), zid::CryptoError> {
+    use zid::{
+        derive_machine_keypair, IdentityId, MachineId, MachineKeyCapabilities, NeuralKey,
+        SignedEnvelope,
+    };
+
+    let nk = NeuralKey::generate()?;
+    let identity_id = IdentityId::new([1; 16]);
+    let caps = MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT;
+    let laptop = derive_machine_keypair(&nk, identity_id, MachineId::new([2; 16]), 0, caps)?;
+    let phone = derive_machine_keypair(&nk, identity_id, MachineId::new([3; 16]), 0, caps)?;
+
+    // The laptop encrypts to the phone and signs the envelope (it needs SIGN).
+    // Check the phone's certificate first.
+    let context = b"example-protocol/v1:sync";
+    let sealed = laptop.seal_signed(&phone.public_key(), context, b"header", b"secret payload")?;
+
+    // The phone names the sender it expects (after checking the laptop's
+    // certificate, which must grant SIGN). The signature is checked first.
+    let received = SignedEnvelope::from_bytes(&sealed.to_bytes())?;
+    let opened = phone.open_signed(&laptop.public_key(), context, b"header", &received)?;
+    assert_eq!(opened.plaintext.as_slice(), b"secret payload");
+
+    // zid does not refuse replays. Remember the sender's fingerprint with the
+    // message id, and refuse a pair you have already accepted.
+    let seen = (laptop.public_key().fingerprint(), opened.message_id);
+    let again = phone.open_signed(&laptop.public_key(), context, b"header", &received)?;
+    assert_eq!((laptop.public_key().fingerprint(), again.message_id), seen);
     Ok(())
 }
 

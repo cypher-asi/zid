@@ -21,6 +21,8 @@ per line. Whitespace is ignored.
 | `hpke_pk_r.hex` | 1568 | HPKE recipient ML-KEM-1024 encapsulation key `pkRm` of draft-ietf-hpke-pq-05 A.3 (added in 0.7.0, not produced by zid) |
 | `hpke_enc.hex` | 1568 | HPKE `enc` (ML-KEM-1024 ciphertext) of the same vector (added in 0.7.0) |
 | `machine_certificate.hex` | 4807 | Machine certificate, version 2, issued by the identity key for the machine key with a serial and a validity, signed under `zid:v3:identity:machine-cert` (replaced in 0.8.0) |
+| `sealed_envelope.hex` | 1619 | HPKE envelope version 2 sealed to the machine key in the context `zid-kat:hpke` (added in 0.8.0) |
+| `signed_envelope.hex` | 6263 | Signed HPKE envelope from the machine key to the machine key of the next epoch (added in 0.8.0) |
 | `machine_certificate_v1.hex` | 4783 | The version 1 machine certificate of 0.5.0, unchanged; refused since 0.8.0 |
 
 The two `_ctx` files were added for zid 0.5.0, which signs only under a
@@ -45,6 +47,14 @@ tests require that it is refused. `machine_certificate.hex` is a new
 version 2 certificate for the same keys and ids, issued once by the 0.8.0
 code in a throwaway test that was then deleted; the claims are in its
 header.
+
+`sealed_envelope.hex` and `signed_envelope.hex` were recorded once from
+the 0.8.0 code in a throwaway test that was then deleted. Encapsulation,
+the message id and the signature are randomized, so the known-answer tests
+pin that the stored bytes decode, verify and decrypt, and where each field
+sits. The deterministic part (the HPKE `info` layout and the ciphertext
+for fixed encapsulation randomness) is pinned by known answers in
+`src/ops/hpke.rs`, whose ciphertexts were recomputed outside zid.
 
 The identity and machine fingerprint vectors are inline hex constants in
 `tests/known_answers.rs`: 32 untagged bytes for v2 and 49 bytes (including
