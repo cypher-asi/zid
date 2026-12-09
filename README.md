@@ -11,7 +11,10 @@ zid's own Shamir engine with OS-random coefficients and identity-checked
 recovery, and version 3 fingerprints with identity-signed machine certificates.
 Keys did not change. 0.6.0 removes the `did:zid:` strings: use `Fingerprint`. 0.7.0 adds HPKE
 (RFC 9180) with ML-KEM-1024 for encrypting to a machine key, and
-`Transcript` for unambiguous signed messages.
+`Transcript` for unambiguous signed messages. 0.7.1 changes no API and no
+encoding: it hardens how secrets are handled in memory, checks the
+primitives against the NIST and Wycheproof test vectors, and puts the
+dependency policy under CI.
 For the changes since 0.5.0, including how to migrate
 stored identifiers, see [Migrating stored DIDs](#migrating-stored-dids),
 `CHANGELOG.md` and
@@ -349,7 +352,11 @@ exported from an older installation (see [migration](#migrating-stored-dids)).
 `identity_from_shares` returns the recovered identity without checking it,
 for when there is nothing to compare with yet. `ShamirShare` is not
 `Clone` (copy one with `from_bytes(&share.to_bytes())`), and `to_hex`
-returns a `Zeroizing<String>`.
+returns a `Zeroizing<String>`. `from_hex` takes exactly 76 hex characters
+(68 for a 0.4.0 share), upper or lower case, with no whitespace; it decodes
+without tables or branches on the digits, into a fixed buffer that is
+wiped, and its errors never quote the input. The string you pass in is
+yours to wipe.
 
 ## Migrating stored DIDs
 
@@ -436,22 +443,51 @@ fix):
 - **The final binary chooses the randomness source.** `getrandom` picks its
   backend from build flags (`--cfg getrandom_backend`); a custom backend
   replaces the entropy behind every key. zid relies on the operating
-  system's generator and makes no claim about it.
+  system's generator and makes no claim about it. When it fails, every
+  operation that needs it (key generation, signing, encapsulation,
+  splitting) stops with `RandomnessUnavailable`.
+- **Zeroization is best effort, and stops at zid's own buffers.** Wiped
+  on drop: the root secret, seeds, signing and decapsulation keys, shares,
+  shared secrets, derived keys, HPKE key-schedule secrets, decrypted
+  plaintext, and the hash states inside HKDF and HMAC. Not wiped, because
+  safe Rust cannot reach them: values a dependency keeps on the stack
+  while it runs (HMAC's padded key block, HKDF's previous output block,
+  the 32 random bytes of a hedged signature), anything the compiler
+  copied when it moved a value, and whatever you copy out of a
+  `Zeroizing` buffer. Nothing is locked against swap or excluded from
+  core dumps; do that in the process that holds the keys.
+- **Constant time is checked in the source, and for some builds in the
+  compiled code.** zid's own arithmetic on secrets (Shamir, the share hex
+  codec, the entropy check) uses no secret-dependent branch or table.
+  The x86_64 release build was disassembled to confirm it for Shamir and
+  the hex codec; other targets and compilers were not, and no timing was
+  measured. ML-DSA and ML-KEM are as constant-time as the `ml-dsa` and
+  `ml-kem` crates make them.
 
 The full post-quantum review of zid 0.4.0, dependencies and code, with
 what was checked and what was not, and the final status of every finding
 in 0.5.0, is in
 [`docs/security-review-post-quantum.md`](docs/security-review-post-quantum.md).
 The dependency tree contains no classical public-key cryptography, and
-`deny.toml` keeps it that way.
+`deny.toml` keeps it that way: it bans the known classical crates by
+name and allows only the crates listed in
+[`docs/dependency-ledger.md`](docs/dependency-ledger.md), which records
+for every package in `Cargo.lock` why it is there, its advisory history
+and the security fixes that never got an advisory. A test fails when the
+ledger and `Cargo.lock` differ. CI (`.github/workflows/`) runs the tests
+on stable and on the MSRV, the NIST ACVP and Wycheproof vectors for
+ML-KEM-1024, ML-DSA-87 and the HPKE suite, `cargo audit`, `cargo deny`
+and both minimal-versions resolutions on every change, and the advisory
+checks daily.
 
 ## Minimum supported Rust version
 
 Rust 1.87 (`rust-version` in `Cargo.toml`), required by `ml-dsa` 0.1.
 zid's own lock file holds `sha2` at 0.11.0, because later 0.11 releases
 need Rust 1.88; the requirement allows them, so a build on 1.88 or later
-can resolve the newest 0.11. The hold is lifted when the MSRV reaches
-1.88.
+can resolve the newest 0.11, and should: 0.11.1 and 0.11.3 fix the
+AArch64 backends (see "Held versions" in the dependency ledger). zid
+0.8.0 raises the MSRV to 1.88 and requires `sha2` 0.11.3.
 
 ## Tracking the-grid
 
@@ -468,7 +504,7 @@ grid commit `ce78353` (2026-12-06). From 0.5.0 zid diverges from the-grid
   as not taken, with the reason. For 0.5.0 the grid was checked up to
   `3bee265`; its one change since `42336fa`, taking `rust-version` from
   the grid workspace, was not taken.
-- `Cargo.toml` is this crate's own: version 0.6.0 (this repo released a
+- `Cargo.toml` is this crate's own: version 0.7.1 (this repo released a
   different 0.3.0, so the grid's crate became 0.4.0 here), MSRV 1.87,
   dependency floors, and an empty `[workspace]` table so the crate builds
   inside another workspace.

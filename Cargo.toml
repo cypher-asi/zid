@@ -1,6 +1,6 @@
 [package]
 name = "zid"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2021"
 rust-version = "1.87"
 # Resolver 3 picks dependency versions whose rust-version fits ours, so a

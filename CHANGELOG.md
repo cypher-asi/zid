@@ -1,5 +1,110 @@
 # Changelog
 
+## 0.7.1
+
+Hardening only. No API is added, removed or changed, and every key,
+fingerprint, signature, certificate, share, bundle and envelope encodes
+as in 0.7.0: `tests/known_answers.rs` passes unchanged. It follows a
+second security review of 0.7.0, whose findings that need a breaking
+change are left for 0.8.0.
+
+### Security
+
+- **Shares in hex no longer pass through the `hex` crate.**
+  `ShamirShare::from_hex` decoded with `hex::decode`, which grew its
+  output buffer three times per share; with an allocator that moves on
+  `realloc`, 8, 16 and 32 bytes of the share stayed in released memory.
+  It also looked digits up by value and quoted a bad character in its
+  error. zid now has its own codec (`src/sharing/hex.rs`): digits are
+  mapped by arithmetic, the share is decoded into one fixed buffer that
+  is wiped, and errors say only which rule was broken. `from_hex` takes
+  exactly 76 or 68 hex characters, in either case, as before; `to_hex`
+  output is unchanged. `tests/share_allocations.rs` pins that decoding a
+  share does not touch the heap.
+- **GF(2^8) multiplication keeps both operands away from the optimizer.**
+  In the x86_64 release build of 0.7.0 the masks derived from the second
+  operand of `gf256::mul` had become branches on its bits. Every caller
+  passes a public value there (an x-coordinate or a Lagrange basis), so
+  nothing leaked, but the safety depended on argument order. Both masks
+  now go through `core::hint::black_box`, the compiled function has no
+  conditional jump, and the rule "secrets go in the first argument" is
+  written down.
+- **`NeuralKey::validate_entropy` no longer indexes tables with key
+  bytes.** It built a frequency table and a seen table indexed by the
+  bytes of the candidate root key and left them on the stack. It now
+  compares bytes pairwise in constant time, keeps one wiped table of
+  occurrence counts, and decides the 3.5-bit threshold in exact integers
+  instead of floating-point logarithms. The same keys pass and fail: a
+  test compares every check with the 0.7.0 code on 60,000 keys.
+- **More key material is wiped.** `sha2` is built with `zeroize`, so the
+  SHA-2 states inside HKDF and HMAC (which absorb the root key, machine
+  seeds and HPKE secrets) are wiped on drop. The pseudorandom key that
+  HKDF-Extract returns is wiped in key derivation and in the HPKE key
+  schedule. HPKE's base nonce is zeroizing, and the AEAD key and nonce
+  are used by reference instead of through a stack copy. What is still
+  not wiped is listed in the README.
+- **A failing OS generator during signing is `RandomnessUnavailable`**,
+  as everywhere else, instead of the generic `SigningFailed`. Signing
+  still stops; there is no fallback to deterministic signing.
+
+### Dependencies
+
+- **`ml-kem` 0.3.4 → 0.3.7** (with `module-lattice` 0.2.4 → 0.2.6, which
+  `ml-dsa` uses too). 0.3.5 and 0.3.7 remove operand-dependent
+  multiplication timing on Arm Cortex-M3 and plain RV32I; neither has a
+  RustSec advisory. 0.3.5 also replaced the NTT arithmetic, so the move
+  was gated on the vectors below and on the known answers, before and
+  after, on stable and on Rust 1.87.
+- **`hex` removed.** The `shamir` feature has no dependency of its own
+  any more.
+- `sha2` gains the `zeroize` feature. No new package.
+- Test-only: a floor of `getrandom` 0.3.4 for the copy that `proptest`
+  reaches through `rand_core` 0.9, so that a minimal-versions resolution
+  stays inside the allowlist. `Cargo.lock` holds the same packages.
+
+### Verification
+
+- **NIST ACVP and Wycheproof vectors**, 979 cases, run through the
+  functions zid itself calls (`src/standard_vectors.rs`, files in
+  `tests/vectors/standard/` with their source commit and SHA-256):
+  ML-KEM-1024 key generation, encapsulation, decapsulation (with implicit
+  rejection) and encapsulation-key checks; ML-DSA-87 key generation and
+  verification (boundary values, malformed hints, wrong contexts); HPKE
+  base mode with ML-KEM-1024 / HKDF-SHA384 / AES-256-GCM, both sides.
+  They gate every change of the `ml-kem` and `ml-dsa` pins.
+- **Dependency allowlist and ledger.** `deny.toml` allows only the crate
+  names in the graph today, next to the list of banned classical crates.
+  `docs/dependency-ledger.md` lists every package of `Cargo.lock` with
+  its role, advisory history and unadvertised security fixes, and the
+  versions held back; `tests/dependency_ledger.rs` fails when it and
+  `Cargo.lock` differ.
+- **Every feature set is tested.** zid's dev-dependency on itself asked
+  for the default features, which a self dependency adds to every test
+  build: `cargo test --no-default-features --features testkit` ran the
+  same tests as `--all-features`, and the library was never tested
+  without `serde` or without `shamir`. It now asks for `testkit` only,
+  and tests that need a feature are gated on it (195 tests with no
+  feature, 197 with `serde`, 270 with `shamir`, 272 with all).
+- **CI** (`.github/workflows/ci.yml`, `advisories.yml`): rustfmt, and
+  rustdoc with warnings denied; clippy and the tests for each feature
+  set, on stable and on 1.87; `cargo audit` and `cargo deny`; both
+  minimal-versions resolutions; the advisory checks daily. The only
+  action used is `actions/checkout`, pinned to a commit.
+- **Compiled code read.** The x86_64 release build of the Shamir engine,
+  the hex codec and `validate_entropy` was disassembled and every
+  conditional jump traced to a public value; the record, with what was
+  not read, is in `docs/security-review-post-quantum.md` ("Compiled code
+  inspected for zid 0.7.1"). No timing was measured.
+
+### Known and left for 0.8.0
+
+- `sha2` stays at 0.11.0 under MSRV 1.87; 0.11.1 and 0.11.3 fix the
+  AArch64 backends. A dependent on Rust 1.88 or later should resolve
+  0.11.3, which the requirement allows.
+- Machine certificates have no validity period or serial, HPKE `info`
+  may be empty, `derive_key` and HPKE exports may be 16 bytes, and
+  version 2 (SHA3-256) fingerprints are still read.
+
 ## 0.7.0
 
 Adds standardized post-quantum encryption to a machine key, and a
