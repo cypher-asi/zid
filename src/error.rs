@@ -69,6 +69,15 @@ pub enum CryptoError {
     #[error("fingerprint mismatch")]
     FingerprintMismatch,
 
+    /// A machine certificate is authentic (signed by the expected identity
+    /// key, for the expected machine key) but does not meet what the
+    /// verifier requires of it.
+    #[error("machine certificate rejected: {0}")]
+    CertificateRejected(
+        /// The first expectation it does not meet.
+        crate::keys::certificate::CertificateRejection,
+    ),
+
     /// Shamir secret splitting failed.
     #[error("Shamir split failed: {0}")]
     ShamirSplitFailed(

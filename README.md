@@ -36,10 +36,13 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
   public key holds only the two public keys.
 - **MachineCertificate**: the identity key's signed statement that a
   machine key, named by its fingerprint, belongs to the identity with the
-  given identity id, machine id, epoch and capabilities. Issued by
-  `MachineCertificate::issue` and checked by `verify` against the identity
-  key and the machine key. Others learn a machine's capabilities and epoch
-  only from a verified certificate.
+  given identity id, machine id, epoch and capabilities, under a serial
+  number and for a stated time (`CertificateClaims`). Issued by
+  `MachineCertificate::issue`. `verify` takes what the verifier expects
+  (`CertificateExpectations`: the identity key, the machine key, both ids,
+  the lowest epoch and serial still accepted, the time, and the
+  capabilities needed) and returns a `VerifiedCertificate`. Others learn a
+  machine's capabilities and epoch only from that.
 - **Epoch**: a rotation counter. A new epoch derives a fresh machine key set
   from the same NeuralKey.
 - **MachineKeyCapabilities**: bit flags (`SIGN`, `ENCRYPT`, `STORE`,
@@ -115,7 +118,7 @@ integers have no prefix and are big-endian.
 | `Fingerprint` from 0.4.0 | `SHA3-256("zid:fingerprint:v2" ‖ alg_id ‖ vk)`, still read (migration only; 0.6.0 is the last release that reads it) | 32 |
 | `MachinePublicKey` | `version (1) = 2 ‖ sig_alg (1) ‖ lp(ML-DSA-87 vk (2592)) ‖ kem_alg (1) ‖ lp(ML-KEM-1024 ek (1568))` | 4171 |
 | `MachinePublicKeyV1` (0.4.0, read only; 0.6.0 is the last release that has it) | `version (1) = 1 ‖ ML-DSA-87 vk (2592) ‖ ML-KEM-1024 ek (1568) ‖ caps (u32 LE) ‖ epoch (u64 LE)` | 4173 |
-| `MachineCertificate` | `version (1) = 1 ‖ lp(identity fingerprint (49)) ‖ identity_id (16) ‖ machine_id (16) ‖ epoch (u64 BE) ‖ caps (u32 BE) ‖ lp(machine fingerprint (49)) ‖ lp(signature (4628))` | 4783 |
+| `MachineCertificate` | `version (1) = 2 ‖ lp(identity fingerprint (49)) ‖ identity_id (16) ‖ machine_id (16) ‖ epoch (u64 BE) ‖ caps (u32 BE) ‖ serial (u64 BE) ‖ not_before (u64 BE) ‖ not_after (u64 BE) ‖ lp(machine fingerprint (49)) ‖ lp(signature (4628))` | 4807 |
 | `SealedEnvelope` | `version (1) = 1 ‖ enc: ML-KEM-1024 ciphertext (1568) ‖ AES-256-GCM ciphertext and tag (plaintext + 16)` | 1585 + plaintext |
 | `Transcript` | `lp(field_1) ‖ lp(field_2) ‖ …` | 4 per field + fields |
 | `ShamirShare` | `0x01 ‖ x (1, non-zero) ‖ y (32) ‖ checksum (4)` (or hex), written by `shamir_split` | 38 |
@@ -148,7 +151,11 @@ reads only version 2. `MachinePublicKeyV1` reads the 0.4.0 encoding, whose
 capabilities and epoch are unauthenticated claims; zid no longer writes
 it. A `MachineCertificate` is signed by the identity key under the signing
 context `zid:v3:identity:machine-cert`, over every byte before
-`lp(signature)`, and holds only v3 fingerprints.
+`lp(signature)`, and holds only v3 fingerprints. `not_before` and
+`not_after` are seconds since the Unix epoch, both inside the validity.
+`MACHINE_CERTIFICATE_VERSION` is 2 since 0.8.0; version 1 certificates
+(0.5.0 to 0.7.1, 4783 bytes, no serial or validity) are refused and must be
+reissued.
 
 A `Signature` does not record its signing context: the verifier names the
 context it expects. A signing context is at most 255 bytes; its purpose is
@@ -222,9 +229,9 @@ assert!(old == vk.fingerprint_v2());
 
 ```rust
 use zid::{
-    derive_identity_signing_key, derive_machine_keypair, EncapBundle, IdentityId,
-    MachineCertificate, MachineId, MachineKeyCapabilities, MachinePublicKey, NeuralKey,
-    SigningContext,
+    derive_identity_signing_key, derive_machine_keypair, CertificateClaims,
+    CertificateExpectations, EncapBundle, IdentityId, MachineCertificate, MachineId,
+    MachineKeyCapabilities, MachinePublicKey, NeuralKey, SigningContext,
 };
 
 let nk = NeuralKey::generate()?;
@@ -239,23 +246,41 @@ let machine = derive_machine_keypair(
     MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT,
 )?;
 
-// The identity certifies the machine key, its epoch and its capabilities.
+// The identity certifies the machine key: which machine it is, its epoch
+// and capabilities, a serial number and the time it is valid for (seconds
+// since the Unix epoch; here from a fixed clock).
+let now = 1_800_000_000;
 let cert = MachineCertificate::issue(
     &identity,
-    identity_id,
     &machine.public_key(),
-    machine_id,
-    machine.epoch(),
-    machine.capabilities(),
+    &CertificateClaims {
+        identity_id,
+        machine_id,
+        epoch: machine.epoch(),
+        capabilities: machine.capabilities(),
+        serial: 1,
+        not_before: now,
+        not_after: now + 90 * 86_400,
+    },
 )?;
 
-// Publish the public key and the certificate. Check the certificate with
-// the identity key you trust before using the machine key.
+// Publish the public key and the certificate. Before using the machine
+// key, check the certificate against what you expect of it: the identity
+// key you trust, the machine you mean, the lowest epoch and serial you
+// still accept, the time, and the capabilities you are about to rely on.
 let public = MachinePublicKey::from_bytes(&machine.public_key().to_bytes())?;
 let cert = MachineCertificate::from_bytes(&cert.to_bytes())?;
-cert.verify(&identity.verifying_key(), &public)?;
-let caps = cert.capabilities();
-assert!(caps.contains(MachineKeyCapabilities::ENCRYPT));
+let verified = cert.verify(&CertificateExpectations {
+    identity_key: &identity.verifying_key(),
+    machine_key: &public,
+    identity_id,
+    machine_id,
+    min_epoch: 0,
+    min_serial: 1,
+    now: now + 3_600,
+    required_capabilities: MachineKeyCapabilities::ENCRYPT,
+})?;
+assert_eq!(verified.serial(), 1);
 
 // Anyone can encapsulate to the public key. Get keys from the secret with
 // derive_key, bound to a purpose, the recipient and the bundle.
@@ -405,6 +430,28 @@ fix):
   The fingerprint does not say which identity the machine belongs to or what
   it may do: verify its `MachineCertificate` with the identity key you
   trust before you encapsulate to the machine or accept its signatures.
+- **Say what you expect of a certificate.** A signature shows only that the
+  identity made the statement once. An old certificate of the same machine
+  key, with wider capabilities or from before a rotation, is just as
+  authentic, and until 0.7.1 it verified. Since 0.8.0 `verify` takes
+  `CertificateExpectations` and refuses a certificate that falls short,
+  with `CertificateRejected` and the reason. What you pass decides what you
+  get:
+  - `required_capabilities`: what you are about to let the machine do
+    (`SIGN` before accepting its signature, `ENCRYPT` before sealing to it).
+  - `min_epoch` and `min_serial`: how you retire certificates. Raise
+    `min_epoch` when a machine key is rotated, and `min_serial` to retire
+    everything issued before a given certificate. Passing 0 for both
+    accepts every certificate the identity ever issued for that key, until
+    it expires. Store the highest values you have accepted.
+  - `now`: your clock, in seconds since the Unix epoch. Issue certificates
+    with short validity; expiry is the only limit that needs no state at
+    the verifier.
+  - **zid has no revocation list** and keeps no state. Revoking one
+    certificate before it expires, without raising a minimum, means keeping
+    your own list of refused serials or machine fingerprints.
+  - Serial numbers are the issuer's: use a counter per identity that only
+    grows. zid does not check that two certificates have different serials.
 - **Pass the identity you expect when recovering from shares.** A wrong,
   altered or missing share interpolates to a different root secret.
   Since 0.5.0 every function that uses the recovered key takes the

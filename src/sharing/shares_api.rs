@@ -23,7 +23,7 @@
 use crate::error::CryptoError;
 use crate::fingerprint::{Fingerprint, FingerprintVersion};
 use crate::keys::capabilities::MachineKeyCapabilities;
-use crate::keys::certificate::MachineCertificate;
+use crate::keys::certificate::{CertificateClaims, MachineCertificate};
 use crate::keys::identity::{IdentitySigningKey, IdentityVerifyingKey};
 use crate::keys::machine::{MachineKeyPair, MachinePublicKey};
 use crate::keys::neural::NeuralKey;
@@ -165,8 +165,8 @@ pub fn derive_machine_keypair_from_shares(
 }
 
 /// Issue a [`MachineCertificate`] with the identity key, reconstructed
-/// ephemerally from shares: the identity states that `machine_key`, with
-/// `machine_id`, belongs to it with `capabilities` at `epoch`.
+/// ephemerally from shares: the identity states `claims` about
+/// `machine_key`. The identity key is the one of `claims.identity_id`.
 ///
 /// The same as [`MachineCertificate::issue`], and like it zid does not
 /// check how `machine_key` was derived. Issues nothing unless the shares
@@ -174,22 +174,12 @@ pub fn derive_machine_keypair_from_shares(
 /// otherwise [`CryptoError::FingerprintMismatch`].
 pub fn issue_machine_certificate_with_shares(
     shares: &[ShamirShare],
-    identity_id: IdentityId,
     expected: &Fingerprint,
     machine_key: &MachinePublicKey,
-    machine_id: MachineId,
-    epoch: u64,
-    capabilities: MachineKeyCapabilities,
+    claims: &CertificateClaims,
 ) -> Result<MachineCertificate, CryptoError> {
-    with_identity_key(shares, identity_id, expected, |key| {
-        MachineCertificate::issue(
-            key,
-            identity_id,
-            machine_key,
-            machine_id,
-            epoch,
-            capabilities,
-        )
+    with_identity_key(shares, claims.identity_id, expected, |key| {
+        MachineCertificate::issue(key, machine_key, claims)
     })
 }
 
@@ -253,6 +243,7 @@ fn with_neural_key<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::certificate::CertificateExpectations;
 
     const ID: IdentityId = IdentityId::new([4u8; 16]);
     const MACHINE: MachineId = MachineId::new([5u8; 16]);
@@ -331,12 +322,9 @@ mod tests {
                 derive_machine_keypair_from_shares(shares, ID, &wrong, MACHINE, 0, caps).map(drop),
                 issue_machine_certificate_with_shares(
                     shares,
-                    ID,
                     &wrong,
                     &machine_key,
-                    MACHINE,
-                    0,
-                    caps,
+                    &claims(0, caps),
                 )
                 .map(drop),
             ];
@@ -388,21 +376,40 @@ mod tests {
             caps,
         )
         .unwrap();
+        let machine_key = machine.public_key();
         let cert = issue_machine_certificate_with_shares(
             &bundle.shares[..2],
-            ID,
             &expected,
-            &machine.public_key(),
-            MACHINE,
-            machine.epoch(),
-            machine.capabilities(),
+            &machine_key,
+            &claims(machine.epoch(), machine.capabilities()),
         )
         .unwrap();
-        assert!(cert
-            .verify(&bundle.verifying_key, &machine.public_key())
-            .is_ok());
-        assert_eq!(cert.epoch(), 3);
-        assert_eq!(cert.capabilities(), caps);
-        assert_eq!(cert.identity_fingerprint(), &expected);
+        let verified = cert
+            .verify(&CertificateExpectations {
+                identity_key: &bundle.verifying_key,
+                machine_key: &machine_key,
+                identity_id: ID,
+                machine_id: MACHINE,
+                min_epoch: 3,
+                min_serial: 1,
+                now: 150,
+                required_capabilities: caps,
+            })
+            .unwrap();
+        assert_eq!(verified.epoch(), 3);
+        assert_eq!(verified.capabilities(), caps);
+        assert_eq!(verified.identity_fingerprint(), &expected);
+    }
+
+    fn claims(epoch: u64, capabilities: MachineKeyCapabilities) -> CertificateClaims {
+        CertificateClaims {
+            identity_id: ID,
+            machine_id: MACHINE,
+            epoch,
+            capabilities,
+            serial: 1,
+            not_before: 100,
+            not_after: 200,
+        }
     }
 }

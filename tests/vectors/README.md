@@ -20,7 +20,8 @@ per line. Whitespace is ignored.
 | `machine_public_key_v2.hex` | 4171 | Version 2 machine public key: both keys behind their algorithm ids and u32 big-endian lengths (added in 0.5.0) |
 | `hpke_pk_r.hex` | 1568 | HPKE recipient ML-KEM-1024 encapsulation key `pkRm` of draft-ietf-hpke-pq-05 A.3 (added in 0.7.0, not produced by zid) |
 | `hpke_enc.hex` | 1568 | HPKE `enc` (ML-KEM-1024 ciphertext) of the same vector (added in 0.7.0) |
-| `machine_certificate.hex` | 4783 | Machine certificate issued by the identity key for the machine key, signed under `zid:v3:identity:machine-cert` (added in 0.5.0) |
+| `machine_certificate.hex` | 4807 | Machine certificate, version 2, issued by the identity key for the machine key with a serial and a validity, signed under `zid:v3:identity:machine-cert` (replaced in 0.8.0) |
+| `machine_certificate_v1.hex` | 4783 | The version 1 machine certificate of 0.5.0, unchanged; refused since 0.8.0 |
 
 The two `_ctx` files were added for zid 0.5.0, which signs only under a
 signing context; they were recorded once from the 0.5.0 code with the same
@@ -36,6 +37,14 @@ the derived keys, so it is still pinned byte for byte. Its keys are the
 same as in the version 2 file. The certificate is signed with hedged
 ML-DSA, like the signatures, so only its verification and layout are
 pinned.
+
+zid 0.8.0 changed the certificate encoding to version 2 (serial,
+`not_before`, `not_after`). The 0.5.0 certificate was renamed to
+`machine_certificate_v1.hex` without a changed byte, and the known-answer
+tests require that it is refused. `machine_certificate.hex` is a new
+version 2 certificate for the same keys and ids, issued once by the 0.8.0
+code in a throwaway test that was then deleted; the claims are in its
+header.
 
 The identity and machine fingerprint vectors are inline hex constants in
 `tests/known_answers.rs`: 32 untagged bytes for v2 and 49 bytes (including

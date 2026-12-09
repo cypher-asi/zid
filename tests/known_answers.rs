@@ -55,6 +55,17 @@
 //!   the literal context.
 //! - Three fixed v3 byte sequences must decode as v3 and round-trip unchanged.
 //!
+//! Changed for zid 0.8.0 (machine certificate version 2: serial and
+//! validity, checked against the verifier's expectations):
+//!
+//! - `tests/vectors/machine_certificate.hex` is a version 2 certificate,
+//!   issued once by the 0.8.0 code for the same keys and ids by a throwaway
+//!   test that was then deleted, with serial `0x1112131415161718` and
+//!   validity 2026-12-01T00:00:00Z to 2100-01-01T00:00:00Z. Hedged, so its
+//!   verification and layout are pinned, as before.
+//! - The version 1 certificate of 0.5.0 is kept unchanged as
+//!   `tests/vectors/machine_certificate_v1.hex` and must be refused.
+//!
 //! A mismatch here is a compatibility break: existing keys, fingerprints, stored
 //! signatures or ciphertexts would no longer match. Fix the code, or add a
 //! new derivation version on purpose and keep the old one. Never just
@@ -66,10 +77,11 @@ use sha3::{Digest, Sha3_256};
 use zid::testkit::{derive_identity_signing_key_from_seed, derive_machine_keypair_from_seed};
 use zid::IdentityId;
 use zid::{
-    CryptoError, EncapBundle, Fingerprint, FingerprintVersion, IdentitySigningKey,
-    IdentityVerifyingKey, KemAlgorithm, MachineCertificate, MachineId, MachineKeyCapabilities,
-    MachineKeyPair, MachinePublicKey, MachinePublicKeyV1, NeuralKey, Signature, SignatureAlgorithm,
-    SigningContext, FINGERPRINT_VERSION, KEM_DERIVE_KEY_LABEL, MACHINE_CERTIFICATE_PURPOSE,
+    CertificateClaims, CertificateExpectations, CertificateRejection, CryptoError, EncapBundle,
+    Fingerprint, FingerprintVersion, IdentitySigningKey, IdentityVerifyingKey, KemAlgorithm,
+    MachineCertificate, MachineId, MachineKeyCapabilities, MachineKeyPair, MachinePublicKey,
+    MachinePublicKeyV1, NeuralKey, Signature, SignatureAlgorithm, SigningContext,
+    FINGERPRINT_VERSION, KEM_DERIVE_KEY_LABEL, MACHINE_CERTIFICATE_PURPOSE,
     MACHINE_CERTIFICATE_VERSION, MACHINE_PUBLIC_KEY_VERSION, MAX_DERIVED_KEY_LEN,
     MAX_SIGNING_CONTEXT_LEN, MIN_DERIVED_KEY_LEN, ML_DSA_87_SIGNATURE_LEN,
     ML_DSA_87_VERIFYING_KEY_LEN, ML_KEM_1024_CIPHERTEXT_LEN, ML_KEM_1024_ENCAPSULATION_KEY_LEN,
@@ -137,6 +149,7 @@ const IDENTITY_SIGNATURE_CTX: &str = include_str!("vectors/identity_signature_ct
 const MACHINE_SIGNATURE_CTX: &str = include_str!("vectors/machine_signature_ctx.hex");
 const MACHINE_PUBLIC_KEY_V2: &str = include_str!("vectors/machine_public_key_v2.hex");
 const MACHINE_CERTIFICATE: &str = include_str!("vectors/machine_certificate.hex");
+const MACHINE_CERTIFICATE_V1: &str = include_str!("vectors/machine_certificate_v1.hex");
 
 /// Byte offsets of the version 1 [`MachinePublicKeyV1`] fields.
 const MPK_DSA: core::ops::Range<usize> = 1..2593;
@@ -151,17 +164,32 @@ const MPK2_KEM_ALG: usize = 2598;
 const MPK2_KEM_LEN: core::ops::Range<usize> = 2599..2603;
 const MPK2_KEM: core::ops::Range<usize> = 2603..4171;
 
-/// Byte offsets of the [`MachineCertificate`] fields.
+/// Byte offsets of the [`MachineCertificate`] fields (version 2).
 const CERT_IDENTITY_FP_LEN: core::ops::Range<usize> = 1..5;
 const CERT_IDENTITY_FP: core::ops::Range<usize> = 5..54;
 const CERT_IDENTITY_ID: core::ops::Range<usize> = 54..70;
 const CERT_MACHINE_ID: core::ops::Range<usize> = 70..86;
 const CERT_EPOCH: core::ops::Range<usize> = 86..94;
 const CERT_CAPS: core::ops::Range<usize> = 94..98;
-const CERT_MACHINE_FP_LEN: core::ops::Range<usize> = 98..102;
-const CERT_MACHINE_FP: core::ops::Range<usize> = 102..151;
-const CERT_SIGNATURE_LEN: core::ops::Range<usize> = 151..155;
-const CERT_SIGNATURE: core::ops::Range<usize> = 155..4783;
+const CERT_SERIAL: core::ops::Range<usize> = 98..106;
+const CERT_NOT_BEFORE: core::ops::Range<usize> = 106..114;
+const CERT_NOT_AFTER: core::ops::Range<usize> = 114..122;
+const CERT_MACHINE_FP_LEN: core::ops::Range<usize> = 122..126;
+const CERT_MACHINE_FP: core::ops::Range<usize> = 126..175;
+const CERT_SIGNATURE_LEN: core::ops::Range<usize> = 175..179;
+const CERT_SIGNATURE: core::ops::Range<usize> = 179..4807;
+/// Where the version 1 certificate's signature field began.
+const CERT_V1_SIGNATURE_LEN: core::ops::Range<usize> = 151..155;
+const CERT_V1_LEN: usize = 4783;
+
+/// The claims of the stored certificate that version 2 added.
+const CERT_SERIAL_VALUE: u64 = 0x1112_1314_1516_1718;
+/// 2026-12-01T00:00:00Z.
+const CERT_NOT_BEFORE_VALUE: u64 = 1_796_083_200;
+/// 2100-01-01T00:00:00Z.
+const CERT_NOT_AFTER_VALUE: u64 = 4_102_444_800;
+/// A time inside the stored certificate's validity: 2027-01-01T00:00:00Z.
+const CERT_NOW: u64 = 1_798_761_600;
 const CERT_CONTEXT: &[u8] = b"zid:v3:identity:machine-cert";
 
 // ---------------------------------------------------------------------------
@@ -217,6 +245,36 @@ fn identity_key() -> IdentitySigningKey {
 
 fn machine_keypair() -> MachineKeyPair {
     zid::derive_machine_keypair(&neural_key(), IDENTITY, MACHINE, EPOCH, capabilities()).unwrap()
+}
+
+/// The claims of the stored certificate.
+fn cert_claims() -> CertificateClaims {
+    CertificateClaims {
+        identity_id: IDENTITY,
+        machine_id: MACHINE,
+        epoch: EPOCH,
+        capabilities: capabilities(),
+        serial: CERT_SERIAL_VALUE,
+        not_before: CERT_NOT_BEFORE_VALUE,
+        not_after: CERT_NOT_AFTER_VALUE,
+    }
+}
+
+/// What a verifier that wants exactly the stored certificate expects.
+fn cert_expectations<'a>(
+    identity_key: &'a IdentityVerifyingKey,
+    machine_key: &'a MachinePublicKey,
+) -> CertificateExpectations<'a> {
+    CertificateExpectations {
+        identity_key,
+        machine_key,
+        identity_id: IDENTITY,
+        machine_id: MACHINE,
+        min_epoch: EPOCH,
+        min_serial: CERT_SERIAL_VALUE,
+        now: CERT_NOW,
+        required_capabilities: capabilities(),
+    }
 }
 
 fn hkdf_sha512<const N: usize>(ikm: &[u8], info_parts: &[&[u8]]) -> [u8; N] {
@@ -869,35 +927,48 @@ fn stored_machine_certificate_verifies() {
     // Against the stored keys, and against the keys derived again.
     let vk = IdentityVerifyingKey::from_bytes(&unhex(IDENTITY_VERIFYING_KEY)).unwrap();
     let pk = MachinePublicKey::from_bytes(&unhex(MACHINE_PUBLIC_KEY_V2)).unwrap();
-    assert!(cert.verify(&vk, &pk).is_ok());
+    let verified = cert.verify(&cert_expectations(&vk, &pk)).unwrap();
     assert!(cert
-        .verify(
+        .verify(&cert_expectations(
             &identity_key().verifying_key(),
             &machine_keypair().public_key()
-        )
+        ))
         .is_ok());
     // A machine key read from the 0.4.0 encoding is the same key.
-    assert!(cert.verify(&vk, &v1_machine_key()).is_ok());
+    assert!(cert
+        .verify(&cert_expectations(&vk, &v1_machine_key()))
+        .is_ok());
 
     assert_eq!(
-        cert.identity_fingerprint().as_bytes(),
+        verified.identity_fingerprint().as_bytes(),
         unhex(IDENTITY_FINGERPRINT_V3_HEX).as_slice()
     );
-    assert_eq!(cert.identity_id(), IDENTITY);
-    assert_eq!(cert.machine_id(), MACHINE);
-    assert_eq!(cert.epoch(), EPOCH);
-    assert_eq!(cert.capabilities(), capabilities());
     assert_eq!(
-        cert.machine_fingerprint().as_bytes(),
+        cert.claimed_identity_fingerprint(),
+        verified.identity_fingerprint()
+    );
+    assert_eq!(verified.claims(), &cert_claims());
+    assert_eq!(verified.identity_id(), IDENTITY);
+    assert_eq!(verified.machine_id(), MACHINE);
+    assert_eq!(verified.epoch(), EPOCH);
+    assert_eq!(verified.capabilities(), capabilities());
+    assert_eq!(verified.serial(), CERT_SERIAL_VALUE);
+    assert_eq!(verified.not_before(), CERT_NOT_BEFORE_VALUE);
+    assert_eq!(verified.not_after(), CERT_NOT_AFTER_VALUE);
+    assert_eq!(
+        verified.machine_fingerprint().as_bytes(),
         unhex(MACHINE_FINGERPRINT_V3_HEX).as_slice()
     );
-    assert_eq!(cert.signature().to_bytes(), bytes[CERT_SIGNATURE]);
+    assert_eq!(
+        cert.claimed_machine_fingerprint(),
+        verified.machine_fingerprint()
+    );
 }
 
 #[test]
 fn stored_machine_certificate_layout() {
     let bytes = unhex(MACHINE_CERTIFICATE);
-    assert_eq!(bytes[0], 0x01);
+    assert_eq!(bytes[0], 0x02);
     assert_eq!(bytes[CERT_IDENTITY_FP_LEN], 49u32.to_be_bytes());
     assert_eq!(bytes[CERT_IDENTITY_FP], unhex(IDENTITY_FINGERPRINT_V3_HEX));
     assert_eq!(&bytes[CERT_IDENTITY_ID], b"zid-kat-identity");
@@ -908,6 +979,18 @@ fn stored_machine_certificate_layout() {
         [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]
     );
     assert_eq!(bytes[CERT_CAPS], [0x00, 0x00, 0x00, 0x27]);
+    assert_eq!(
+        bytes[CERT_SERIAL],
+        [0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18]
+    );
+    assert_eq!(
+        bytes[CERT_NOT_BEFORE],
+        [0x00, 0x00, 0x00, 0x00, 0x6b, 0x0e, 0x0e, 0x00]
+    );
+    assert_eq!(
+        bytes[CERT_NOT_AFTER],
+        [0x00, 0x00, 0x00, 0x00, 0xf4, 0x86, 0x57, 0x00]
+    );
     assert_eq!(bytes[CERT_MACHINE_FP_LEN], 49u32.to_be_bytes());
     assert_eq!(bytes[CERT_MACHINE_FP], unhex(MACHINE_FINGERPRINT_V3_HEX));
     assert_eq!(
@@ -920,12 +1003,15 @@ fn stored_machine_certificate_layout() {
     // The signed bytes, rebuilt from the documented layout, and the
     // signature checked with ml-dsa under the literal context.
     let signed = [
-        &[0x01][..],
+        &[0x02][..],
         &lp(&unhex(IDENTITY_FINGERPRINT_V3_HEX)),
         IDENTITY.as_bytes(),
         MACHINE.as_bytes(),
         &EPOCH.to_be_bytes(),
         &capabilities().bits().to_be_bytes(),
+        &CERT_SERIAL_VALUE.to_be_bytes(),
+        &CERT_NOT_BEFORE_VALUE.to_be_bytes(),
+        &CERT_NOT_AFTER_VALUE.to_be_bytes(),
         &lp(&unhex(MACHINE_FINGERPRINT_V3_HEX)),
     ]
     .concat();
@@ -947,6 +1033,14 @@ fn stored_machine_certificate_refuses_changes_and_other_keys() {
     let bytes = unhex(MACHINE_CERTIFICATE);
     let vk = identity_key().verifying_key();
     let pk = machine_keypair().public_key();
+    // A verifier that would accept any claims, so that only the signature
+    // is left to refuse a change.
+    let lenient = CertificateExpectations {
+        min_epoch: 0,
+        min_serial: 0,
+        required_capabilities: MachineKeyCapabilities::empty(),
+        ..cert_expectations(&vk, &pk)
+    };
 
     let mut epoch = bytes.clone();
     epoch[CERT_EPOCH.end - 1] ^= 0x01;
@@ -956,10 +1050,24 @@ fn stored_machine_certificate_refuses_changes_and_other_keys() {
     machine_id[CERT_MACHINE_ID.start] ^= 0x01;
     let mut identity_id = bytes.clone();
     identity_id[CERT_IDENTITY_ID.start] ^= 0x01;
-    for changed in [epoch, caps, machine_id, identity_id] {
+    let mut serial = bytes.clone();
+    serial[CERT_SERIAL.end - 1] ^= 0x01;
+    let mut not_before = bytes.clone();
+    not_before[CERT_NOT_BEFORE.end - 1] ^= 0x01;
+    let mut not_after = bytes.clone();
+    not_after[CERT_NOT_AFTER.end - 1] ^= 0x01;
+    for changed in [
+        epoch,
+        caps,
+        machine_id,
+        identity_id,
+        serial,
+        not_before,
+        not_after,
+    ] {
         let cert = MachineCertificate::from_bytes(&changed).unwrap();
         assert!(matches!(
-            cert.verify(&vk, &pk),
+            cert.verify(&lenient),
             Err(CryptoError::SignatureVerifyFailed)
         ));
     }
@@ -970,7 +1078,7 @@ fn stored_machine_certificate_refuses_changes_and_other_keys() {
             .unwrap()
             .public_key();
     assert!(matches!(
-        cert.verify(&vk, &next_epoch),
+        cert.verify(&cert_expectations(&vk, &next_epoch)),
         Err(CryptoError::FingerprintMismatch)
     ));
     let other_identity =
@@ -978,9 +1086,130 @@ fn stored_machine_certificate_refuses_changes_and_other_keys() {
             .unwrap()
             .verifying_key();
     assert!(matches!(
-        cert.verify(&other_identity, &pk),
+        cert.verify(&cert_expectations(&other_identity, &pk)),
         Err(CryptoError::FingerprintMismatch)
     ));
+}
+
+/// The stored certificate is authentic, so what refuses it below is the
+/// verifier's expectation alone.
+#[test]
+fn stored_machine_certificate_is_checked_against_expectations() {
+    let cert = MachineCertificate::from_bytes(&unhex(MACHINE_CERTIFICATE)).unwrap();
+    let vk = identity_key().verifying_key();
+    let pk = machine_keypair().public_key();
+    let ok = cert_expectations(&vk, &pk);
+    assert!(cert.verify(&ok).is_ok());
+    let rejected = |expected: CertificateExpectations<'_>| match cert.verify(&expected) {
+        Err(CryptoError::CertificateRejected(reason)) => reason,
+        other => panic!("expected a rejection, got {other:?}"),
+    };
+    type R = CertificateRejection;
+
+    assert_eq!(
+        rejected(CertificateExpectations {
+            identity_id: IdentityId::new(*b"zid-kat-other-id"),
+            ..ok
+        }),
+        R::IdentityId
+    );
+    assert_eq!(
+        rejected(CertificateExpectations {
+            machine_id: MachineId::new(*b"zid-kat-machine2"),
+            ..ok
+        }),
+        R::MachineId
+    );
+    assert_eq!(
+        rejected(CertificateExpectations {
+            min_epoch: EPOCH + 1,
+            ..ok
+        }),
+        R::Epoch
+    );
+    assert_eq!(
+        rejected(CertificateExpectations {
+            min_serial: CERT_SERIAL_VALUE + 1,
+            ..ok
+        }),
+        R::Serial
+    );
+    assert_eq!(
+        rejected(CertificateExpectations {
+            now: CERT_NOT_BEFORE_VALUE - 1,
+            ..ok
+        }),
+        R::NotYetValid
+    );
+    assert_eq!(
+        rejected(CertificateExpectations {
+            now: CERT_NOT_AFTER_VALUE + 1,
+            ..ok
+        }),
+        R::Expired
+    );
+    // The stored certificate grants 0x27; bit 0x08 is not among them.
+    let missing = MachineKeyCapabilities::from_bits(0x08).unwrap();
+    assert!(!capabilities().contains(missing));
+    assert_eq!(
+        rejected(CertificateExpectations {
+            required_capabilities: missing,
+            ..ok
+        }),
+        R::Capabilities
+    );
+
+    // The ends of the validity are inside it.
+    for now in [CERT_NOT_BEFORE_VALUE, CERT_NOT_AFTER_VALUE] {
+        assert!(cert.verify(&CertificateExpectations { now, ..ok }).is_ok());
+    }
+}
+
+/// The version 1 certificate of zid 0.5.0 to 0.7.1 (no serial, no
+/// validity, verified without expectations) is refused, and its signature
+/// does not carry over to a version 2 certificate with the same fields.
+#[test]
+fn stored_version_1_certificate_is_refused() {
+    let v1 = unhex(MACHINE_CERTIFICATE_V1);
+    assert_eq!(v1.len(), CERT_V1_LEN);
+    assert_eq!(v1[0], 0x01);
+    assert!(matches!(
+        MachineCertificate::from_bytes(&v1),
+        Err(CryptoError::UnknownAlgorithm {
+            kind: "machine certificate version",
+            id: 1
+        })
+    ));
+    // It is a genuine version 1 certificate of the same keys.
+    let vk = unhex(IDENTITY_VERIFYING_KEY);
+    let (signed_v1, rest) = v1.split_at(CERT_V1_SIGNATURE_LEN.start);
+    let signature = &rest[CERT_V1_SIGNATURE_LEN.len()..];
+    assert!(ml_dsa_verifies(
+        &vk[1..],
+        CERT_CONTEXT,
+        signed_v1,
+        signature
+    ));
+
+    // Its fields and signature in a version 2 encoding, with any serial
+    // and validity: decodes, and fails on the signature.
+    let v2 = unhex(MACHINE_CERTIFICATE);
+    for added in [&v2[CERT_SERIAL.start..CERT_NOT_AFTER.end], &[0u8; 24][..]] {
+        let moved = [
+            &[0x02][..],
+            &v1[1..CERT_SERIAL.start],
+            added,
+            &v1[CERT_SERIAL.start..],
+        ]
+        .concat();
+        let cert = MachineCertificate::from_bytes(&moved).unwrap();
+        let vk = identity_key().verifying_key();
+        let pk = machine_keypair().public_key();
+        assert!(matches!(
+            cert.verify(&cert_expectations(&vk, &pk)),
+            Err(CryptoError::SignatureVerifyFailed)
+        ));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1089,18 +1318,11 @@ mod shamir {
         let all = shares();
         let expected = Fingerprint::from_bytes(&unhex(IDENTITY_FINGERPRINT_V3_HEX)).unwrap();
         let pk = MachinePublicKey::from_bytes(&unhex(MACHINE_PUBLIC_KEY_V2)).unwrap();
-        let cert = zid::issue_machine_certificate_with_shares(
-            &all[1..],
-            IDENTITY,
-            &expected,
-            &pk,
-            MACHINE,
-            EPOCH,
-            capabilities(),
-        )
-        .unwrap();
+        let cert =
+            zid::issue_machine_certificate_with_shares(&all[1..], &expected, &pk, &cert_claims())
+                .unwrap();
         let vk = IdentityVerifyingKey::from_bytes(&unhex(IDENTITY_VERIFYING_KEY)).unwrap();
-        assert!(cert.verify(&vk, &pk).is_ok());
+        assert!(cert.verify(&cert_expectations(&vk, &pk)).is_ok());
         let bytes = cert.to_bytes();
         let stored = unhex(MACHINE_CERTIFICATE);
         assert_eq!(bytes.len(), stored.len());
@@ -1121,7 +1343,7 @@ fn wire_constants() {
     assert_eq!(KemAlgorithm::MlKem1024.id(), 1);
     assert_eq!(MachinePublicKeyV1::VERSION, 1);
     assert_eq!(MACHINE_PUBLIC_KEY_VERSION, 2);
-    assert_eq!(MACHINE_CERTIFICATE_VERSION, 1);
+    assert_eq!(MACHINE_CERTIFICATE_VERSION, 2);
     assert_eq!(MACHINE_CERTIFICATE_PURPOSE, "machine-cert");
     assert_eq!(FINGERPRINT_VERSION, 3);
     assert_eq!((Fingerprint::LEN, Fingerprint::V2_LEN), (49, 32));
@@ -1141,7 +1363,7 @@ fn wire_constants() {
     assert_eq!(IdentityVerifyingKey::ENCODED_LEN, 2593);
     assert_eq!(MachinePublicKeyV1::ENCODED_LEN, 4173);
     assert_eq!(MachinePublicKey::ENCODED_LEN, 4171);
-    assert_eq!(MachineCertificate::ENCODED_LEN, 4783);
+    assert_eq!(MachineCertificate::ENCODED_LEN, 4807);
 }
 
 #[test]
@@ -1224,11 +1446,12 @@ fn versioned_decoders_reject_unknown_versions() {
         };
         if tag != 2 {
             unknown(MachinePublicKey::from_bytes(&retag(&mpk, 0)).map(drop));
+            // Version 1 of the certificate included.
+            unknown(MachineCertificate::from_bytes(&retag(&cert, 0)).map(drop));
         }
         if tag != 1 {
             unknown(MachinePublicKey::from_bytes(&retag(&mpk, 1)).map(drop));
             unknown(MachinePublicKey::from_bytes(&retag(&mpk, MPK2_KEM_ALG)).map(drop));
-            unknown(MachineCertificate::from_bytes(&retag(&cert, 0)).map(drop));
         }
         if tag != 3 {
             // The version byte of a fingerprint inside the certificate.

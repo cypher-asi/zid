@@ -131,6 +131,18 @@ pub(crate) fn epoch() -> impl Strategy<Value = u64> + Clone {
 }
 
 /// A message to sign: empty, short or a few hundred bytes.
+/// A certificate validity: `(not_before, not_after)`, with
+/// `not_before <= not_after`. Half the time a short one near the ends of
+/// the range, where the comparisons are.
+#[cfg(feature = "shamir")]
+pub(crate) fn validity() -> impl Strategy<Value = (u64, u64)> + Clone {
+    prop_oneof![
+        (any::<u64>(), any::<u64>()).prop_map(|(a, b)| (a.min(b), a.max(b))),
+        (any::<u64>(), 0u64..4).prop_map(|(a, len)| (a, a.saturating_add(len))),
+        Just((0, u64::MAX)),
+    ]
+}
+
 pub(crate) fn message() -> impl Strategy<Value = Vec<u8>> + Clone {
     proptest::collection::vec(any::<u8>(), 0..300)
 }

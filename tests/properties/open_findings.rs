@@ -30,12 +30,33 @@ use proptest::test_runner::TestCaseError;
 use zid::{
     derive_identity_signing_key, derive_machine_keypair, derive_machine_keypair_from_shares,
     issue_machine_certificate_with_shares, shamir_combine, sign_with_shares, verify_shares,
-    IdentityId, IdentitySigningKey, MachineCertificate, MachineId, MachineKeyCapabilities,
-    MachineKeyPair, MachinePublicKey, NeuralKey, ShamirShare, SigningContext,
+    CertificateClaims, CertificateExpectations, CertificateRejection, CryptoError, IdentityId,
+    IdentitySigningKey, IdentityVerifyingKey, MachineCertificate, MachineId,
+    MachineKeyCapabilities, MachineKeyPair, MachinePublicKey, NeuralKey, ShamirShare,
+    SigningContext,
 };
 
 use crate::shamir::{copy, layout, split, split_seed, Layout};
-use crate::{capabilities, config, distinct_pair, epoch, fail, id_bytes, root_key, Tier};
+use crate::{capabilities, config, distinct_pair, epoch, fail, id_bytes, root_key, validity, Tier};
+
+/// What a verifier expects when it wants exactly the certificate that was
+/// issued with `claims`, at the start of its validity.
+fn expectations<'a>(
+    identity_key: &'a IdentityVerifyingKey,
+    machine_key: &'a MachinePublicKey,
+    claims: &CertificateClaims,
+) -> CertificateExpectations<'a> {
+    CertificateExpectations {
+        identity_key,
+        machine_key,
+        identity_id: claims.identity_id,
+        machine_id: claims.machine_id,
+        min_epoch: claims.epoch,
+        min_serial: claims.serial,
+        now: claims.not_before,
+        required_capabilities: claims.capabilities,
+    }
+}
 
 /// Flip one bit of one share's encoding. `None` when the damaged bytes no
 /// longer decode as a share, which already counts as refusing them.
@@ -203,56 +224,158 @@ proptest! {
     }
 
     /// Capabilities and epoch are not in the machine's fingerprint; a certificate
-    /// signed by the identity key authenticates them. A certificate whose
-    /// encoded capabilities or epoch were changed never verifies, and one
-    /// for another machine key never verifies for this one.
+    /// signed by the identity key authenticates them, with a serial and a
+    /// validity. A certificate with any of them changed in the encoding
+    /// never verifies, and one for another machine key never verifies for
+    /// this one.
     #[test]
-    fn certificate_authenticates_capabilities_and_epoch(
+    fn certificate_authenticates_its_claims(
         identity_seed in any::<[u8; 32]>(),
         (sign_seed, other_sign_seed) in distinct_pair(any::<[u8; 32]>()),
         kem_seed in any::<[u8; 64]>(),
         (caps, other_caps) in distinct_pair(capabilities()),
         (epoch, other_epoch) in distinct_pair(epoch()),
+        (serial, other_serial) in distinct_pair(any::<u64>()),
+        (validity, other_validity) in distinct_pair(validity()),
         (identity, machine) in (id_bytes(), id_bytes()),
     ) {
         let identity_key = IdentitySigningKey::from_seed(&identity_seed);
         let vk = identity_key.verifying_key();
         let pair = MachineKeyPair::from_seeds(&sign_seed, &kem_seed, caps, epoch);
         let pk = pair.public_key();
-        let cert = MachineCertificate::issue(
-            &identity_key,
-            IdentityId::new(identity),
-            &pk,
-            MachineId::new(machine),
-            pair.epoch(),
-            pair.capabilities(),
-        )
-        .map_err(fail)?;
-        prop_assert!(cert.verify(&vk, &pk).is_ok());
+        let claims = CertificateClaims {
+            identity_id: IdentityId::new(identity),
+            machine_id: MachineId::new(machine),
+            epoch: pair.epoch(),
+            capabilities: pair.capabilities(),
+            serial,
+            not_before: validity.0,
+            not_after: validity.1,
+        };
+        let cert = MachineCertificate::issue(&identity_key, &pk, &claims).map_err(fail)?;
+        let expected = expectations(&vk, &pk, &claims);
+        prop_assert!(cert.verify(&expected).is_ok());
         let bytes = cert.to_bytes();
         let decoded = MachineCertificate::from_bytes(&bytes).map_err(fail)?;
-        prop_assert!(decoded.verify(&vk, &pk).is_ok());
-        prop_assert_eq!(decoded.capabilities(), caps);
-        prop_assert_eq!(decoded.epoch(), epoch);
+        let verified = decoded.verify(&expected).map_err(fail)?;
+        prop_assert_eq!(verified.claims(), &claims);
 
-        // Where the epoch and capabilities sit in the encoding: found by
-        // searching for the signed identity and machine ids before them.
+        // Where the claims sit in the encoding: found by searching for the
+        // signed identity and machine ids before them.
         let ids = [&identity[..], &machine[..]].concat();
         let at = position(&bytes, &ids)
             .ok_or_else(|| TestCaseError::fail("ids not found in the certificate"))?
             + ids.len();
-        let mut changed_epoch = bytes.clone();
-        changed_epoch[at..at + 8].copy_from_slice(&other_epoch.to_be_bytes());
-        let mut changed_caps = bytes.clone();
-        changed_caps[at + 8..at + 12].copy_from_slice(&other_caps.bits().to_be_bytes());
-        for changed in [changed_epoch, changed_caps] {
+        let change = |offset: usize, value: &[u8]| {
+            let mut changed = bytes.clone();
+            changed[at + offset..at + offset + value.len()].copy_from_slice(value);
+            changed
+        };
+        let changes = [
+            change(0, &other_epoch.to_be_bytes()),
+            change(8, &other_caps.bits().to_be_bytes()),
+            change(12, &other_serial.to_be_bytes()),
+            change(
+                20,
+                &[other_validity.0.to_be_bytes(), other_validity.1.to_be_bytes()].concat(),
+            ),
+        ];
+        // A verifier that would accept any claims: only the signature is
+        // left to refuse the change.
+        let lenient = CertificateExpectations {
+            min_epoch: 0,
+            min_serial: 0,
+            required_capabilities: MachineKeyCapabilities::empty(),
+            ..expected
+        };
+        for changed in changes {
+            prop_assert_ne!(&changed, &bytes);
             if let Ok(forged) = MachineCertificate::from_bytes(&changed) {
-                prop_assert!(forged.verify(&vk, &pk).is_err(), "a changed certificate verified");
+                for now in [validity.0, other_validity.0] {
+                    let result = forged.verify(&CertificateExpectations { now, ..lenient });
+                    prop_assert!(
+                        matches!(result, Err(CryptoError::SignatureVerifyFailed)),
+                        "a changed certificate verified"
+                    );
+                }
             }
         }
 
-        let other = MachineKeyPair::from_seeds(&other_sign_seed, &kem_seed, caps, epoch);
-        prop_assert!(cert.verify(&vk, &other.public_key()).is_err());
+        let other = MachineKeyPair::from_seeds(&other_sign_seed, &kem_seed, caps, epoch).public_key();
+        let for_other = cert.verify(&CertificateExpectations { machine_key: &other, ..expected });
+        prop_assert!(
+            matches!(for_other, Err(CryptoError::FingerprintMismatch)),
+            "a certificate verified for another machine key"
+        );
+    }
+
+    /// The fix for the finding that version 1 accepted any authentic
+    /// certificate: one whose claims fall short of what the verifier
+    /// expects is rejected, and never for a reason other than the one
+    /// that applies.
+    #[test]
+    fn certificate_is_checked_against_expectations(
+        identity_seed in any::<[u8; 32]>(),
+        sign_seed in any::<[u8; 32]>(),
+        kem_seed in any::<[u8; 64]>(),
+        caps in capabilities(),
+        required in capabilities(),
+        (epoch, min_epoch) in (epoch(), epoch()),
+        (serial, min_serial) in (any::<u64>(), any::<u64>()),
+        validity in validity(),
+        now in any::<u64>(),
+        (identity, machine) in (id_bytes(), id_bytes()),
+        (expected_identity, expected_machine) in (id_bytes(), id_bytes()),
+        same_ids in any::<bool>(),
+    ) {
+        let identity_key = IdentitySigningKey::from_seed(&identity_seed);
+        let vk = identity_key.verifying_key();
+        let pk = MachineKeyPair::from_seeds(&sign_seed, &kem_seed, caps, epoch).public_key();
+        let claims = CertificateClaims {
+            identity_id: IdentityId::new(identity),
+            machine_id: MachineId::new(machine),
+            epoch,
+            capabilities: caps,
+            serial,
+            not_before: validity.0,
+            not_after: validity.1,
+        };
+        let cert = MachineCertificate::issue(&identity_key, &pk, &claims).map_err(fail)?;
+        let (expected_identity, expected_machine) =
+            if same_ids { (identity, machine) } else { (expected_identity, expected_machine) };
+        let expected = CertificateExpectations {
+            identity_key: &vk,
+            machine_key: &pk,
+            identity_id: IdentityId::new(expected_identity),
+            machine_id: MachineId::new(expected_machine),
+            min_epoch,
+            min_serial,
+            now,
+            required_capabilities: required,
+        };
+        // The model: the first of these that holds, in the documented order.
+        let model = if expected_identity != identity {
+            Some(CertificateRejection::IdentityId)
+        } else if expected_machine != machine {
+            Some(CertificateRejection::MachineId)
+        } else if epoch < min_epoch {
+            Some(CertificateRejection::Epoch)
+        } else if serial < min_serial {
+            Some(CertificateRejection::Serial)
+        } else if now < validity.0 {
+            Some(CertificateRejection::NotYetValid)
+        } else if now > validity.1 {
+            Some(CertificateRejection::Expired)
+        } else if !caps.contains(required) {
+            Some(CertificateRejection::Capabilities)
+        } else {
+            None
+        };
+        match (cert.verify(&expected), model) {
+            (Ok(verified), None) => prop_assert_eq!(verified.claims(), &claims),
+            (Err(CryptoError::CertificateRejected(got)), Some(want)) => prop_assert_eq!(got, want),
+            (got, want) => prop_assert!(false, "verify gave {:?}, the model {:?}", got, want),
+        }
     }
 }
 
@@ -303,17 +426,21 @@ proptest! {
                 "derive_machine_keypair_from_shares gave another key"
             );
         }
-        if let Ok(cert) = issue_machine_certificate_with_shares(
-            &damaged,
-            identity,
-            &fingerprint,
-            &direct.public_key(),
-            machine,
-            0,
-            caps,
-        ) {
+        let machine_key = direct.public_key();
+        let claims = CertificateClaims {
+            identity_id: identity,
+            machine_id: machine,
+            epoch: 0,
+            capabilities: caps,
+            serial: 0,
+            not_before: 0,
+            not_after: u64::MAX,
+        };
+        if let Ok(cert) =
+            issue_machine_certificate_with_shares(&damaged, &fingerprint, &machine_key, &claims)
+        {
             prop_assert!(
-                cert.verify(&expected, &direct.public_key()).is_ok(),
+                cert.verify(&expectations(&expected, &machine_key, &claims)).is_ok(),
                 "issue_machine_certificate_with_shares signed with another key"
             );
         }

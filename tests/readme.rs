@@ -51,9 +51,9 @@ fn readme_identity_keys_and_fingerprints() -> Result<(), zid::CryptoError> {
 #[test]
 fn readme_machine_keys_certificates_and_encapsulation() -> Result<(), zid::CryptoError> {
     use zid::{
-        derive_identity_signing_key, derive_machine_keypair, EncapBundle, IdentityId,
-        MachineCertificate, MachineId, MachineKeyCapabilities, MachinePublicKey, NeuralKey,
-        SigningContext,
+        derive_identity_signing_key, derive_machine_keypair, CertificateClaims,
+        CertificateExpectations, EncapBundle, IdentityId, MachineCertificate, MachineId,
+        MachineKeyCapabilities, MachinePublicKey, NeuralKey, SigningContext,
     };
 
     let nk = NeuralKey::generate()?;
@@ -68,23 +68,41 @@ fn readme_machine_keys_certificates_and_encapsulation() -> Result<(), zid::Crypt
         MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT,
     )?;
 
-    // The identity certifies the machine key, its epoch and its capabilities.
+    // The identity certifies the machine key: which machine it is, its epoch
+    // and capabilities, a serial number and the time it is valid for (seconds
+    // since the Unix epoch; here from a fixed clock).
+    let now = 1_800_000_000;
     let cert = MachineCertificate::issue(
         &identity,
-        identity_id,
         &machine.public_key(),
-        machine_id,
-        machine.epoch(),
-        machine.capabilities(),
+        &CertificateClaims {
+            identity_id,
+            machine_id,
+            epoch: machine.epoch(),
+            capabilities: machine.capabilities(),
+            serial: 1,
+            not_before: now,
+            not_after: now + 90 * 86_400,
+        },
     )?;
 
-    // Publish the public key and the certificate. Check the certificate with
-    // the identity key you trust before using the machine key.
+    // Publish the public key and the certificate. Before using the machine
+    // key, check the certificate against what you expect of it: the identity
+    // key you trust, the machine you mean, the lowest epoch and serial you
+    // still accept, the time, and the capabilities you are about to rely on.
     let public = MachinePublicKey::from_bytes(&machine.public_key().to_bytes())?;
     let cert = MachineCertificate::from_bytes(&cert.to_bytes())?;
-    cert.verify(&identity.verifying_key(), &public)?;
-    let caps = cert.capabilities();
-    assert!(caps.contains(MachineKeyCapabilities::ENCRYPT));
+    let verified = cert.verify(&CertificateExpectations {
+        identity_key: &identity.verifying_key(),
+        machine_key: &public,
+        identity_id,
+        machine_id,
+        min_epoch: 0,
+        min_serial: 1,
+        now: now + 3_600,
+        required_capabilities: MachineKeyCapabilities::ENCRYPT,
+    })?;
+    assert_eq!(verified.serial(), 1);
 
     // Anyone can encapsulate to the public key. Get keys from the secret with
     // derive_key, bound to a purpose, the recipient and the bundle.
