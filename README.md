@@ -621,6 +621,9 @@ The full post-quantum review of zid 0.4.0, dependencies and code, with
 what was checked and what was not, and the final status of every finding
 in 0.5.0, is in
 [`docs/security-review-post-quantum.md`](docs/security-review-post-quantum.md).
+The same record has the review of 0.7.0 that led to 0.7.1 and 0.8.0 and
+the checks added since. zid has had no outside audit;
+[`docs/audit-scope.md`](docs/audit-scope.md) says what one should cover.
 The dependency tree contains no classical public-key cryptography, and
 `deny.toml` keeps it that way: it bans the known classical crates by
 name and allows only the crates listed in

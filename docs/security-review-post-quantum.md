@@ -1860,6 +1860,31 @@ inside a connection after a session key is taken, states no compromise
 model, and uses a cipher and a hash from outside the profile. These are
 findings for the-grid; proposal 19 now records them.
 
+## Left to the owner of the repository
+
+Not done here, because each needs an account, a key, a setting on the
+host or a decision to spend:
+
+- **Nothing is pushed or tagged.** The work is on four local branches,
+  each starting from the one before: `harden/phase-2-0.7.1` (ends in the
+  0.7.1 release commit), `harden/phase-3-0.8.0` (ends in the 0.8.0
+  release commit), `harden/phase-4-assurance` and
+  `harden/phase-5-record`. `origin/master`, the default branch, is four
+  commits behind `origin/main` and is its ancestor, so one branch can
+  hold the releases without a merge: fast-forward it to the reviewed
+  head, make it the default and delete the other.
+- **No release has a tag**, signed or not; the repository has no tags
+  at all and no signing key is configured. Tag the two release commits
+  with a signed tag once a key is.
+- **Branch protection**, required reviews and required signed commits
+  are settings on the host.
+- **The workflows have never run.** Their commands were run by hand; the
+  first push will show what differs on a hosted runner (the timing test
+  on a shared machine above all).
+- **The two requests to RustCrypto** under finding L7 are written and
+  not filed.
+- **An outside audit.** `docs/audit-scope.md` says what to ask for.
+
 ## Sources
 
 The NSA documents were read by ENG37 from Wayback Machine captures,

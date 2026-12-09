@@ -39,6 +39,27 @@ check does not show.
   undefined behaviour in the `unsafe` code of the dependencies. 40 unit
   tests are not run under it.
 
+### Documentation
+
+- **The grid's z2z transport was read against proposal 19** (forward
+  secrecy), at grid commit `a4d09be4`, without changing it. It uses
+  ephemeral ML-KEM-1024 keys, so a later theft of long-term keys does
+  not open recorded connections. It does not authenticate with zid
+  machine keys or certificates, has no new key exchange inside a
+  connection, states no compromise model, and uses ChaCha20-Poly1305
+  and SHA3-256, which are outside the profile. Its node ids and
+  signatures are the version 2 fingerprints and empty-context signatures
+  that zid 0.8.0 removed. The reading is in
+  `docs/security-review-post-quantum.md`, and proposal 19 in
+  `docs/upstream-proposals.md` lists what the-grid would change.
+- **`docs/audit-scope.md`**: what an outside audit should cover, in
+  order: the HPKE construction and the signed envelope, certificates,
+  the Shamir code, derivation and contexts, and the use of `ml-dsa` and
+  `ml-kem`.
+- The review record lists what is left to the owner of the repository:
+  nothing is pushed or tagged, the workflows have never run on a host,
+  and the two requests to RustCrypto are not filed.
+
 ## 0.8.0
 
 A breaking security release. It fixes the findings of the review of 0.7.0
