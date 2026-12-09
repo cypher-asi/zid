@@ -1,0 +1,36 @@
+name: Advisories
+
+# Daily check of the committed Cargo.lock against the RustSec database and
+# the cargo-deny policy, so a new advisory or a yanked crate shows up even
+# when nobody pushes. A failure here means: read the advisory, then raise
+# the affected version or remove the crate. Never add an ignore to make it
+# pass without recording why in docs/security-review-post-quantum.md.
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Keep in sync with ci.yml.
+  CARGO_AUDIT_VERSION: "0.23.0"
+  CARGO_DENY_VERSION: "0.22.3"
+
+jobs:
+  advisories:
+    name: cargo audit and cargo deny
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: cargo +stable install --locked cargo-audit --version "$CARGO_AUDIT_VERSION"
+      - run: cargo +stable install --locked cargo-deny --version "$CARGO_DENY_VERSION"
+      - run: cargo audit --deny warnings
+      - run: cargo deny --all-features check

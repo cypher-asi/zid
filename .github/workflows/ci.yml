@@ -1,0 +1,118 @@
+name: CI
+
+# What every change must pass. The same commands are listed in
+# docs/security-review-post-quantum.md ("Commands"); keep the two in sync.
+#
+# Supply chain of this workflow itself: the only action used is
+# actions/checkout, pinned to a commit. Toolchains come from the rustup
+# that the runner image ships, and cargo-audit and cargo-deny are built
+# from crates.io at fixed versions with their own lock files. No caches
+# are restored, so one run cannot hand build output to another.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # Keep in sync with `rust-version` in Cargo.toml: bump both together.
+  MSRV: "1.87.0"
+  CARGO_AUDIT_VERSION: "0.23.0"
+  CARGO_DENY_VERSION: "0.22.3"
+
+jobs:
+  lint:
+    name: rustfmt, clippy, docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --all-targets --all-features --locked -- -D warnings
+      - run: cargo +stable clippy --all-targets --no-default-features --features testkit --locked -- -D warnings
+      - run: cargo +stable doc --no-deps --all-features --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  test:
+    name: test (${{ matrix.toolchain }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 1.87.0 is the MSRV (env.MSRV; a matrix cannot read `env`).
+        toolchain: [stable, "1.87.0"]
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --no-self-update
+      # Unit tests (with the NIST ACVP and Wycheproof vectors), integration
+      # tests, known answers, property tests, README examples and the
+      # dependency ledger.
+      - run: cargo +${{ matrix.toolchain }} test --all-features --locked
+      - run: cargo +${{ matrix.toolchain }} test --no-default-features --features testkit --locked
+      # Every feature set a dependent crate can select must build on its own.
+      - run: cargo +${{ matrix.toolchain }} build --no-default-features --locked
+      - run: cargo +${{ matrix.toolchain }} build --no-default-features --features serde --locked
+      - run: cargo +${{ matrix.toolchain }} build --no-default-features --features shamir --locked
+
+  supply-chain:
+    name: advisories, bans, licenses, sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: cargo +stable install --locked cargo-audit --version "$CARGO_AUDIT_VERSION"
+      - run: cargo +stable install --locked cargo-deny --version "$CARGO_DENY_VERSION"
+      - run: cargo audit --deny warnings
+      - run: cargo deny --all-features check
+
+  minimal-versions:
+    # A dependent crate's lock file may resolve zid's requirements to the
+    # oldest versions they allow. Those must build, pass the tests and be
+    # free of advisories too. Nightly is used only to resolve.
+    name: minimal versions (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [minimal-versions, direct-minimal-versions]
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable "$MSRV" nightly --profile minimal --no-self-update
+      - run: cargo +stable install --locked cargo-audit --version "$CARGO_AUDIT_VERSION"
+      - run: cargo +stable install --locked cargo-deny --version "$CARGO_DENY_VERSION"
+      - run: rm Cargo.lock
+      - run: cargo +nightly generate-lockfile -Z ${{ matrix.mode }}
+      - run: cargo audit --deny warnings
+      # The allowlist of crate names in deny.toml applies here as well.
+      - run: cargo deny --all-features check
+      # The dependency ledger describes the committed Cargo.lock, not this one.
+      - run: cargo +stable test --all-features --locked -- --skip dependency_ledger
+      - run: cargo +"$MSRV" test --all-features --locked -- --skip dependency_ledger
