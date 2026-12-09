@@ -611,9 +611,11 @@ fix):
   compiled code.** zid's own arithmetic on secrets (Shamir, the share hex
   codec, the entropy check) uses no secret-dependent branch or table.
   The x86_64 release build was disassembled to confirm it for Shamir and
-  the hex codec; other targets and compilers were not, and no timing was
-  measured. ML-DSA and ML-KEM are as constant-time as the `ml-dsa` and
-  `ml-kem` crates make them.
+  the hex codec; other targets and compilers were not. A test
+  (`tests/timing.rs`, run daily) measures whether the time of that code
+  depends on the secret bytes, and found no difference on x86_64; that
+  is a measurement on one machine, not a proof. ML-DSA and ML-KEM are as
+  constant-time as the `ml-dsa` and `ml-kem` crates make them.
 
 The full post-quantum review of zid 0.4.0, dependencies and code, with
 what was checked and what was not, and the final status of every finding
@@ -627,9 +629,13 @@ for every package in `Cargo.lock` why it is there, its advisory history
 and the security fixes that never got an advisory. A test fails when the
 ledger and `Cargo.lock` differ. CI (`.github/workflows/`) runs the tests
 on stable and on the MSRV, the NIST ACVP and Wycheproof vectors for
-ML-KEM-1024, ML-DSA-87 and the HPKE suite, `cargo audit`, `cargo deny`
-and both minimal-versions resolutions on every change, and the advisory
-checks daily.
+ML-KEM-1024, ML-DSA-87 and the HPKE suite, `cargo audit`, `cargo deny`,
+both minimal-versions resolutions, the fuzz targets of `fuzz/` for 30
+seconds each and part of the unit tests under Miri on every change. Daily
+it runs the advisory checks, and the long forms: the property tests from
+a new seed, the fuzz targets for 15 minutes each, the timing test and
+the slow unit tests under Miri. The workflows have not run on a host
+yet; the commands were run by hand.
 
 ## Minimum supported Rust version
 

@@ -470,6 +470,40 @@ raise the floor in `Cargo.toml` (a direct floor, or a floor-only dependency
 with a comment saying which crate pulls it in and why), never add an
 advisory ignore to make it pass.
 
+Since the checks described under "Checks added after 0.8.0", `ci.yml`
+also runs these on every change. They need `cargo-fuzz` 0.13.2 and the
+nightly toolchain that `ci.yml` names, with its `miri` and `rust-src`
+components:
+
+```sh
+set -e
+nightly=nightly-2026-02-22
+cargo audit --deny warnings --file fuzz/Cargo.lock
+cargo deny --manifest-path fuzz/Cargo.toml --config fuzz/deny.toml check
+cargo fmt --manifest-path fuzz/Cargo.toml -- --check
+cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
+ZID_FUZZ_TOOLCHAIN=$nightly fuzz/run.sh 30
+git diff --exit-code -- fuzz/Cargo.lock
+# Miri on the fast unit tests: the command, with its list of name
+# filters, is the last step of the `miri` job in ci.yml.
+```
+
+And `.github/workflows/assurance.yml` runs the long forms daily:
+
+```sh
+set -e
+nightly=nightly-2026-02-22
+seed=$(date +%s)   # the workflow uses its run id
+PROPTEST_CASES=1024 PROPTEST_RNG_SEED=$seed \
+    cargo test --release --all-features --locked --test properties
+ZID_TIMING_SEED=$seed cargo test --release --all-features --locked \
+    --test timing -- --ignored --test-threads 1 --nocapture
+ZID_FUZZ_TOOLCHAIN=$nightly fuzz/run.sh 900
+# Miri on the slow unit tests: three groups of test names, in the
+# `miri` job of assurance.yml.
+cargo +$nightly miri test --all-features --locked --lib -- --exact $tests
+```
+
 ## After proposal 7
 
 The user decided that zid diverges from the-grid for now, so
@@ -1570,10 +1604,10 @@ refuted. Three rows below did not come from the review, and say so. The fixes ar
 | A failing OS generator while signing is reported as `SigningFailed` | By reading | 0.7.1 | `rng_failure_is_randomness_unavailable` in `src/ops/signing.rs` |
 | The reduced-feature test runs were the full-feature run under another name | `cargo test --no-default-features --features testkit` ran the same 272 tests (found while fixing) | 0.7.1 | CI runs each feature set; the counts differ (303, 224, 226, 301 in 0.8.0) |
 | Nothing limits which crates enter the build | By reading `deny.toml` | 0.7.1: allowlist, ledger and the test that binds it to `Cargo.lock` | `tests/dependency_ledger.rs`, `cargo deny` |
+| The allowlist of 0.7.1 and 0.8.0 named six words that are not crates of the tree (`build`, `lock-only`, `shipped`, `shipped (serde)`, `shipped (target)`, `tests`, taken from the ledger's Role column); four are valid crate names, and a crate by one of them would have passed `cargo deny` | Found while writing the policy for the fuzz package; no such crate was ever in the tree | After 0.8.0 (commit "deny.toml: the allowlist named six ledger roles as crates") | `allowlist_in_deny_toml_is_the_ledger` in `tests/dependency_ledger.rs`, which fails on the old list |
 
 Still open after 0.8.0:
 
-- **No timing was measured**, and no fuzzing or Miri run exists yet.
 - **Nothing inside `ml-dsa` or `ml-kem` was read in compiled form**, and
   neither crate is audited. They are checked against the NIST ACVP and
   Wycheproof vectors only.
@@ -1584,6 +1618,137 @@ Still open after 0.8.0:
   says.
 - **CI has not run on a host.** The commands were run by hand from a
   clean copy of the release commit.
+
+When 0.8.0 was released this list began with "No timing was measured,
+and no fuzzing or Miri run exists yet". All three were added afterwards;
+the next section says what each covers and what it leaves out.
+
+## Checks added after 0.8.0
+
+Added on tests and CI only; the library's code is that of 0.8.0. Each
+check has a short form that runs on every change (`ci.yml`) and a long
+form that runs daily (`assurance.yml`). None of them found a fault in
+zid's code. One fault was found on the way, in the dependency policy:
+the allowlist row in the table above.
+
+The numbers below are from one machine (x86_64, Intel Core Ultra 7 258V,
+Linux), in December 2026. The workflows have not run on a host yet.
+
+### Property tests
+
+`tests/properties/` has 44 properties. The ones that derive keys ran 12
+cases each and the ones that sign ran 8; they now run 48 and 32, and the
+byte-level ones 256 (was 128), from a fixed seed. Daily, every property
+runs 1024 cases in a release build from a seed that is new each day and
+is printed by the job. Run here with four seeds: all pass.
+
+### Timing of the Shamir code
+
+`tests/timing.rs` asks one question of four operations (split, combine,
+share hex decoding, share hex encoding): does the time depend on the
+secret bytes? It times each operation on two classes of input in random
+order, secret bytes all `0x00` or all `0xff` against random ones, and
+compares the two sets of times with Welch's t-test, over all runs and
+with the slowest 1 to 50 percent left out (the method of dudect). |t|
+above 4.5 counts as a difference, and a test fails when three attempts
+in a row show one. A control runs the same harness on a multiplication
+that stops as soon as an operand is zero, and must be flagged.
+
+Measured (rustc 1.90.0 with five seeds, rustc 1.88.0 with one; 400,000
+runs per attempt):
+
+| Operation | Largest \|t\| seen | Verdict |
+| --- | --- | --- |
+| split, combine, `from_hex`, `to_hex` | 2.47, in 60 comparisons | No difference; every comparison passed on its first attempt |
+| control (stops early on zero) | between 5,600 and 11,800, in 18 attempts | Flagged every time |
+
+The smallest difference an attempt could have shown was 0.4 to 2 ns, on
+operations that take 0.6 to 3.6 microseconds.
+
+What this does not show: it is a statistical test on one machine and one
+build, between three classes of input. A dependence that these classes do
+not trigger, one below the resolution above, or one that exists only on
+another CPU or compiler would pass. It covers zid's own code only:
+nothing in `ml-dsa`, `ml-kem`, AES-GCM or HKDF is timed. And the control
+is flagged for all-`0x00` inputs only; for all-`0xff` the early-exit
+multiplication takes as long as for random bytes, so the control says
+nothing about that class.
+
+### Fuzzing
+
+`fuzz/` is a package of its own with seven cargo-fuzz (libFuzzer)
+targets; `fuzz/README.md` lists what each asserts. They cover every
+`from_bytes` decoder (what decodes must encode back to the same bytes),
+`ShamirShare::from_hex`, `combine` and `split` against a second
+implementation of the field and of the interpolation, `open` and
+`open_signed` on any bytes, seal-then-open with a bit flip, another
+context or other associated data, and certificate verification against
+the documented order of checks.
+
+Run on `nightly-2026-02-22` with AddressSanitizer, five minutes per
+target from the seed corpus: no failure.
+
+| Target | Executions in 5 minutes |
+| --- | --- |
+| `decoders` | 981,431 |
+| `share_hex` | 89,042,917 |
+| `shamir` | 54,152 |
+| `hpke_open` | 644,904 |
+| `hpke_open_signed` | 620,356 |
+| `hpke_round_trip` | 17,907 |
+| `certificate_verify` | 26,463 |
+
+To see that the targets can fail, five of them were each given a bug in
+a scratch copy of zid: a fingerprint decoder that ignores trailing
+bytes, another reduction polynomial in GF(2^8), two certificate checks
+in the other order, an envelope not bound to its context, a hex decoder
+that accepts `G`. Each target failed on its bug within seconds.
+`hpke_open` and `hpke_open_signed` were not tried this way.
+
+What this does not show: five minutes is short, and the three slowest
+targets (`shamir`, which checks every input against a second
+implementation, and `hpke_round_trip` and `certificate_verify`, which
+sign on every input) ran tens of thousands of inputs, not millions.
+The `serde` implementations are not fuzzed (zid has no serialization
+format among its dependencies), and neither are key derivation and
+signing, whose inputs have no structure to mutate. The keys are fixed.
+
+The package has its own `Cargo.lock`, so libFuzzer and the five crates
+that build it are in no build of zid. `tests/dependency_ledger.rs` holds
+it to zid's rules: every package both lock files have is at zid's
+version, the six others are the rows of the table in `fuzz/README.md`,
+and `fuzz/deny.toml` is `deny.toml` line for line, apart from its own
+allowlist and one license exception (NCSA, for libFuzzer). Those six
+crates were checked for advisories and release dates; their source was
+not read. One of them, `shlex`, has a past advisory (RUSTSEC-2024-0006),
+fixed before the locked version. `cc` is held one release back under the
+14-day rule.
+
+HPKE interoperability needed nothing new: the Wycheproof vectors for
+ML-KEM-1024, HKDF-SHA384 and AES-256-GCM, in the tests since 0.7.1,
+cover it. No second HPKE library was added to compare against; the ones
+available bring elliptic curves with them.
+
+### Miri
+
+zid has no `unsafe` code, but `zeroize`, `hybrid-array` and the hash and
+cipher crates under it do. Miri interprets the tests and stops at
+undefined behaviour in any of that code. It is about ten thousand times
+slower than a native run, so the 118 unit tests are divided:
+
+| Where | Tests | What they exercise | Time here |
+| --- | --- | --- | --- |
+| Every change | 65 | Byte decoders, transcript and wire readers, share encoding, GF(2^8) and Shamir arithmetic, HKDF, the HPKE key schedule | Under a minute |
+| Daily, three jobs | 13 | Key generation, signing and verifying, certificate and machine key decoding, sealing and opening (plain and signed), the exhaustive GF(2^8) and Shamir checks | 48 to 921 s each, 75 minutes together |
+| Not run under Miri | 40 | The 11 tests that read the ACVP and Wycheproof files, and 29 others, 27 of which derive keys | |
+
+All 78 pass on `nightly-2026-02-22`.
+
+What this does not show: under Miri the hash and cipher crates select
+their portable code, so the AES-NI, SHA and AVX2 backends of a normal
+x86_64 build are not what was interpreted, and `zeroize` leaves out its
+`asm!` barrier. The integration tests and the property tests were not
+run under Miri.
 
 ## Sources
 

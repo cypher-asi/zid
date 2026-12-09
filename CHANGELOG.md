@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased
+
+Tests, CI and one policy fix. The library's code is that of 0.8.0, and
+the version does not change.
+
+### Fixed
+
+- **The dependency allowlist named six words that are not crates.**
+  `deny.toml`'s list, added in 0.7.1, had taken `build`, `lock-only`,
+  `shipped`, `shipped (serde)`, `shipped (target)` and `tests` from the
+  Role column of the ledger. Four of them are valid crate names, so a
+  dependency by one of those names would have passed `cargo deny` without
+  a ledger row. No such crate was ever in the tree. They are removed, and
+  `tests/dependency_ledger.rs` now fails unless the allowlist is exactly
+  the ledger's crates.
+
+### Verification
+
+Each of these runs in a short form on every change (`ci.yml`) and in a
+long form daily (the new `assurance.yml`). None found a fault in zid's
+code. "Checks added after 0.8.0" in
+`docs/security-review-post-quantum.md` has the numbers and what each
+check does not show.
+
+- **Property tests:** 256, 48 and 32 cases per property on every change
+  (were 128, 12 and 8), and 1024 daily from a new seed.
+- **Timing:** `tests/timing.rs` measures whether the time of Shamir
+  split, combine and share hex coding depends on the secret bytes
+  (Welch's t-test, with a control that must be flagged). No difference
+  was measured on x86_64. It is a measurement on one machine, not a
+  proof.
+- **Fuzzing:** seven cargo-fuzz targets in `fuzz/`, a package with its
+  own lock file, held to zid's dependency policy by a test. They cover
+  every decoder, the share code against a second implementation, opening
+  envelopes and verifying certificates.
+- **Miri:** 65 unit tests on every change and 13 slow ones daily, for
+  undefined behaviour in the `unsafe` code of the dependencies. 40 unit
+  tests are not run under it.
+
 ## 0.8.0
 
 A breaking security release. It fixes the findings of the review of 0.7.0
