@@ -482,12 +482,10 @@ checks daily.
 
 ## Minimum supported Rust version
 
-Rust 1.87 (`rust-version` in `Cargo.toml`), required by `ml-dsa` 0.1.
-zid's own lock file holds `sha2` at 0.11.0, because later 0.11 releases
-need Rust 1.88; the requirement allows them, so a build on 1.88 or later
-can resolve the newest 0.11, and should: 0.11.1 and 0.11.3 fix the
-AArch64 backends (see "Held versions" in the dependency ledger). zid
-0.8.0 raises the MSRV to 1.88 and requires `sha2` 0.11.3.
+Rust 1.88 (`rust-version` in `Cargo.toml`), since zid 0.8.0. `ml-dsa`
+0.1 needs 1.87; the step to 1.88 is for `sha2` 0.11.1 and later, which
+fix the AArch64 backends. CI builds and tests on 1.88 and on the current
+stable release.
 
 ## Tracking the-grid
 
@@ -505,7 +503,7 @@ grid commit `ce78353` (2026-12-06). From 0.5.0 zid diverges from the-grid
   `3bee265`; its one change since `42336fa`, taking `rust-version` from
   the grid workspace, was not taken.
 - `Cargo.toml` is this crate's own: version 0.7.1 (this repo released a
-  different 0.3.0, so the grid's crate became 0.4.0 here), MSRV 1.87,
+  different 0.3.0, so the grid's crate became 0.4.0 here), MSRV 1.88,
   dependency floors, and an empty `[workspace]` table so the crate builds
   inside another workspace.
 - This README, `tests/readme.rs` (the README example tests),

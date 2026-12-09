@@ -27,7 +27,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   # Keep in sync with `rust-version` in Cargo.toml: bump both together.
-  MSRV: "1.87.0"
+  MSRV: "1.88.0"
   CARGO_AUDIT_VERSION: "0.23.0"
   CARGO_DENY_VERSION: "0.22.3"
 
@@ -57,8 +57,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 1.87.0 is the MSRV (env.MSRV; a matrix cannot read `env`).
-        toolchain: [stable, "1.87.0"]
+        # 1.88.0 is the MSRV (env.MSRV; a matrix cannot read `env`).
+        toolchain: [stable, "1.88.0"]
     env:
       RUSTFLAGS: -D warnings
     steps:

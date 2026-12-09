@@ -416,14 +416,14 @@ for features in --all-features --no-default-features \
     "--no-default-features --features serde" \
     "--no-default-features --features shamir"; do
     cargo clippy --all-targets $features --locked -- -D warnings
-    for toolchain in stable 1.87.0; do
+    for toolchain in stable 1.88.0; do
         RUSTFLAGS="-D warnings" cargo +$toolchain test $features --locked
     done
 done
 for features in "" --no-default-features \
     "--no-default-features --features serde" \
     "--no-default-features --features shamir"; do
-    for toolchain in stable 1.87.0; do
+    for toolchain in stable 1.88.0; do
         RUSTFLAGS="-D warnings" cargo +$toolchain build $features --locked
     done
 done
@@ -455,7 +455,7 @@ for mode in minimal-versions direct-minimal-versions; do
         cargo deny --all-features check
         # The dependency ledger describes the committed Cargo.lock.
         RUSTFLAGS="-D warnings" cargo +stable test --all-features --locked -- --skip dependency_ledger
-        RUSTFLAGS="-D warnings" cargo +1.87.0 test --all-features --locked -- --skip dependency_ledger
+        RUSTFLAGS="-D warnings" cargo +1.88.0 test --all-features --locked -- --skip dependency_ledger
     )
     rm -rf "$copy"
 done

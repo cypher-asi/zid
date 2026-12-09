@@ -2,9 +2,10 @@
 name = "zid"
 version = "0.7.1"
 edition = "2021"
-rust-version = "1.87"
+rust-version = "1.88"
 # Resolver 3 picks dependency versions whose rust-version fits ours, so a
-# `cargo update` does not move sha2 past 0.11.0 (0.11.1 needs Rust 1.88).
+# `cargo update` does not move a crate past what Rust 1.88 builds (aes
+# 0.9.3 and later need 1.89).
 resolver = "3"
 description = "Post-quantum-only identity keys: HKDF-SHA-512 derivation, ML-DSA-87 signing, ML-KEM-1024 encapsulation"
 license = "MIT"
