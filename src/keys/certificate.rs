@@ -22,7 +22,7 @@
 //! The claims can be read only from the [`VerifiedCertificate`] that
 //! `verify` returns.
 //!
-//! What zid cannot do, because it keeps no state:
+//! What ZID cannot do, because it keeps no state:
 //!
 //! - **Revocation.** There is no revocation list. A verifier retires
 //!   certificates by raising the `min_epoch` or `min_serial` it passes
@@ -33,7 +33,7 @@
 //!   epoch. Allow for clock error by issuing with `not_before` a little in
 //!   the past, not by passing a shifted `now`.
 //! - **Serial numbers.** The issuer picks them. Use a counter that only
-//!   grows, per identity; zid does not check that two certificates differ.
+//!   grows, per identity; ZID does not check that two certificates differ.
 //!
 //! # Encoding
 //!
@@ -53,7 +53,7 @@
 //! The signature is the identity key's, under the signing context
 //! `zid:v3:identity:machine-cert`, over every byte before `lp(signature)`.
 //! The version byte is signed, so a version 1 statement cannot be read as
-//! version 2. Version 1 certificates (zid 0.5.0 to 0.7.1, without serial
+//! version 2. Version 1 certificates (ZID 0.5.0 to 0.7.1, without serial
 //! and validity) are refused: reissue them.
 
 use core::fmt;
@@ -80,7 +80,7 @@ const SIGNATURE_FIELD_LEN: usize = 1 + ML_DSA_87_SIGNATURE_LEN;
 
 /// What an identity states about a machine key in a certificate.
 ///
-/// Every field is signed. zid does not check that the machine key was
+/// Every field is signed. ZID does not check that the machine key was
 /// derived from the same root or with these values: the identity vouches
 /// for what it signs. For a key from
 /// [`derive_machine_keypair`](crate::derive_machine_keypair), pass the key

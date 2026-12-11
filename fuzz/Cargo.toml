@@ -1,7 +1,7 @@
-# Fuzz targets for zid, run with cargo-fuzz (libFuzzer). See README.md here.
+# Fuzz targets for ZID, run with cargo-fuzz (libFuzzer). See README.md here.
 #
 # A package of its own, with its own lock file and its own workspace, so
-# that libFuzzer and what it needs to build never enter zid's dependency
+# that libFuzzer and what it needs to build never enter ZID's dependency
 # graph, its Cargo.lock or its published package.
 [package]
 name = "zid-fuzz"
@@ -17,7 +17,7 @@ cargo-fuzz = true
 [dependencies]
 # libFuzzer's runtime (C++, built by this crate's build script with `cc`)
 # and the `fuzz_target!` macro. The crates it brings are listed in
-# README.md; `tests/dependency_ledger.rs` in zid checks that list against
+# README.md; `tests/dependency_ledger.rs` in ZID checks that list against
 # this package's Cargo.lock.
 libfuzzer-sys = "0.4.13"
 # The default features (`serde`, `shamir`) and `testkit`, for fixed keys.

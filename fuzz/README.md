@@ -1,9 +1,9 @@
 # Fuzz targets
 
-Coverage-guided fuzzing of zid with [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz)
+Coverage-guided fuzzing of ZID with [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz)
 (libFuzzer). This directory is a package of its own, with its own
-`Cargo.lock`: nothing here is part of zid's dependency graph or of a build
-of zid.
+`Cargo.lock`: nothing here is part of ZID's dependency graph or of a build
+of ZID.
 
 ## Targets
 
@@ -21,7 +21,7 @@ The keys are fixed (`src/lib.rs`), so an input means the same on every
 machine. `examples/seed_corpus.rs` writes valid inputs for each target into
 `corpus/`, which is not committed.
 
-Not covered: the `serde` implementations (zid has no serialization format
+Not covered: the `serde` implementations (ZID has no serialization format
 among its dependencies to drive them with), and the key derivation and
 signing paths, whose inputs have no structure to mutate; the property
 tests in `tests/properties/` cover those.
@@ -46,10 +46,10 @@ minutes daily (`assurance.yml`), with the nightly toolchain named there.
 ## Dependencies
 
 The rules of [`docs/dependency-ledger.md`](../docs/dependency-ledger.md)
-apply here too, and `deny.toml` in this directory is zid's policy with the
-additions below. Every package that `Cargo.lock` here shares with zid's
+apply here too, and `deny.toml` in this directory is ZID's policy with the
+additions below. Every package that `Cargo.lock` here shares with ZID's
 `Cargo.lock` is locked at the same version, so the code that is fuzzed is
-the code that ships. `tests/dependency_ledger.rs` in zid checks that, and
+the code that ships. `tests/dependency_ledger.rs` in ZID checks that, and
 that the table lists exactly the other packages.
 
 These six are tools: they build and drive the fuzz targets on the machine

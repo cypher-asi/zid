@@ -1,6 +1,6 @@
 //! Signing contexts: the role and purpose a signature is made for.
 //!
-//! Every zid signature is pure ML-DSA-87 (FIPS 204 `ML-DSA.Sign`) with a
+//! Every ZID signature is pure ML-DSA-87 (FIPS 204 `ML-DSA.Sign`) with a
 //! non-empty context string, encoded as
 //!
 //! ```text
@@ -13,7 +13,7 @@
 //!
 //! Invariants enforced by [`SigningContext::new`]:
 //!
-//! - the role is one of [`SigningRole`]'s, fixed by zid;
+//! - the role is one of [`SigningRole`]'s, fixed by ZID;
 //! - the purpose is non-empty and uses only lowercase ASCII letters, digits
 //!   and `-`, `.`, `_`, `:` ([`is_purpose_char`]);
 //! - the encoded context is at most [`MAX_SIGNING_CONTEXT_LEN`] bytes, the
@@ -60,7 +60,7 @@ impl core::fmt::Display for SigningRole {
 
 /// A validated signing context, `zid:v3:<role>:<purpose>`.
 ///
-/// Purposes are defined by the protocol that signs; zid fixes only the
+/// Purposes are defined by the protocol that signs; ZID fixes only the
 /// roles. There is no default context: every signature names one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SigningContext {

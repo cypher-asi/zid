@@ -1,6 +1,6 @@
-# Scope for an independent audit of zid
+# Scope for an independent audit of ZID
 
-zid has been reviewed by the people and tools that wrote it
+ZID has been reviewed by the people and tools that wrote it
 ([`security-review-post-quantum.md`](security-review-post-quantum.md)).
 Nobody outside has read it, and its two post-quantum dependencies,
 `ml-dsa` and `ml-kem`, say of themselves that they are unaudited. This
@@ -12,7 +12,7 @@ been commissioned.
 
 The 0.9.0 release on `main`. Its code under `src/` is that of the 0.8.0
 release commit (`zid 0.8.0: README, CHANGELOG, review record, version`)
-with one comment changed, the decoder of zid 0.4.0 shares removed from
+with one comment changed, the decoder of ZID 0.4.0 shares removed from
 `src/sharing/shamir.rs`, a `testkit` constructor for shares added, and
 the `SERVICE_ACCESS` alias removed. About 7,000
 lines of Rust in `src/`, unit tests included, with
@@ -23,7 +23,7 @@ form: `x86_64-unknown-linux-gnu`, rustc 1.90.0, release profile.
 
 ### 1. The HPKE construction (`src/ops/hpke.rs`, 1,414 lines)
 
-zid implements RFC 9180 itself, because the HPKE libraries available
+ZID implements RFC 9180 itself, because the HPKE libraries available
 bring elliptic curves with them. One suite: ML-KEM-1024 (KEM id
 `0x0042`, draft-ietf-hpke-pq), HKDF-SHA384, AES-256-GCM, base mode,
 single-shot.
@@ -31,10 +31,10 @@ single-shot.
 - Is the key schedule RFC 9180's, byte for byte? It passes the
   Wycheproof HPKE vectors for this suite and the test vector of
   draft-ietf-hpke-pq (appendix A.3); is that enough to rely on?
-- The `info` zid builds (label, recipient fingerprint, context): does
+- The `info` ZID builds (label, recipient fingerprint, context): does
   it bind an envelope to one machine key and one purpose, and keep
   `seal` and `export` apart?
-- **The signed envelope is zid's own design** and has no standard to
+- **The signed envelope is ZID's own design** and has no standard to
   check against. ML-KEM has no authenticated HPKE mode, so the sender
   signs with ML-DSA-87; both fingerprints and a random message id go
   into `info`, and the signature covers the whole envelope. Questions:
@@ -56,13 +56,13 @@ single-shot.
   capabilities) and checks them in a documented order after the
   signature. Can a certificate that should be refused pass? Does the
   order of the checks leak anything to someone probing?
-- zid keeps no revocation list; a verifier retires certificates by
+- ZID keeps no revocation list; a verifier retires certificates by
   raising the lowest epoch or serial it accepts. Is that workable, and
   is it described well enough for a caller to get right?
 
 ### 3. Shamir secret sharing (`src/sharing/`, about 1,470 lines)
 
-Written for zid, to replace the `shamir-vault` crate: GF(2^8)
+Written for ZID, to replace the `shamir-vault` crate: GF(2^8)
 arithmetic, split, combine, the share encoding and a hex codec.
 
 - Correctness of the field and of the interpolation. Every product of
@@ -91,35 +91,35 @@ arithmetic, split, combine, the share encoding and a hex codec.
 - The entropy check on an imported root secret
   (`src/keys/neural.rs`): what it can and cannot catch.
 
-### 5. How zid uses `ml-dsa` and `ml-kem` (`src/ops/signing.rs`, `src/ops/encapsulation.rs`, about 720 lines)
+### 5. How ZID uses `ml-dsa` and `ml-kem` (`src/ops/signing.rs`, `src/ops/encapsulation.rs`, about 720 lines)
 
-zid pins `ml-dsa` `=0.1.2` and `ml-kem` `=0.3.7` (RustCrypto, pre-1.0).
-Both pass the NIST ACVP and Wycheproof vectors through zid's wrappers.
+ZID pins `ml-dsa` `=0.1.2` and `ml-kem` `=0.3.7` (RustCrypto, pre-1.0).
+Both pass the NIST ACVP and Wycheproof vectors through ZID's wrappers.
 
-- zid calls two functions that the crates hide: `expanded_key()` with
+- ZID calls two functions that the crates hide: `expanded_key()` with
   `sign_randomized` in `ml-dsa`, and `encapsulate_deterministic` in
-  `ml-kem`, fed with zid's own random bytes. Are these calls correct,
+  `ml-kem`, fed with ZID's own random bytes. Are these calls correct,
   and is the randomness handled as FIPS 203 and 204 require?
 - Input validation at the boundary: encapsulation-key and ciphertext
   checks, signature and key decoding.
 - **An audit of the two crates themselves is the larger job**, and the
-  one that would change zid's risk most. Their history is in
+  one that would change ZID's risk most. Their history is in
   [`dependency-ledger.md`](dependency-ledger.md): one advisory in
   `ml-dsa` (fixed), and timing fixes in `ml-kem` 0.3.3 to 0.3.7 and
   `ml-dsa` 0.1.2 that had none. If the budget allows one thing beyond
-  zid, it should be the constant-time behaviour of those two on the
-  targets zid will run on. zid has read nothing inside them in
+  ZID, it should be the constant-time behaviour of those two on the
+  targets ZID will run on. ZID has read nothing inside them in
   compiled form.
 
 ## Out of scope
 
 - The algorithms: ML-KEM, ML-DSA, AES-GCM, HKDF, SHA-2.
-- The-grid and zauth, which use zid. They pin older releases (0.5.0 and
+- The-grid and zauth, which use ZID. They pin older releases (0.5.0 and
   0.6.0) and have their own cryptography; the-grid's transport was read
   once against one proposal (see the review record), not audited.
-- Forward secrecy, replay protection and revocation lists. zid keeps no
+- Forward secrecy, replay protection and revocation lists. ZID keeps no
   state and says so; these belong to the protocol that uses it.
-- The `fuzz/` package's tool dependencies, which are in no build of zid.
+- The `fuzz/` package's tool dependencies, which are in no build of ZID.
 
 ## What the auditor gets
 

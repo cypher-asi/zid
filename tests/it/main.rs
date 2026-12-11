@@ -1,4 +1,4 @@
-//! Integration tests for the public zid API.
+//! Integration tests for the public ZID API.
 
 mod certificates;
 mod derivation;

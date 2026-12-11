@@ -1,7 +1,7 @@
-//! What zid's fuzz targets share: fixed keys, a reader for structured
+//! What ZID's fuzz targets share: fixed keys, a reader for structured
 //! inputs, and a second implementation of Shamir recovery to compare with.
 //!
-//! The keys come from fixed seeds through zid's `testkit`, so a corpus
+//! The keys come from fixed seeds through ZID's `testkit`, so a corpus
 //! made on one machine means the same on another, and a crash input
 //! reproduces anywhere.
 

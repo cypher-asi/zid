@@ -1,6 +1,6 @@
 //! Shamir secret sharing: split a 32-byte secret into threshold shares.
 //!
-//! The arithmetic is zid's own, over GF(2^8) (see `super::gf256`); it
+//! The arithmetic is ZID's own, over GF(2^8) (see `super::gf256`); it
 //! replaced the `shamir-vault` crate. Invariants:
 //!
 //! - **Constant time on secrets.** Secret bytes (the secret, the polynomial
@@ -26,7 +26,7 @@
 //! checksum is the first 4 bytes of
 //! `SHA-512("zid:shamir-share:v1" ‖ 0x01 ‖ x ‖ y)`. It catches mistyped or
 //! damaged shares, not deliberate changes: whoever alters a share can
-//! recompute it. The 34-byte shares of zid 0.4.0 (`index ‖ y ‖ x`, no
+//! recompute it. The 34-byte shares of ZID 0.4.0 (`index ‖ y ‖ x`, no
 //! checksum) are refused since 0.9.0.
 
 use sha2::{Digest, Sha512};
@@ -95,7 +95,7 @@ impl ShamirShare {
     /// Decode a share from raw bytes produced by [`to_bytes`](Self::to_bytes).
     ///
     /// Accepts exactly 38 bytes. Refuses any other length (the 34-byte
-    /// shares of zid 0.4.0 included), an x-coordinate of 0, an unknown
+    /// shares of ZID 0.4.0 included), an x-coordinate of 0, an unknown
     /// version and a wrong checksum.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
         if bytes.len() != SHARE_LEN {
@@ -385,7 +385,7 @@ mod tests {
         raw
     }
 
-    /// A zid 0.4.0 share: `index ‖ y ‖ x`, no checksum.
+    /// A ZID 0.4.0 share: `index ‖ y ‖ x`, no checksum.
     fn zid_0_4_0_bytes(index: u8, y: &[u8; 32], x: u8) -> Vec<u8> {
         let mut raw = vec![index];
         raw.extend_from_slice(y);
@@ -534,7 +534,7 @@ mod tests {
         }
     }
 
-    /// The 34-byte shares of zid 0.4.0 are refused since 0.9.0, in bytes
+    /// The 34-byte shares of ZID 0.4.0 are refused since 0.9.0, in bytes
     /// and in hex, however valid they were.
     #[test]
     fn zid_0_4_0_shares_are_refused() {

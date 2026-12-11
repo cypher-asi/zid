@@ -234,7 +234,7 @@ fn envelope_encoding_is_strict() {
     );
 
     assert!(SealedEnvelope::from_bytes(&[]).is_err());
-    // Version 1 (zid 0.7) included.
+    // Version 1 (ZID 0.7) included.
     for version in [0u8, 1, 3, 0xFF] {
         let mut other_version = bytes.clone();
         other_version[0] = version;

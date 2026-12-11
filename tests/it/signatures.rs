@@ -238,7 +238,7 @@ fn machine_public_key_decoding_is_strict() {
     assert_eq!(&bytes[ek_at..], pk.ml_kem_bytes().as_slice());
     assert_eq!(bytes.len() - ek_at, ML_KEM_1024_ENCAPSULATION_KEY_LEN);
 
-    // The version is checked first: version 1 (zid 0.4.0) and any other
+    // The version is checked first: version 1 (ZID 0.4.0) and any other
     // version are refused whatever the length.
     for version in [0, 1, 3, 0xFF] {
         for len in [bytes.len(), 4173, 1] {
@@ -299,7 +299,7 @@ fn machine_public_key_decoding_is_strict() {
     ));
 }
 
-/// The version 1 encoding of zid 0.4.0 carried capabilities and an epoch
+/// The version 1 encoding of ZID 0.4.0 carried capabilities and an epoch
 /// that nothing authenticated. Nothing reads it any more.
 #[test]
 fn machine_public_key_v1_is_refused() {

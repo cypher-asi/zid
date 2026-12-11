@@ -499,7 +499,7 @@ fn certificate_decoding_is_strict() {
     ));
 }
 
-/// A version 1 certificate (zid 0.5.0 to 0.7.1: no serial, no validity,
+/// A version 1 certificate (ZID 0.5.0 to 0.7.1: no serial, no validity,
 /// 4783 bytes) is refused by its version byte.
 #[test]
 fn version_1_certificates_are_refused() {

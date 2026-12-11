@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Convert published ML-KEM-1024, ML-DSA-87 and HPKE test vectors to the
-line format that zid's tests read.
+line format that ZID's tests read.
 
 Not part of the build or of CI. Run it by hand to refresh
 `tests/vectors/standard/` from a new upstream commit:
@@ -9,7 +9,7 @@ Not part of the build or of CI. Run it by hand to refresh
 
 The sources are pinned by commit below. The script downloads the JSON
 files (with `--fetch`), keeps only the ML-KEM-1024, ML-DSA-87 and
-ML-KEM-1024 HPKE cases, drops fields zid cannot use (expanded private
+ML-KEM-1024 HPKE cases, drops fields ZID cannot use (expanded private
 keys, DER encodings) and writes one text file per source file.
 
 Output format: `#` lines are comments. Records are separated by one empty

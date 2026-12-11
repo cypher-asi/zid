@@ -81,7 +81,7 @@ fn machine_public_key_v2(sig_alg: u8, vk: &[u8], kem_alg: u8, ek: &[u8]) -> Vec<
     .concat()
 }
 
-/// The version 1 encoding of zid 0.4.0, built by hand (zid neither writes
+/// The version 1 encoding of ZID 0.4.0, built by hand (ZID neither writes
 /// nor reads it): `1 ‖ vk ‖ ek ‖ caps (u32 LE) ‖ epoch (u64 LE)`.
 fn machine_public_key_v1(pk: &MachinePublicKey, caps: u32, epoch: u64) -> Vec<u8> {
     [
@@ -246,7 +246,7 @@ proptest! {
         ciphertext in vec(any::<u8>(), ML_KEM_1024_CIPHERTEXT_LEN),
     ) {
         // Tag 1 is the only known value of every algorithm tag; the
-        // machine key zid reads and writes is version 2.
+        // machine key ZID reads and writes is version 2.
         prop_assert_eq!(SignatureAlgorithm::MlDsa87.id(), 1);
         prop_assert_eq!(KemAlgorithm::MlKem1024.id(), 1);
         prop_assert_eq!(MACHINE_PUBLIC_KEY_VERSION, 2);
@@ -302,7 +302,7 @@ proptest! {
     }
 
     /// Only 38 bytes starting with version 1 can decode (the unit tests
-    /// cover the checksum and x = 0). The 34-byte shares of zid 0.4.0 are
+    /// cover the checksum and x = 0). The 34-byte shares of ZID 0.4.0 are
     /// refused whatever they hold.
     #[cfg(feature = "shamir")]
     #[test]

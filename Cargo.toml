@@ -20,7 +20,7 @@ name = "zid"
 default = ["serde", "shamir"]
 serde = ["dep:serde", "dep:serde_bytes"]
 # Threshold shares of the root secret. Needs no extra dependency: the
-# GF(2^8) arithmetic and the hex encoding of shares are zid's own.
+# GF(2^8) arithmetic and the hex encoding of shares are ZID's own.
 shamir = []
 # Deterministic key derivation from raw seeds. Enable only from
 # `[dev-dependencies]`, never in a shipped build.
@@ -81,7 +81,7 @@ thiserror = "2.0.18"
 serde = { version = "1.0.228", features = ["derive"], optional = true }
 serde_bytes = { version = "0.11.19", optional = true }
 
-# Floor-only dependencies: zid's code does not use these crates. They are
+# Floor-only dependencies: ZID's code does not use these crates. They are
 # already in the build through the crate named in each comment, which asks
 # for a version old enough to carry a RustSec advisory or to break the
 # build. Listing them here only raises the minimum. Remove one when the crate that pulls it in sets
@@ -98,7 +98,7 @@ num-traits = { version = "0.2.19", default-features = false }
 # gives the OS-seeded runner that the tests replace with a fixed seed.
 proptest = { version = "~1.11.0", default-features = false, features = ["std"] }
 # Floor only, like the ones above: proptest asks for `rand = "0.9"`, and
-# rand 0.9.0 to 0.9.2 carry RUSTSEC-2026-0097. zid's tests do not use rand:
+# rand 0.9.0 to 0.9.2 carry RUSTSEC-2026-0097. ZID's tests do not use rand:
 # Shamir coefficients come from the OS RNG (proposal 8), and the tests'
 # seeded split is `testkit::shamir_split_from_seed`.
 rand = { version = "0.9.5", default-features = false }
@@ -106,7 +106,7 @@ rand = { version = "0.9.5", default-features = false }
 # getrandom 0.3. getrandom 0.3.0 depends on `wasi`, `wit-bindgen-rt` and
 # the `windows-targets` family, which are not on the allowlist in
 # deny.toml; from 0.3.4 it needs only crates the allowlist already has.
-# Renamed because zid depends on getrandom 0.4 under its own name.
+# Renamed because ZID depends on getrandom 0.4 under its own name.
 getrandom_0_3 = { package = "getrandom", version = "0.3.4", default-features = false }
 # serde round trips without a format crate; depends only on serde.
 serde_test = "1.0.177"
@@ -116,5 +116,5 @@ serde_test = "1.0.177"
 # default build under another name (it did until 0.7.1).
 zid = { path = ".", default-features = false, features = ["testkit"] }
 
-# zid is a standalone crate, not part of any enclosing workspace.
+# ZID is a standalone crate, not part of any enclosing workspace.
 [workspace]

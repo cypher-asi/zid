@@ -27,7 +27,7 @@
 //! envelope. [`Transcript`] builds the length-prefixed messages to sign or
 //! bind.
 //!
-//! zid reads and writes one version of each format. What zid 0.4.0 to
+//! ZID reads and writes one version of each format. What ZID 0.4.0 to
 //! 0.8 wrote and 0.9.0 no longer accepts is listed in the README.
 //!
 //! With the `shamir` feature (default) the root secret can be split into

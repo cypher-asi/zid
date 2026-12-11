@@ -35,7 +35,7 @@ fn same_signature_key_has_role_specific_fingerprints() {
     assert_ne!(machine.fingerprint(), identity.fingerprint());
 }
 
-/// A version 2 fingerprint (zid 0.4.0) was any 32 bytes. None decodes now,
+/// A version 2 fingerprint (ZID 0.4.0) was any 32 bytes. None decodes now,
 /// so none can be passed where an expected identity is taken.
 #[test]
 fn version_2_fingerprints_do_not_decode() {
