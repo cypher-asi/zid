@@ -30,7 +30,7 @@ impl IdentitySigningKey {
     /// Deterministically build the key from a 32-byte ML-DSA seed.
     ///
     /// **The caller owns the seed.** The key is exactly as strong as the
-    /// seed is unpredictable: zid does not check it (the entropy check of
+    /// seed is unpredictable: ZID does not check it (the entropy check of
     /// [`NeuralKey`](crate::NeuralKey) does not run here), does not mix
     /// anything into it, and does not wipe the caller's copy. Use 32 bytes
     /// from a cryptographic RNG or from a key derivation with a 256-bit

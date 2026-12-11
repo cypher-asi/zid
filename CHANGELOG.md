@@ -2,7 +2,29 @@
 
 ## Unreleased
 
-Tests and CI only; the library's code is that of 0.9.0.
+Tests, CI and documentation only; the library behaves as 0.9.0 does.
+
+### Changed
+
+- **The product is written ZID in prose.** The README, this changelog's
+  text, `docs/`, rustdoc and comments (in `src/`, `tests/`, `fuzz/`,
+  `Cargo.toml`, `deny.toml` and CI) and the cargo-deny ban reasons now
+  say "ZID" where they named the product as "zid". No `Display` or error
+  message named it, so none changed. Past release headings are kept as
+  written. Lowercase `zid` stays wherever it is code or data: the crate
+  and repository names, `zid::` paths, file names and paths such as
+  `crates/zid`, `zid-fuzz`, the "pulled in by" column of the dependency
+  ledger (package names), and every string that is hashed, signed,
+  derived from or encoded: the `zid:v3:` signing-context prefix, the
+  `zid:v2:` key-derivation labels, `zid:fingerprint:v3`,
+  `zid:shamir-share:v1`, the HPKE labels `zid:v3:hpke-seal`,
+  `zid:v3:hpke-export` and `zid:v3:hpke-signed`,
+  `zid:testkit:shamir-coefficients:v1`, and the contexts, messages and
+  seeds of the tests, fuzz targets and vectors. Changing any of those
+  would change keys, fingerprints and signatures. `ZID_*` environment
+  variables and the-grid's `ZidDescriptor` and `ZidMessage` are
+  unchanged. `docs/the-grid-differences.md` tells a port from the-grid
+  to keep the new spelling.
 
 ### Fixed
 
@@ -31,11 +53,11 @@ Everything in "What this breaks" under 0.8.0 applies to anyone coming
 from 0.7.0, the last release on `main`; convert with 0.7 first. In
 addition:
 
-- **Shamir shares of zid 0.4.0 no longer decode.** They were 34 bytes
+- **Shamir shares of ZID 0.4.0 no longer decode.** They were 34 bytes
   (68 hex characters), `index ‖ y ‖ x`, with no checksum, and the only
-  format zid still read in two versions. `ShamirShare::from_bytes` takes
+  format ZID still read in two versions. `ShamirShare::from_bytes` takes
   exactly 38 bytes and `from_hex` exactly 76 characters. Recombine old
-  shares with zid 0.5.0 to 0.8.0 and split the root secret again; the
+  shares with ZID 0.5.0 to 0.8.0 and split the root secret again; the
   secret, and every key, stays the same. The README section "Upgrading
   to 0.9.0" has the steps.
 - **`ShamirShare::index` is the x-coordinate** of every share (it was a
@@ -77,7 +99,7 @@ addition:
 ### Verification
 
 Each of these runs in a short form on every change (`ci.yml`) and in a
-long form daily (the new `assurance.yml`). None found a fault in zid's
+long form daily (the new `assurance.yml`). None found a fault in ZID's
 code. "Checks added after 0.8.0" in
 `docs/security-review-post-quantum.md` has the numbers and what each
 check does not show.
@@ -90,7 +112,7 @@ check does not show.
   was measured on x86_64. It is a measurement on one machine, not a
   proof.
 - **Fuzzing:** seven cargo-fuzz targets in `fuzz/`, a package with its
-  own lock file, held to zid's dependency policy by a test. They cover
+  own lock file, held to ZID's dependency policy by a test. They cover
   every decoder, the share code against a second implementation, opening
   envelopes and verifying certificates.
 - **Miri:** 65 unit tests on every change and 13 slow ones daily, for
@@ -98,7 +120,7 @@ check does not show.
   tests are not run under it.
 - **Known answers:** the three stored 0.4.0 shares are kept unchanged and
   must now be refused. Their points are stored again as 38-byte shares,
-  with the checksum computed outside zid (Python `hashlib`), and those
+  with the checksum computed outside ZID (Python `hashlib`), and those
   recover the pinned root key, identity, machine keys and certificate as
   the 0.4.0 shares did. This is the first known answer for the share
   checksum.
@@ -115,12 +137,12 @@ check does not show.
 - **The grid's z2z transport was read against proposal 19** (forward
   secrecy), at grid commit `a4d09be4`, without changing it. It uses
   ephemeral ML-KEM-1024 keys, so a later theft of long-term keys does
-  not open recorded connections. It does not authenticate with zid
+  not open recorded connections. It does not authenticate with ZID
   machine keys or certificates, has no new key exchange inside a
   connection, states no compromise model, and uses ChaCha20-Poly1305
   and SHA3-256, which are outside the profile. Its node ids and
   signatures are the version 2 fingerprints and empty-context signatures
-  that zid 0.8.0 removed. The reading is in
+  that ZID 0.8.0 removed. The reading is in
   `docs/security-review-post-quantum.md`, and proposal 19 in
   `docs/upstream-proposals.md` lists what the-grid would change.
 - **`docs/audit-scope.md`**: what an outside audit should cover, in
@@ -140,22 +162,22 @@ check does not show.
 A breaking security release. It fixes the findings of the review of 0.7.0
 that 0.7.1 could not fix without changing an API or an encoding, adds a
 signed envelope, and removes everything that was kept only to read
-zid 0.4.0 data. Identity and machine keys do not change: the same
+ZID 0.4.0 data. Identity and machine keys do not change: the same
 NeuralKey, ids and epoch derive the same keys, and every derivation known
 answer passes unchanged.
 
 ### What this breaks
 
-Convert stored data **before** upgrading, with zid 0.7, which still reads
+Convert stored data **before** upgrading, with ZID 0.7, which still reads
 it. The README section "Upgrading to 0.8.0" has the steps.
 
 - **Every machine certificate must be reissued.** That needs the identity
   key: the root secret, or enough shares.
-- **Version 1 HPKE envelopes (zid 0.7) no longer open**, and an envelope
+- **Version 1 HPKE envelopes (ZID 0.7) no longer open**, and an envelope
   sealed by 0.7 under the same `info` bytes does not open either.
-- **Signatures made with an empty context (zid 0.4.0) no longer verify.**
-- **Version 2 fingerprints (32 bytes, zid 0.4.0) no longer decode.**
-- **Version 1 machine public keys (zid 0.4.0) can no longer be read.**
+- **Signatures made with an empty context (ZID 0.4.0) no longer verify.**
+- **Version 2 fingerprints (32 bytes, ZID 0.4.0) no longer decode.**
+- **Version 1 machine public keys (ZID 0.4.0) can no longer be read.**
 - **Derived keys and HPKE exports shorter than 32 bytes are refused.**
 - **Rust 1.88** or later.
 
@@ -174,7 +196,7 @@ it. The README section "Upgrading to 0.8.0" has the steps.
   `CertificateRejection` that says which expectation failed. The keys
   are matched and the signature is checked before any claim is compared,
   so a forged certificate fails on its signature and learns nothing about
-  the expectations. zid keeps
+  the expectations. ZID keeps
   no state: there is no revocation list, and the minimum epoch and serial
   are the caller's to store and raise.
 - **HPKE envelopes are bound to the recipient and to a context.** `seal`
@@ -217,7 +239,7 @@ it. The README section "Upgrading to 0.8.0" has the steps.
   is `version (1) = 1 ‖ message id (16) ‖ enc (1568) ‖ signature (4628) ‖
   ciphertext`, at least 6229 bytes. Constants `HPKE_SIGNED_LABEL`,
   `SIGNED_ENVELOPE_PURPOSE`, `SIGNED_ENVELOPE_VERSION`, `MESSAGE_ID_LEN`.
-  What it does not give is in the README: no replay protection (zid
+  What it does not give is in the README: no replay protection (ZID
   keeps no state; refuse a sender fingerprint and message id you have
   already accepted), no forward secrecy, no deniability.
 - `CertificateClaims`, `CertificateExpectations`, `CertificateRejection`,
@@ -241,9 +263,9 @@ it. The README section "Upgrading to 0.8.0" has the steps.
   `tests/share_allocations.rs` now checks at the moment a share buffer is
   freed that it holds only zeros, in debug and release builds.
 - **`sha3` is no longer a direct dependency.** Version 2 fingerprints
-  were its only use in zid's code. It stays in the tree under `ml-kem`.
+  were its only use in ZID's code. It stays in the tree under `ml-kem`.
 - **A rule for new releases** (`docs/dependency-ledger.md`): a release
-  with a fix that reaches zid is taken at once; any other waits 14 days
+  with a fix that reaches ZID is taken at once; any other waits 14 days
   and a read of its diff. Held under it: `ctutils`, `getrandom`,
   `block-buffer`, `aes` and `proptest`, each with the reason.
 
@@ -254,12 +276,12 @@ it. The README section "Upgrading to 0.8.0" has the steps.
   `machine_certificate_v1.hex` and must be refused. New stored vectors
   `sealed_envelope.hex` and `signed_envelope.hex`. The `info` layouts of
   both envelope kinds are pinned by known answers whose ciphertexts were
-  recomputed outside zid (HKDF-SHA384 and AES-256-GCM in Python, from the
+  recomputed outside ZID (HKDF-SHA384 and AES-256-GCM in Python, from the
   shared secret of the draft-ietf-hpke-pq vector).
 - No stored 0.4.0 value was changed or deleted. The empty-context
-  signatures are still checked with `ml-dsa` directly, and zid must now
+  signatures are still checked with `ml-dsa` directly, and ZID must now
   refuse them under every context; the version 1 machine public key is
-  still rebuilt by hand from the derived keys, and zid must refuse to
+  still rebuilt by hand from the derived keys, and ZID must refuse to
   decode it; the 32-byte fingerprints must not decode.
 - Tests: 303 with all features, 224 with none, 226 with `serde`, 301 with
   `shamir`, on stable and on 1.88.
@@ -268,14 +290,14 @@ it. The README section "Upgrading to 0.8.0" has the steps.
   with the latest stable. Fixed, and the three functions it touched were
   disassembled again.
 - The compiled-code record was redone for this release: see "Compiled
-  code inspected for zid 0.8.0" in `docs/security-review-post-quantum.md`.
+  code inspected for ZID 0.8.0" in `docs/security-review-post-quantum.md`.
 
 ### Not done
 
 - No fuzzing, no timing measurement, no Miri run yet.
 - No outside audit. `ml-dsa` and `ml-kem` are still pre-1.0 and
   unaudited.
-- zid is still not a session protocol: no forward secrecy, no replay
+- ZID is still not a session protocol: no forward secrecy, no replay
   state, no revocation list.
 
 ## 0.7.1
@@ -293,7 +315,7 @@ change are left for 0.8.0.
   output buffer three times per share; with an allocator that moves on
   `realloc`, 8, 16 and 32 bytes of the share stayed in released memory.
   It also looked digits up by value and quoted a bad character in its
-  error. zid now has its own codec (`src/sharing/hex.rs`): digits are
+  error. ZID now has its own codec (`src/sharing/hex.rs`): digits are
   mapped by arithmetic, the share is decoded into one fixed buffer that
   is wiped, and errors say only which rule was broken. `from_hex` takes
   exactly 76 or 68 hex characters, in either case, as before; `to_hex`
@@ -343,7 +365,7 @@ change are left for 0.8.0.
 ### Verification
 
 - **NIST ACVP and Wycheproof vectors**, 979 cases, run through the
-  functions zid itself calls (`src/standard_vectors.rs`, files in
+  functions ZID itself calls (`src/standard_vectors.rs`, files in
   `tests/vectors/standard/` with their source commit and SHA-256):
   ML-KEM-1024 key generation, encapsulation, decapsulation (with implicit
   rejection) and encapsulation-key checks; ML-DSA-87 key generation and
@@ -356,7 +378,7 @@ change are left for 0.8.0.
   its role, advisory history and unadvertised security fixes, and the
   versions held back; `tests/dependency_ledger.rs` fails when it and
   `Cargo.lock` differ.
-- **Every feature set is tested.** zid's dev-dependency on itself asked
+- **Every feature set is tested.** ZID's dev-dependency on itself asked
   for the default features, which a self dependency adds to every test
   build: `cargo test --no-default-features --features testkit` ran the
   same tests as `--all-features`, and the library was never tested
@@ -372,7 +394,7 @@ change are left for 0.8.0.
   the hex codec and `validate_entropy` was disassembled and every
   conditional jump traced to a public value; the record, with what was
   not read, is in `docs/security-review-post-quantum.md` ("Compiled code
-  inspected for zid 0.7.1"). No timing was measured.
+  inspected for ZID 0.7.1"). No timing was measured.
 
 ### Known and left for 0.8.0
 
@@ -387,7 +409,7 @@ change are left for 0.8.0.
 
 Adds standardized post-quantum encryption to a machine key, and a
 transcript encoder for signed messages. Taken from a review of
-cypher-asi/zauth#1, which pins zid 0.5.0 and built both by hand. Nothing
+cypher-asi/zauth#1, which pins ZID 0.5.0 and built both by hand. Nothing
 existing changes: keys, derivation, fingerprints and every encoding stay
 as in 0.6.0.
 
@@ -410,7 +432,7 @@ as in 0.6.0.
   `HPKE_KDF_ID`, `HPKE_AEAD_ID`, `SEALED_ENVELOPE_VERSION`,
   `AES_256_GCM_TAG_LEN`.
 - `Transcript`: fields behind their length as u32 big-endian (the `lp`
-  rule of zid's own formats), with a fallible `push` instead of a panic.
+  rule of ZID's own formats), with a fallible `push` instead of a panic.
   It encodes zauth's `zero-auth/v1` frame byte for byte.
 - `CryptoError::EncryptionFailed` and `CryptoError::DecryptionFailed`
   (the enum is `#[non_exhaustive]`).
@@ -431,7 +453,7 @@ are unchanged.
 
 ### Breaking changes
 
-- **No more DIDs.** zid no longer issues, parses or matches `did:zid:`
+- **No more DIDs.** ZID no longer issues, parses or matches `did:zid:`
   strings. Use a key's `fingerprint()` and compare typed `Fingerprint`
   values; persist `Fingerprint::as_bytes()` and load it with
   `Fingerprint::from_bytes`. `IdentityBundle` and `IdentityInfo` expose
@@ -450,7 +472,7 @@ are unchanged.
   - `CryptoError::InvalidDid`;
   - the `bs58` (base58) dependency.
 - **Migrate stored DIDs before upgrading.**
-  1. Use zid 0.5.0 (git rev `73113c0`) to parse each trusted stored DID with
+  1. Use ZID 0.5.0 (git rev `73113c0`) to parse each trusted stored DID with
      `Fingerprint::from_did` and export `Fingerprint::as_bytes()`.
   2. After upgrading, load those bytes with `Fingerprint::from_bytes`.
   See [Migrating stored DIDs](README.md#migrating-stored-dids).
@@ -470,11 +492,11 @@ removal, and 0.6.0 is the last release that has them. Their docs say so.
 - `MachinePublicKeyV1`.
 - `SharedSecret::as_bytes` (still `#[deprecated]`).
 
-Reading zid 0.4.0 Shamir shares (34 bytes) stays after 0.6.0 too.
+Reading ZID 0.4.0 Shamir shares (34 bytes) stays after 0.6.0 too.
 
 ## 0.5.0
 
-The security review's release. zid diverges from the-grid: `src/` and
+The security review's release. ZID diverges from the-grid: `src/` and
 `tests/it/` are no longer the grid's copy, and the review's proposals 3,
 4, 7, 8 and 10 to 17 are implemented here (see
 `docs/upstream-proposals.md` and `docs/security-review-post-quantum.md`).
@@ -483,12 +505,12 @@ This is a breaking release: callers change once, for all of them.
 **Keys do not change.** The same root key derives the same identity and
 machine keys, every 0.4.0 known-answer value and vector is unchanged, and
 0.4.0 Shamir shares still decode. **DIDs and the machine public key
-encoding do change** (proposal 11): zid issues version 3 DIDs and writes
+encoding do change** (proposal 11): ZID issues version 3 DIDs and writes
 `MachinePublicKey` version 2, and reads the 0.4.0 forms through
 explicitly named migration APIs until 0.6.0 (see Deprecations). New
 shares from `shamir_split` use a new, checksummed encoding (proposal 7).
 The shares API draws its coefficients from the OS RNG and checks the
-identity it recovers (proposals 8 and 12). zid moves to hkdf 0.13, sha2
+identity it recovers (proposals 8 and 12). ZID moves to hkdf 0.13, sha2
 0.11 and sha3 0.12 (proposal 10) with no change to any output.
 Signatures made by 0.5.0 do not verify in 0.4.0 (proposal 13).
 
@@ -554,7 +576,7 @@ Signatures made by 0.5.0 do not verify in 0.4.0 (proposal 13).
   `generate_identity(threshold, total, identity_id)` draw the polynomial
   coefficients from the OS RNG (`getrandom`), like the root key. A failing
   OS RNG is `CryptoError::RandomnessUnavailable` (it was
-  `ShamirSplitFailed`). `rand_core` 0.6 is no longer in zid's API or
+  `ShamirSplitFailed`). `rand_core` 0.6 is no longer in ZID's API or
   build; callers no longer need a rand 0.8 RNG.
 - **Recovery from shares requires the expected identity (proposal 12,
   code H2).** `verify_shares(shares, identity_id, expected)`,
@@ -564,16 +586,16 @@ Signatures made by 0.5.0 do not verify in 0.4.0 (proposal 13).
   with `CryptoError::FingerprintMismatch` before the recovered key signs
   or derives anything when the shares give another identity (wrong,
   damaged or too few shares). `expected` is the identity's v3
-  fingerprint, or the v2 one for a DID stored by zid 0.4.0, accepted until
+  fingerprint, or the v2 one for a DID stored by ZID 0.4.0, accepted until
   0.6.0 (compared with `fingerprint_v2()`); a machine fingerprint never
   matches. Pass `Fingerprint::from_did(&bundle.did)?`.
 - **`ShamirShare` is no longer `Clone`, and `to_hex` returns
   `Zeroizing<String>`** (the API part of proposal 7, code L5). Copy a
   share with `ShamirShare::from_bytes(&share.to_bytes())`.
 - **Shares are decoded strictly (proposal 7).** `ShamirShare::from_bytes`
-  and `from_hex` accept exactly 34 bytes (a zid 0.4.0 share) or 38 bytes
+  and `from_hex` accept exactly 34 bytes (a ZID 0.4.0 share) or 38 bytes
   (a new share) and refuse x = 0; `shamir_split` writes the new 38-byte
-  encoding, which zid 0.4.0 cannot read. See Security.
+  encoding, which ZID 0.4.0 cannot read. See Security.
 
 ### Added
 
@@ -595,7 +617,7 @@ Signatures made by 0.5.0 do not verify in 0.4.0 (proposal 13).
   return a certificate); `verify` takes the identity verifying key and the
   machine public key and fails with `FingerprintMismatch` if either does
   not match, or `SignatureVerifyFailed`. Strict `from_bytes` accepts only
-  v3 fingerprints inside. zid does not check that the certified key was
+  v3 fingerprints inside. ZID does not check that the certified key was
   derived with the stated epoch and capabilities: the identity vouches for
   what it signs.
 - **`identity_from_shares(shares, identity_id)`** returns the identity
@@ -628,7 +650,7 @@ Signatures made by 0.5.0 do not verify in 0.4.0 (proposal 13).
 
 ### Deprecations (planned for removal in 0.6.0; see 0.6.0)
 
-0.5.0 reads what zid 0.4.0 wrote, so stored identities can be migrated.
+0.5.0 reads what ZID 0.4.0 wrote, so stored identities can be migrated.
 These paths were planned to go together in 0.6.0; 0.6.0 kept all but
 `from_did` (see "Still present, migration only" above). Their docs said
 "Migration only, removed in 0.6.0". They carry no `#[deprecated]`
@@ -647,14 +669,14 @@ callers to `allow(deprecated)`.
 - `SharedSecret::as_bytes`, `#[deprecated]` since 0.5.0 in favour of
   `derive_key` or, for the raw KEM output, `expose_raw`.
 
-Kept after 0.6.0: reading zid 0.4.0 Shamir shares (34 bytes), because
+Kept after 0.6.0: reading ZID 0.4.0 Shamir shares (34 bytes), because
 they hold the root secret and refusing them would lock their owners out.
 Not yet decided: `verify_legacy`, which checks 0.4.0 signatures.
 
 ### Tests
 
 - **Known-answer tests.** `tests/known_answers.rs` and `tests/vectors/` pin
-  zid's outputs to bytes recorded once from zid 0.4.0 (grid `ce78353`,
+  ZID's outputs to bytes recorded once from ZID 0.4.0 (grid `ce78353`,
   ml-dsa 0.1.2, ml-kem 0.3.4) for a fixed root key, identity id, machine
   id, epoch and capabilities: the HKDF-SHA-512 seeds (also recomputed
   independently from the documented labels), the identity verifying key
@@ -673,7 +695,7 @@ Not yet decided: `verify_legacy`, which checks 0.4.0 signatures.
   must verify. **A mismatch is a compatibility break**: fix the code, or
   add a new derivation version on purpose and keep the old one. Never
   regenerate the vectors to make the tests pass.
-- **Property tests.** `tests/properties/` checks zid's invariants with
+- **Property tests.** `tests/properties/` checks ZID's invariants with
   proptest (a new dev-dependency, held below 1.12 for the 1.87 MSRV, with
   its subprocess and tempfile features off; `serde_test` is added for serde
   round trips). Derivation separation: distinct root keys, identity ids,
@@ -712,15 +734,15 @@ Not yet decided: `verify_legacy`, which checks 0.4.0 signatures.
 ### Security
 
 - **Post-quantum security review.** `docs/security-review-post-quantum.md`
-  records the review of zid 0.4.0 in two parts, dependencies (REV71) and
+  records the review of ZID 0.4.0 in two parts, dependencies (REV71) and
   code and design (REV72), with each finding executed where it could be
   run, its severity and its final status, what was checked, by whom, and
   what nobody verified. No classical public-key cryptography is anywhere
   in the tree. `docs/upstream-proposals.md` turns the findings into 20
-  numbered proposals; the ones for zid's code are implemented in this
+  numbered proposals; the ones for ZID's code are implemented in this
   release, and 18 to 20 are records for the-grid (an SLH-DSA evaluation,
   forward secrecy in the grid's protocol, key wrapping with AES-256).
-- **zid's own Shamir engine replaces `shamir-vault`** (proposal 7;
+- **ZID's own Shamir engine replaces `shamir-vault`** (proposal 7;
   dependency H1 and N1 to N3, code L8 and the share-format part of code
   H2 and L5). `src/sharing/gf256.rs` does GF(256) arithmetic in constant
   time (shift-and-xor with masks, inversion by a fixed exponent chain, no
@@ -778,8 +800,8 @@ Not yet decided: `verify_legacy`, which checks 0.4.0 signatures.
   message its own signing purpose; get keys from a `SharedSecret` with
   `derive_key`; trust capabilities only from a verified certificate;
   accept version 2 DIDs only for migration; there is no forward secrecy,
-  and zid is not a session protocol; the final binary chooses the
-  `getrandom` backend. zid "uses the CNSA 2.0 algorithms for signatures
+  and ZID is not a session protocol; the final binary chooses the
+  `getrandom` backend. ZID "uses the CNSA 2.0 algorithms for signatures
   and key establishment", with two caveats (the v2 DIDs read for migration
   are SHA3-256; the implementations are not validated), and does not
   claim to comply with CNSA 2.0.
@@ -796,13 +818,13 @@ Not yet decided: `verify_legacy`, which checks 0.4.0 signatures.
 
 ### Dependencies
 
-- **hkdf 0.13, sha2 0.11, sha3 0.12 (proposal 10).** zid now uses the
+- **hkdf 0.13, sha2 0.11, sha3 0.12 (proposal 10).** ZID now uses the
   same `digest` 0.11 generation as `ml-dsa` and `ml-kem`. sha2 is locked
-  at 0.11.0: 0.11.1 and later declare Rust 1.88, above zid's 1.87, and
+  at 0.11.0: 0.11.1 and later declare Rust 1.88, above ZID's 1.87, and
   `resolver = "3"` (new in `Cargo.toml`) keeps `cargo update` from moving
   past it. The requirement `sha2 = "0.11.0"` lets a downstream build on
   Rust 1.88 or later take 0.11.3, which fixed AArch64 and RISC-V backend
-  issues. The hold is lifted when zid's MSRV reaches 1.88. Every
+  issues. The hold is lifted when ZID's MSRV reaches 1.88. Every
   known-answer value is unchanged.
 - **Removed:** `shamir-vault`, `rand_core` 0.6 (it was the Shamir RNG
   type) and the rand 0.8 dev-dependency. No rand 0.8 or `getrandom` 0.2 is
@@ -810,20 +832,20 @@ Not yet decided: `verify_legacy`, which checks 0.4.0 signatures.
   (`cargo tree -d`); only proptest, in the tests, adds `rand_core` 0.9 and
   `getrandom` 0.3. `BSD-2-Clause` and `Apache-2.0 WITH LLVM-exception` are
   no longer needed and left the `deny.toml` allow list.
-- **Version floors.** A project that depends on zid resolves against
-  `Cargo.toml`, not zid's lock file, and the 0.4.0 minimums (`sha3 =
+- **Version floors.** A project that depends on ZID resolves against
+  `Cargo.toml`, not ZID's lock file, and the 0.4.0 minimums (`sha3 =
   "0.10"`, `zeroize = "1"`, `serde = "1"`) allowed releases with RustSec
   advisories and did not build. Now every direct dependency names the
   version in `Cargo.lock` (which also puts `serde` past 1.0.172 to
   1.0.183, whose `serde_derive` shipped a precompiled binary), and two
-  crates that only zid's dependencies name get a floor-only dependency,
-  declared but not used by zid's code: `num-traits` 0.2.19, because
+  crates that only ZID's dependencies name get a floor-only dependency,
+  declared but not used by ZID's code: `num-traits` 0.2.19, because
   `ml-dsa` does not compile with 0.2.0, and `zeroize_derive` 1.4.3,
   because 1.3 fails builds that deny warnings. A dev-dependency floor on
   rand 0.9.5 (proptest's rand) keeps the tests off RUSTSEC-2026-0097. Both
   `-Z minimal-versions` and `-Z direct-minimal-versions` resolutions have
   no RustSec advisory and pass the tests on stable and 1.87.0; the check
-  is in `docs/security-review-post-quantum.md`. If you depend on zid,
+  is in `docs/security-review-post-quantum.md`. If you depend on ZID,
   `cargo update` may raise some versions in your lock file.
 - **Dependency policy.** New `deny.toml` for `cargo deny --all-features
   check`: permissive licenses only (MIT, Apache-2.0, BSD-3-Clause,
@@ -838,17 +860,17 @@ Not yet decided: `verify_legacy`, which checks 0.4.0 signatures.
   `crates/zid` over this repo, its changes are now ported by hand (see
   `docs/the-grid-differences.md`). Since `42336fa`, the commit 0.4.0
   matched, the grid changed `crates/zid` once: `1f5477e` takes
-  `rust-version` from the grid workspace (1.93). Not taken: zid is a
+  `rust-version` from the grid workspace (1.93). Not taken: ZID is a
   standalone crate with an MSRV of 1.87. No source or test change was
   pending.
 
 ## 0.4.0
 
-zid now tracks the post-quantum-only ZID of the-grid instead of keeping the
+ZID now tracks the post-quantum-only ZID of the-grid instead of keeping the
 hybrid crate. `src/` and `tests/` are copied unchanged from the-grid's
 `crates/zid` at grid commit `ce78353`
 (`ce78353d4f9cfbd8571f411b6209154c270d4091`, 2026-12-06), which matches its
-last zid change `42336fa`. See `docs/the-grid-differences.md`.
+last ZID change `42336fa`. See `docs/the-grid-differences.md`.
 
 ### Version
 
@@ -947,7 +969,7 @@ can be decoded or verified by 0.4.0.
 
 ## 0.3.0
 
-Syncs zid with the ZID hardening done in the-grid (PQ hardening phase 3),
+Syncs ZID with the ZID hardening done in the-grid (PQ hardening phase 3),
 without the-grid's switch to post-quantum-only cryptography. See
 `docs/the-grid-differences.md`.
 
@@ -972,7 +994,7 @@ without the-grid's switch to post-quantum-only cryptography. See
 - `NeuralKey::generate` draws from the OS RNG and rejects samples that fail
   `validate_entropy`, redrawing up to 4 times.
 - Intermediate seeds, HKDF output, KEM secrets, Shamir shares and the
-  recovered root secret held by zid are zeroized, and secret key types no
+  recovered root secret held by ZID are zeroized, and secret key types no
   longer skip zeroization. Not covered: `shamir-vault` frees its internal
   polynomial buffers without wiping them, `ShamirShare::to_hex` returns a
   plain `String`, and a few by-value seed copies passed to the underlying

@@ -11,7 +11,7 @@
 //! policy that changes over a key's life; they are authenticated by a
 //! [`MachineCertificate`](crate::MachineCertificate) signed by the identity
 //! key, never by the key encoding (review finding code H1). The version 1
-//! encoding of zid 0.4.0, which carried them unauthenticated, is refused;
+//! encoding of ZID 0.4.0, which carried them unauthenticated, is refused;
 //! the reader for it was removed in 0.8.0.
 //!
 //! Capabilities are enforced on the holder's side: [`MachineKeyPair::sign`]
@@ -37,7 +37,7 @@ use crate::ops::signing::{
 };
 use crate::wire::{push_field, Reader};
 
-/// Version byte of the [`MachinePublicKey`] encoding zid writes.
+/// Version byte of the [`MachinePublicKey`] encoding ZID writes.
 pub const MACHINE_PUBLIC_KEY_VERSION: u8 = 2;
 
 type KemDecapKey = ml_kem::DecapsulationKey<MlKem1024>;
@@ -228,7 +228,7 @@ impl MachinePublicKey {
     /// algorithm ids, length fields equal to what the algorithms fix,
     /// canonical keys and no trailing bytes.
     ///
-    /// Version 1 (zid 0.4.0) is refused with
+    /// Version 1 (ZID 0.4.0) is refused with
     /// [`CryptoError::UnknownAlgorithm`].
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
         let version = *bytes.first().ok_or(CryptoError::InvalidLength {

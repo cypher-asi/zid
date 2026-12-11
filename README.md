@@ -1,13 +1,13 @@
-# zid
+# ZID
 
 Post-quantum-only identity keys: one 256-bit root secret derives ML-DSA-87
 signing keys and ML-KEM-1024 encapsulation keys with HKDF-SHA-512.
 
-zid 0.4.0 was the ZID of [the-grid](https://github.com/cypher-asi/the-grid)
+ZID 0.4.0 was the ZID of [the-grid](https://github.com/cypher-asi/the-grid)
 (`crates/zid`, grid commit `ce78353`). 0.5.0 diverges from it: it
-releases the fixes of a post-quantum security review as zid's own code:
+releases the fixes of a post-quantum security review as ZID's own code:
 signing contexts, a bound KDF for shared secrets, enforced capabilities,
-zid's own Shamir engine with OS-random coefficients and identity-checked
+ZID's own Shamir engine with OS-random coefficients and identity-checked
 recovery, and version 3 fingerprints with identity-signed machine certificates.
 Keys did not change. 0.6.0 removes the `did:zid:` strings: use `Fingerprint`. 0.7.0 adds HPKE
 (RFC 9180) with ML-KEM-1024 for encrypting to a machine key, and
@@ -20,14 +20,14 @@ dependency policy under CI.
 number and a validity and are checked against what the verifier expects;
 HPKE envelopes are bound to the recipient and to a context the caller
 names; a signed envelope tells the recipient which machine sent it; and
-everything that was kept only to read zid 0.4.0 data is gone, so there is
+everything that was kept only to read ZID 0.4.0 data is gone, so there is
 one version of each format. Keys did not change. Certificates must be
 reissued: see [Upgrading to 0.8.0](#upgrading-to-080), `CHANGELOG.md` and
 [Tracking the-grid](#tracking-the-grid).
 
 0.9.0 brings 0.7.1 and 0.8.0 onto the main line together with their
 tests, fuzzing and CI, and removes the last two things kept for old
-callers: the shares of zid 0.4.0 no longer decode, and the
+callers: the shares of ZID 0.4.0 no longer decode, and the
 `SERVICE_ACCESS` alias is gone. Keys did not change. See
 [Upgrading to 0.9.0](#upgrading-to-090).
 
@@ -66,7 +66,7 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
   `zid:v3:<role>:<purpose>` (for example `zid:v3:identity:machine-cert`),
   passed as the FIPS 204 context string. Every `sign` and `verify` takes
   one, and a key accepts only contexts of its own role (`identity` or
-  `machine`). There is no empty context: the signatures zid 0.4.0 made
+  `machine`). There is no empty context: the signatures ZID 0.4.0 made
   without one no longer verify.
 - **EncapBundle / SharedSecret**: ML-KEM-1024 encapsulation to a machine
   public key. It is anonymous: the bundle does not identify or authenticate
@@ -78,7 +78,7 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
   and AES-256-GCM (`0x0002`). `MachineKeyPair::open` decrypts (it needs
   `ENCRYPT`). `send_export` / `receive_export` establish a shared secret
   without a payload. Every call takes a non-empty application context;
-  zid binds the envelope to it and to the recipient's v3 fingerprint, so
+  ZID binds the envelope to it and to the recipient's v3 fingerprint, so
   it opens only for that machine key (both of its public keys) and that
   context. HPKE's `enc` is the raw ML-KEM ciphertext and the recipient key
   the raw ML-KEM key, so other HPKE implementations of the suite
@@ -100,7 +100,7 @@ the same NeuralKey derives different keys. See `CHANGELOG.md`.
   algorithm ids. A machine fingerprint binds both public keys and is
   distinct from an identity fingerprint even for the same signing key.
   Fingerprints compare in constant time. This is version 3, the only one:
-  the 32-byte version 2 fingerprints of zid 0.4.0 no longer decode.
+  the 32-byte version 2 fingerprints of ZID 0.4.0 no longer decode.
 - **ShamirShare**: a t-of-n share of the NeuralKey (`shamir` feature),
   zeroized on drop and not `Clone`. Recovering from shares always names
   the identity the shares must give (its `Fingerprint`), except in
@@ -147,7 +147,7 @@ integers have no prefix and are big-endian.
 is the first 4 bytes of
 SHA-512(`"zid:shamir-share:v1" ‖ 0x01 ‖ x ‖ y`); it catches typing and
 storage errors, not tampering. Shares of any other length (the 34-byte
-shares of zid 0.4.0 included), or with x = 0, are refused. A share's index
+shares of ZID 0.4.0 included), or with x = 0, are refused. A share's index
 is its x-coordinate. With the `serde` feature a
 `Signature` serializes as its tagged bytes and is decoded strictly.
 
@@ -166,7 +166,7 @@ is. `Display` prints the bytes as lowercase hex and `Debug` as
 `Fingerprint(<hex>)`. Neither is a storage format.
 
 `MACHINE_PUBLIC_KEY_VERSION` is 2, and `MachinePublicKey::from_bytes`
-reads only version 2. The version 1 encoding of zid 0.4.0 (4173 bytes),
+reads only version 2. The version 1 encoding of ZID 0.4.0 (4173 bytes),
 whose capabilities and epoch were unauthenticated claims, is refused. A
 `MachineCertificate` is signed by the identity key under the signing
 context `zid:v3:identity:machine-cert`, over every byte before
@@ -203,8 +203,8 @@ with the label `zid:v3:hpke-seal` for `seal` and `open`, and
 the caller's and must not be empty. The construction under `info` is
 checked against the test vectors of draft-ietf-hpke-pq (appendix A.3) and
 Wycheproof, the key schedule against RFC 9180, and the `info` layout by a
-known answer recomputed outside zid. Exported secrets are 32 to 64 bytes.
-Version 1 envelopes (zid 0.7, `info` passed through unchanged) are refused.
+known answer recomputed outside ZID. Exported secrets are 32 to 64 bytes.
+Version 1 envelopes (ZID 0.7, `info` passed through unchanged) are refused.
 
 `SignedEnvelope` version 1 is the same HPKE with
 
@@ -361,7 +361,7 @@ let machine = derive_machine_keypair(
 let public = machine.public_key();
 
 // Name the protocol and the purpose in the context (it must not be empty).
-// zid binds the envelope to it and to the recipient's fingerprint.
+// ZID binds the envelope to it and to the recipient's fingerprint.
 let context = Transcript::from_fields(&[b"example-protocol/v1", b"backup-delivery"])?;
 let envelope = public.seal(context.as_bytes(), b"request-42", b"secret payload")?;
 
@@ -401,7 +401,7 @@ let received = SignedEnvelope::from_bytes(&sealed.to_bytes())?;
 let opened = phone.open_signed(&laptop.public_key(), context, b"header", &received)?;
 assert_eq!(opened.plaintext.as_slice(), b"secret payload");
 
-// zid does not refuse replays. Remember the sender's fingerprint with the
+// ZID does not refuse replays. Remember the sender's fingerprint with the
 // message id, and refuse a pair you have already accepted.
 let seen = (laptop.public_key().fingerprint(), opened.message_id);
 let again = phone.open_signed(&laptop.public_key(), context, b"header", &received)?;
@@ -463,10 +463,10 @@ Keys, fingerprints, signatures, certificates and envelopes are as in
 
 | Stored by | What | In 0.9.0 | Before upgrading |
 |-----------|------|----------|------------------|
-| 0.4.0 | Shamir shares (34 bytes, 68 hex characters, no checksum) | `ShamirShare::from_bytes` and `from_hex` refuse them | With zid 0.5.0 to 0.8.0, recombine them under the expected identity (`verify_shares`), split the root secret again with `shamir_split` and hand out the new shares. The root secret, and so every key, stays the same. |
+| 0.4.0 | Shamir shares (34 bytes, 68 hex characters, no checksum) | `ShamirShare::from_bytes` and `from_hex` refuse them | With ZID 0.5.0 to 0.8.0, recombine them under the expected identity (`verify_shares`), split the root secret again with `shamir_split` and hand out the new shares. The root secret, and so every key, stays the same. |
 | any | Code naming `MachineKeyCapabilities::SERVICE_ACCESS` | Does not compile | Use `SERVICE_MACHINE`: it has the same bits (`0x23`). |
 
-Coming from 0.7 or earlier, convert with zid 0.7 first, as the next
+Coming from 0.7 or earlier, convert with ZID 0.7 first, as the next
 section says; 0.8.0 was never published, so there is no 0.8 release to
 stop at.
 
@@ -480,7 +480,7 @@ keys do not change: the same NeuralKey, ids and epoch derive the same
 keys, and version 3 fingerprints, context signatures, machine public keys
 (version 2), shares and `derive_key` outputs of 32 bytes or more are what
 they were. What 0.8.0 no longer accepts has to be converted **before**
-upgrading, with zid 0.7 (0.7.0 or 0.7.1), which still reads it:
+upgrading, with ZID 0.7 (0.7.0 or 0.7.1), which still reads it:
 
 | Stored by | What | In 0.8.0 | Before upgrading |
 |-----------|------|----------|------------------|
@@ -497,7 +497,7 @@ Changes in calls:
   `issue_machine_certificate_with_shares` takes the claims too.
 - `seal`, `open`, `send_export` and `receive_export` take a `context`
   where they took `info`. It must not be empty, and it no longer reaches
-  HPKE unchanged: see [Wire formats](#wire-formats) for the `info` zid
+  HPKE unchanged: see [Wire formats](#wire-formats) for the `info` ZID
   builds. An envelope sealed by 0.7 under the same bytes does not open.
 - `derive_key::<N>` and the HPKE exports need N of at least 32. A key that
   0.7 derived with a smaller N cannot be derived again: N is part of the
@@ -506,12 +506,12 @@ Changes in calls:
   the input of a derivation of your own.
 - `FingerprintVersion`, `Fingerprint::version` and `Fingerprint::V2_LEN`
   are gone. Every `Fingerprint` is version 3.
-- Shares written by zid 0.4.0 (34 bytes) were still read by 0.8.0. 0.9.0
+- Shares written by ZID 0.4.0 (34 bytes) were still read by 0.8.0. 0.9.0
   refuses them: see above.
 - Rust 1.88 or later.
 
 The `did:zid:` strings went in 0.6.0. To convert those, parse each one
-with zid 0.5.0 (`Fingerprint::from_did`), which yields the bytes above.
+with ZID 0.5.0 (`Fingerprint::from_did`), which yields the bytes above.
 
 For share recovery, never create the expected identity from
 `identity_from_shares`: altered shares yield a key too. A successful
@@ -519,16 +519,16 @@ decode alone does not establish trust.
 
 ## Security
 
-zid is post-quantum only. It uses the CNSA 2.0 algorithms for signatures
+ZID is post-quantum only. It uses the CNSA 2.0 algorithms for signatures
 and key establishment (ML-DSA-87 and ML-KEM-1024; HPKE with HKDF-SHA384
 and AES-256-GCM), SHA-384 for fingerprints and SHA-512 for key derivation,
 and no symmetric key shorter than 256 bits. One caveat: the
 implementations (the pre-1.0 `ml-dsa` and `ml-kem` crates) are neither
-audited nor validated. zid does not claim to comply with CNSA 2.0.
+audited nor validated. ZID does not claim to comply with CNSA 2.0.
 
-zid gives you keys, signatures and a KEM. It is not a protocol, and it
+ZID gives you keys, signatures and a KEM. It is not a protocol, and it
 leaves the checks below to the caller. Each one comes from a finding of
-the security review; zid 0.5.0 fixes what a key library can, and these
+the security review; ZID 0.5.0 fixes what a key library can, and these
 are what is left (see
 [`docs/upstream-proposals.md`](docs/upstream-proposals.md) for each
 fix):
@@ -555,11 +555,11 @@ fix):
   - `now`: your clock, in seconds since the Unix epoch. Issue certificates
     with short validity; expiry is the only limit that needs no state at
     the verifier.
-  - **zid has no revocation list** and keeps no state. Revoking one
+  - **ZID has no revocation list** and keeps no state. Revoking one
     certificate before it expires, without raising a minimum, means keeping
     your own list of refused serials or machine fingerprints.
   - Serial numbers are the issuer's: use a counter per identity that only
-    grows. zid does not check that two certificates have different serials.
+    grows. ZID does not check that two certificates have different serials.
 - **Pass the identity you expect when recovering from shares.** A wrong,
   altered or missing share interpolates to a different root secret.
   Since 0.5.0 every function that uses the recovered key takes the
@@ -568,7 +568,7 @@ fix):
   does not check: compare the returned `fingerprint` with a trusted value.
 - **Give every protocol message its own signing purpose.** Since 0.5.0
   each signature is bound to a `SigningContext`, and a key accepts only
-  contexts of its own role, but zid cannot tell two of your protocols apart
+  contexts of its own role, but ZID cannot tell two of your protocols apart
   if they use the same purpose.
 - **Get keys from a `SharedSecret` with `derive_key`**, never from
   `expose_raw`. `decapsulate` returns `Ok` with
@@ -588,13 +588,13 @@ fix):
   from a `MachineCertificate` that verified. `MachinePublicKey` does not
   carry them.
 - **A key from `IdentitySigningKey::from_seed` is as good as its seed.**
-  zid does not check the 32 bytes, mix anything into them or wipe your
+  ZID does not check the 32 bytes, mix anything into them or wipe your
   copy. Take them from a cryptographic RNG or from a key derivation with a
   256-bit secret behind it, and use them for nothing else.
 - **A signed envelope names its sender, and that is all it adds.**
   `open_signed` shows that the machine key you named made this envelope
   for this recipient, context and `aad`. What it does not give:
-  - **Replay protection.** zid keeps no state and opens the same envelope
+  - **Replay protection.** ZID keeps no state and opens the same envelope
     every time. Record the sender's fingerprint together with the message
     id that `open_signed` returns, for as long as you would accept the
     envelope again, and refuse a pair you have seen. Key the record on
@@ -610,17 +610,17 @@ fix):
     other way.
   - **Trust in the sender's key.** Check the sender's certificate (with
     `SIGN` required) before you name it to `open_signed`.
-- **There is no forward secrecy, and zid is not a session protocol.** Every
+- **There is no forward secrecy, and ZID is not a session protocol.** Every
   machine KEM key of every epoch derives from the root secret, so whoever
   gets the root secret or enough shares can decrypt everything recorded.
-  Messaging needs ephemeral keys and a ratchet on top of zid.
+  Messaging needs ephemeral keys and a ratchet on top of ZID.
 - **The final binary chooses the randomness source.** `getrandom` picks its
   backend from build flags (`--cfg getrandom_backend`); a custom backend
-  replaces the entropy behind every key. zid relies on the operating
+  replaces the entropy behind every key. ZID relies on the operating
   system's generator and makes no claim about it. When it fails, every
   operation that needs it (key generation, signing, encapsulation,
   splitting) stops with `RandomnessUnavailable`.
-- **Zeroization is best effort, and stops at zid's own buffers.** Wiped
+- **Zeroization is best effort, and stops at ZID's own buffers.** Wiped
   on drop: the root secret, seeds, signing and decapsulation keys, shares,
   shared secrets, derived keys, HPKE key-schedule secrets, decrypted
   plaintext, and the hash states inside HKDF and HMAC. Not wiped, because
@@ -631,7 +631,7 @@ fix):
   `Zeroizing` buffer. Nothing is locked against swap or excluded from
   core dumps; do that in the process that holds the keys.
 - **Constant time is checked in the source, and for some builds in the
-  compiled code.** zid's own arithmetic on secrets (Shamir, the share hex
+  compiled code.** ZID's own arithmetic on secrets (Shamir, the share hex
   codec, the entropy check) uses no secret-dependent branch or table.
   The x86_64 release build was disassembled to confirm it for Shamir and
   the hex codec; other targets and compilers were not. A test
@@ -640,12 +640,12 @@ fix):
   is a measurement on one machine, not a proof. ML-DSA and ML-KEM are as
   constant-time as the `ml-dsa` and `ml-kem` crates make them.
 
-The full post-quantum review of zid 0.4.0, dependencies and code, with
+The full post-quantum review of ZID 0.4.0, dependencies and code, with
 what was checked and what was not, and the final status of every finding
 in 0.5.0, is in
 [`docs/security-review-post-quantum.md`](docs/security-review-post-quantum.md).
 The same record has the review of 0.7.0 that led to 0.7.1 and 0.8.0, and
-the checks added since, which 0.9.0 releases. zid has had no outside audit;
+the checks added since, which 0.9.0 releases. ZID has had no outside audit;
 [`docs/audit-scope.md`](docs/audit-scope.md) says what one should cover.
 The dependency tree contains no classical public-key cryptography, and
 `deny.toml` keeps it that way: it bans the known classical crates by
@@ -665,23 +665,23 @@ release; no run of the workflows on a hosted runner is recorded yet.
 
 ## Minimum supported Rust version
 
-Rust 1.88 (`rust-version` in `Cargo.toml`), since zid 0.8.0. `ml-dsa`
+Rust 1.88 (`rust-version` in `Cargo.toml`), since ZID 0.8.0. `ml-dsa`
 0.1 needs 1.87; the step to 1.88 is for `sha2` 0.11.1 and later, which
 fix the AArch64 backends. CI builds and tests on 1.88 and on the current
 stable release.
 
 ## Tracking the-grid
 
-the-grid vendored zid as a post-quantum-only fork in `crates/zid`, and
-zid 0.4.0 was that fork, with `src/` and `tests/it/` copied unchanged at
-grid commit `ce78353` (2026-12-06). From 0.5.0 zid diverges from the-grid
+the-grid vendored ZID as a post-quantum-only fork in `crates/zid`, and
+ZID 0.4.0 was that fork, with `src/` and `tests/it/` copied unchanged at
+grid commit `ce78353` (2026-12-06). From 0.5.0 ZID diverges from the-grid
 (the user's decision) and is to be integrated back later:
 
-- `src/` and `tests/it/` are zid's own code. The review's proposals are
+- `src/` and `tests/it/` are ZID's own code. The review's proposals are
   implemented here, and remain proposals for the grid's copy, which has
   none of them yet.
 - The grid's changes to `crates/zid` are **ported by hand, not copied**:
-  each grid commit is read, and either ported onto zid's code or recorded
+  each grid commit is read, and either ported onto ZID's code or recorded
   as not taken, with the reason. For 0.5.0 the grid was checked up to
   `3bee265`; its one change since `42336fa`, taking `rust-version` from
   the grid workspace, was not taken.

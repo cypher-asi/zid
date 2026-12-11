@@ -7,14 +7,14 @@ implemented here: which proposals went into which package, the order the
 packages landed in, when a package counted as done, and what is still
 open.
 
-**All five packages are done, and zid 0.5.0 is their release.** What
+**All five packages are done, and ZID 0.5.0 is their release.** What
 stays open after it is listed under [Risks and what needs a
 person](#risks-and-what-needs-a-person) and in the review's [Released in
-zid 0.5.0](security-review-post-quantum.md#released-in-zid-050).
+ZID 0.5.0](security-review-post-quantum.md#released-in-zid-050).
 
 ## Why this repo now patches its own code
 
-The user has decided that zid diverges from the-grid for now and is
+The user has decided that ZID diverges from the-grid for now and is
 integrated back later. Until then the proposals are implemented here, in
 `src/` and the tests, instead of waiting for the-grid. This replaced two
 statements in the docs: "none of this is patched in this repo" in
@@ -49,8 +49,8 @@ none. Every proposal's final status is in
 | [16](upstream-proposals.md#16-smaller-hardening-did-input-length-entropy-errors-secret-copies) | Smaller hardening | PKG-2 |
 | [17](upstream-proposals.md#17-guard-the-hidden-and-hazmat-calls) | Hidden and hazmat calls | PKG-2 (comments and pins); the two RustCrypto requests need a person |
 | [18](upstream-proposals.md#18-evaluate-slh-dsa-for-the-identity-key) | Evaluate SLH-DSA | PKG-5: kept as a record, option A (ML-DSA-87 only) stands |
-| [19](upstream-proposals.md#19-forward-secrecy-belongs-to-the-grids-messaging-protocol) | Forward secrecy in the grid's protocol | PKG-5: kept as a record for the-grid, nothing to change in zid |
-| [20](upstream-proposals.md#20-key-wrapping-in-the-grid-aes-256-and-a-kdf-from-the-profile) | Key wrapping in the-grid | PKG-5: kept as a record for the-grid, nothing to change in zid |
+| [19](upstream-proposals.md#19-forward-secrecy-belongs-to-the-grids-messaging-protocol) | Forward secrecy in the grid's protocol | PKG-5: kept as a record for the-grid, nothing to change in ZID |
+| [20](upstream-proposals.md#20-key-wrapping-in-the-grid-aes-256-and-a-kdf-from-the-profile) | Key wrapping in the-grid | PKG-5: kept as a record for the-grid, nothing to change in ZID |
 
 ## Order
 
@@ -122,7 +122,7 @@ Proposals 3, 13, 14, 15, 16 and 17. Waits for nothing.
   calls saying why and what must hold; the exact pins stay.
 
 **Status: done** (RUS608, merged as q12). Recorded in the review
-under [Fixed in zid 0.5.0](security-review-post-quantum.md#fixed-in-zid-050-proposals-3-11-and-13-to-17).
+under [Fixed in ZID 0.5.0](security-review-post-quantum.md#fixed-in-zid-050-proposals-3-11-and-13-to-17).
 
 ### PKG-3: Version 3 identifiers
 
@@ -143,7 +143,7 @@ and the same tests.
   certificate test: a changed capability or epoch fails verification.
 
 **Status: done** (RUS610, merged as q14). Recorded in the review
-under [Fixed in zid 0.5.0](security-review-post-quantum.md#fixed-in-zid-050-proposals-3-11-and-13-to-17).
+under [Fixed in ZID 0.5.0](security-review-post-quantum.md#fixed-in-zid-050-proposals-3-11-and-13-to-17).
 
 ### PKG-4: Shares API and dependencies
 
@@ -166,7 +166,7 @@ Proposals 8, 12, the API part of 7, and 10. Waits for PKG-1 and PKG-3.
 
 **Status: done** (RUS616). All four proposals landed; the choices are
 recorded in the review under
-[Fixed in zid 0.5.0: proposals 7 (API), 8, 10 and 12](security-review-post-quantum.md#fixed-in-zid-050-proposals-7-api-8-10-and-12).
+[Fixed in ZID 0.5.0: proposals 7 (API), 8, 10 and 12](security-review-post-quantum.md#fixed-in-zid-050-proposals-7-api-8-10-and-12).
 In short: a v2 expected identity is accepted until 0.6.0;
 `issue_machine_certificate_with_shares` closes proposal 11's open item;
 the testkit split is HKDF-seeded (`testkit::shamir_split_from_seed`);
@@ -188,7 +188,7 @@ hold is lifted when the MSRV reaches 1.88.
 
 Waits for PKG-4.
 
-- Proposals 18, 19 and 20 stay as records: they ask nothing of zid's code.
+- Proposals 18, 19 and 20 stay as records: they ask nothing of ZID's code.
 - Review statuses in `security-review-post-quantum.md` and
   `upstream-proposals.md` move from "open" or "proposed upstream" to fixed
   here, and the README Security section loses the duties that no longer
@@ -206,7 +206,7 @@ finding and proposal has its final status in release wording ("fixed in
 Security section keeps eight duties (certificates, the expected identity,
 signing purposes, `derive_key`, capabilities, v2 DIDs, forward secrecy,
 the `getrandom` backend), checked against the review. The choices left
-open are recorded in the review under [Released in zid
+open are recorded in the review under [Released in ZID
 0.5.0](security-review-post-quantum.md#released-in-zid-050): v2
 identifiers, `MachinePublicKeyV1`, the v2 expected identity and
 `SharedSecret::as_bytes` go in 0.6.0; 0.4.0 shares stay readable;
@@ -246,7 +246,7 @@ rebases once.
 ## Decisions
 
 - **No new dependency.** The GF(256) code is this repo's own, and SHA-384
-  comes from `sha2`, which zid already uses.
+  comes from `sha2`, which ZID already uses.
 - **The v3 fingerprint is 49 bytes**: a version byte, then SHA-384 over
   length-prefixed fields with role ids, so identity and machine DIDs of
   the same key differ.
@@ -280,7 +280,7 @@ rebases once.
 
 - **MSRV 1.87 and proposal 10.** Resolved: on crates.io, `hkdf` 0.13.0,
   `hmac` 0.13.0, `sha3` 0.12.0 and `digest` 0.11 declare rust-version
-  1.85, but `sha2` 0.11.1 and 0.11.3 declare 1.88. zid builds and audits
+  1.85, but `sha2` 0.11.1 and 0.11.3 declare 1.88. ZID builds and audits
   cleanly on `sha2` 0.11.0, so proposal 10 landed with sha2 held there.
   Raising the MSRV to 1.88, which lifts the hold, is the user's decision.
 - **The two RustCrypto requests of proposal 17** (randomized signing with
@@ -289,7 +289,7 @@ rebases once.
 - **CI** ([review L5](security-review-post-quantum.md#l5-nothing-enforces-the-policy-yet))
   waits for a GitHub permission only the user can grant. Until then the
   done checks run by hand.
-- **Publishing.** zid 0.5.0 is not published to crates.io and not tagged;
+- **Publishing.** ZID 0.5.0 is not published to crates.io and not tagged;
   both are the user's.
-- **`verify_legacy` after 0.6.0**, and integrating zid back into the-grid,
+- **`verify_legacy` after 0.6.0**, and integrating ZID back into the-grid,
   are the user's to decide.

@@ -1,7 +1,7 @@
 //! Unambiguous byte transcripts for signed or authenticated messages.
 //!
 //! A [`Transcript`] is a sequence of fields, each written as `lp(x)`: its
-//! length as a u32 big-endian, then the bytes. The same rule zid uses for
+//! length as a u32 big-endian, then the bytes. The same rule ZID uses for
 //! its own formats (see [`SharedSecret::derive_key`](crate::SharedSecret::derive_key)).
 //! Two different field lists never encode to the same bytes, so a
 //! signature or an AEAD over a transcript cannot be reinterpreted with

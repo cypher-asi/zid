@@ -1,4 +1,4 @@
-//! Known-answer tests: pin zid's deterministic outputs to fixed bytes.
+//! Known-answer tests: pin ZID's deterministic outputs to fixed bytes.
 //!
 //! Every other test compares the code with itself, so a changed HKDF label,
 //! hash, seed length, byte order, fingerprint label or fingerprint encoding would
@@ -6,7 +6,7 @@
 //! with bytes recorded once instead.
 //!
 //! How the expected values were produced: a one-off generator (not kept) ran
-//! zid 0.4.0, whose `src/` is identical to the-grid's `crates/zid` at commit
+//! ZID 0.4.0, whose `src/` is identical to the-grid's `crates/zid` at commit
 //! `ce78353`, with ml-dsa 0.1.2 and ml-kem 0.3.4, on the fixed inputs below.
 //! It wrote the large values to `tests/vectors/*.hex` and printed the small
 //! ones, which are inlined here. The HKDF seeds and the fingerprint formula
@@ -23,7 +23,7 @@
 //!   hedged and splitting is random), so only their verification and
 //!   recombination are pinned, not how to reproduce them.
 //!
-//! Added for zid 0.5.0 (signing contexts and the shared-secret KDF, review
+//! Added for ZID 0.5.0 (signing contexts and the shared-secret KDF, review
 //! proposals 13 and 14), recorded once in the same way from the 0.5.0 code
 //! with the same inputs; no earlier value was changed:
 //!
@@ -35,7 +35,7 @@
 //!   fixed ciphertext, also recomputed independently from the documented
 //!   info layout.
 //!
-//! Added for zid 0.5.0 (version 3 identifiers, review proposal 11),
+//! Added for ZID 0.5.0 (version 3 identifiers, review proposal 11),
 //! recorded once in the same way from the 0.5.0 code with the same inputs,
 //! by a throwaway test that was then deleted; no earlier value was changed.
 //!
@@ -51,7 +51,7 @@
 //!   the literal context.
 //! - Three fixed v3 byte sequences must decode as v3 and round-trip unchanged.
 //!
-//! Changed for zid 0.8.0 (machine certificate version 2: serial and
+//! Changed for ZID 0.8.0 (machine certificate version 2: serial and
 //! validity, checked against the verifier's expectations):
 //!
 //! - `tests/vectors/machine_certificate.hex` is a version 2 certificate,
@@ -62,7 +62,7 @@
 //! - The version 1 certificate of 0.5.0 is kept unchanged as
 //!   `tests/vectors/machine_certificate_v1.hex` and must be refused.
 //!
-//! Added for zid 0.8.0 (HPKE envelope version 2 and signed envelopes),
+//! Added for ZID 0.8.0 (HPKE envelope version 2 and signed envelopes),
 //! recorded once from the 0.8.0 code by a throwaway test that was then
 //! deleted. Encapsulation and signing are randomized, so what is pinned is
 //! that the stored bytes keep decoding, verifying and decrypting, and
@@ -75,25 +75,25 @@
 //!   to the machine key of the next epoch, with the same context, aad and
 //!   plaintext.
 //!
-//! Changed for zid 0.8.0 (the legacy readers are removed). No stored value
-//! was changed or deleted; what zid does with four of them is now the
+//! Changed for ZID 0.8.0 (the legacy readers are removed). No stored value
+//! was changed or deleted; what ZID does with four of them is now the
 //! opposite:
 //!
 //! - The 0.4.0 signatures (`identity_signature.hex`,
 //!   `machine_signature.hex`) are still valid ML-DSA-87 signatures with an
-//!   empty context, which is checked with `ml-dsa` directly. zid must
+//!   empty context, which is checked with `ml-dsa` directly. ZID must
 //!   verify them under no context.
 //! - The version 1 machine public key (`machine_public_key.hex`) still pins
 //!   the derived keys: the test rebuilds that layout by hand from the
-//!   derived key pair and takes the two keys out of it by offset. zid must
+//!   derived key pair and takes the two keys out of it by offset. ZID must
 //!   refuse to decode it.
 //! - The two version 2 fingerprints of 0.4.0 (32 bytes) must not decode.
-//!   Their SHA3-256 recomputation was dropped with zid's use of `sha3`.
+//!   Their SHA3-256 recomputation was dropped with ZID's use of `sha3`.
 //!
-//! Changed for zid 0.9.0 (the 0.4.0 share reader is removed). The three
+//! Changed for ZID 0.9.0 (the 0.4.0 share reader is removed). The three
 //! 0.4.0 shares are kept unchanged and must now be refused. Their points
 //! are stored again in today's share encoding, with the checksum computed
-//! outside zid, and those shares pin the recovery that the 0.4.0 shares
+//! outside ZID, and those shares pin the recovery that the 0.4.0 shares
 //! pinned before.
 //!
 //! A mismatch here is a compatibility break: existing keys, fingerprints, stored
@@ -152,8 +152,8 @@ const MACHINE_SIGN_SEED_HEX: &str =
 const MACHINE_KEM_SEED_HEX: &str = "2f70e82a936e1adb75c75f53d2474a90a0d915633335ca78ce7beadb8cbabb51\
                                     459f4f73eb39124a3a4b8c74e83c66c4e77ed563c85c0acaa90f77675a0b4446";
 
-/// The version 2 fingerprints that zid 0.4.0 computed for these keys
-/// (`SHA3-256("zid:fingerprint:v2" ‖ 0x01 ‖ ML-DSA-87 vk)`). zid 0.8.0
+/// The version 2 fingerprints that ZID 0.4.0 computed for these keys
+/// (`SHA3-256("zid:fingerprint:v2" ‖ 0x01 ‖ ML-DSA-87 vk)`). ZID 0.8.0
 /// neither computes nor decodes them.
 const IDENTITY_FINGERPRINT_V2_HEX: &str =
     "9cc9778502fa8ec643eb7beae6f17c3f357f3d58a5092c5c69abb95c7065c1f3";
@@ -189,7 +189,7 @@ const SEALED_ENVELOPE: &str = include_str!("vectors/sealed_envelope.hex");
 const SIGNED_ENVELOPE: &str = include_str!("vectors/signed_envelope.hex");
 
 /// Byte offsets of the fields of the version 1 machine public key
-/// (zid 0.4.0).
+/// (ZID 0.4.0).
 const MPK_DSA: core::ops::Range<usize> = 1..2593;
 const MPK_KEM: core::ops::Range<usize> = 2593..4161;
 const MPK_CAPS: core::ops::Range<usize> = 4161..4165;
@@ -347,7 +347,7 @@ fn independent_fingerprint_v3(fields: &[&[u8]]) -> Vec<u8> {
     [&[0x03][..], &h.finalize()].concat()
 }
 
-/// The version 1 encoding of zid 0.4.0, built by hand from a key.
+/// The version 1 encoding of ZID 0.4.0, built by hand from a key.
 fn v1_layout(pk: &MachinePublicKey, caps: MachineKeyCapabilities, epoch: u64) -> Vec<u8> {
     [
         &[0x01][..],
@@ -359,7 +359,7 @@ fn v1_layout(pk: &MachinePublicKey, caps: MachineKeyCapabilities, epoch: u64) ->
     .concat()
 }
 
-/// The machine key as zid 0.4.0 stored it. zid no longer reads that
+/// The machine key as ZID 0.4.0 stored it. ZID no longer reads that
 /// encoding, so the two keys are taken out of it by offset and put into
 /// the version 2 layout.
 fn v1_machine_key() -> MachinePublicKey {
@@ -464,7 +464,7 @@ fn identity_verifying_key_bytes() {
     assert_eq!(via_testkit.verifying_key().to_bytes(), expected);
 }
 
-/// The 32-byte version 2 fingerprints that zid 0.4.0 stored for these keys
+/// The 32-byte version 2 fingerprints that ZID 0.4.0 stored for these keys
 /// do not decode, so they cannot be passed as an expected identity.
 #[test]
 fn stored_version_2_fingerprints_are_refused() {
@@ -501,7 +501,7 @@ fn identity_v3_fingerprint() {
 
 #[test]
 fn machine_public_key_bytes() {
-    // The version 1 encoding of zid 0.4.0: zid neither writes nor reads
+    // The version 1 encoding of ZID 0.4.0: ZID neither writes nor reads
     // it, so it is rebuilt from the derived keys and checked byte for
     // byte. This is what pins the derived machine keys to 0.4.0.
     let expected = unhex(MACHINE_PUBLIC_KEY);
@@ -777,7 +777,7 @@ fn some_contexts(role: fn(&str) -> SigningContext) -> Vec<SigningContext> {
 
 /// A 0.4.0 identity signature was made with an empty context, bound to no
 /// role or purpose. It is still a valid ML-DSA-87 signature (checked with
-/// ml-dsa directly), and zid verifies it under no context: there is no
+/// ml-dsa directly), and ZID verifies it under no context: there is no
 /// empty context and no legacy verifier any more.
 #[test]
 fn stored_legacy_identity_signature_is_refused() {
@@ -1227,7 +1227,7 @@ fn stored_machine_certificate_is_checked_against_expectations() {
     }
 }
 
-/// The version 1 certificate of zid 0.5.0 to 0.7.1 (no serial, no
+/// The version 1 certificate of ZID 0.5.0 to 0.7.1 (no serial, no
 /// validity, verified without expectations) is refused, and its signature
 /// does not carry over to a version 2 certificate with the same fields.
 #[test]
@@ -1453,7 +1453,7 @@ mod shamir {
     use zid::testkit::shamir_share_from_point;
     use zid::ShamirShare;
 
-    /// A 2-of-3 split of the root key, made once by zid 0.4.0 with
+    /// A 2-of-3 split of the root key, made once by ZID 0.4.0 with
     /// `shamir_split`: `index ‖ y (32) ‖ x`, no checksum. Refused since
     /// 0.9.0, and kept unchanged: the points in it still pin the
     /// recovery.
@@ -1464,7 +1464,7 @@ mod shamir {
     ];
 
     /// The same three points as shares of today's encoding,
-    /// `0x01 ‖ x ‖ y ‖ checksum`, computed for zid 0.9.0 outside zid
+    /// `0x01 ‖ x ‖ y ‖ checksum`, computed for ZID 0.9.0 outside ZID
     /// (Python `hashlib`) from the 0.4.0 shares above.
     const SHARES_HEX: [&str; 3] = [
         "01267bd8990b72b9f5ce1965f7a837cea72be50a693e679db834e44763fa16eb40249d64c4f6",
@@ -1518,7 +1518,7 @@ mod shamir {
     }
 
     /// The stored shares are the 0.4.0 points in today's encoding, with
-    /// the checksum recomputed here, and zid encodes those points the
+    /// the checksum recomputed here, and ZID encodes those points the
     /// same way.
     #[test]
     fn stored_shares_are_the_0_4_0_points() {
@@ -1534,7 +1534,7 @@ mod shamir {
         }
     }
 
-    /// zid 0.4.0 shares are refused since 0.9.0, as hex and as bytes.
+    /// ZID 0.4.0 shares are refused since 0.9.0, as hex and as bytes.
     #[test]
     fn stored_0_4_0_shares_are_refused() {
         for old in SHARES_0_4_0_HEX {

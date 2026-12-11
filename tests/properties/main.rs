@@ -1,4 +1,4 @@
-//! Property tests for zid's invariants.
+//! Property tests for ZID's invariants.
 //!
 //! This target belongs to this repo, not to the-grid. (In 0.4.0, `src/` and
 //! `tests/it/` were copies of the grid's `crates/zid`; from 0.5.0 they
@@ -11,7 +11,7 @@
 //!   through its encoding and is decoded strictly.
 //! - `shamir`: any threshold-sized subset of shares, in any order, recovers
 //!   the secret, directly and through the shares API.
-//! - `open_findings`: invariants that zid 0.4.0 breaks, each written the way
+//! - `open_findings`: invariants that ZID 0.4.0 breaks, each written the way
 //!   it should pass and naming the finding in
 //!   `docs/security-review-post-quantum.md` (Part 2) and the proposal in
 //!   `docs/upstream-proposals.md` that fixes it. A test whose fix has not
@@ -22,7 +22,7 @@
 //! writes no regression files, so CI runs the same cases every time. Set
 //! `PROPTEST_RNG_SEED` or `PROPTEST_CASES` to explore other cases locally;
 //! either one replaces the fixed value. Signing and encapsulation still draw
-//! OS randomness inside zid, but every property checked on them holds for
+//! OS randomness inside ZID, but every property checked on them holds for
 //! any randomness.
 //!
 //! **Case counts** come in three tiers ([`Tier`]) so the target stays fast in
@@ -99,7 +99,7 @@ pub(crate) fn config(tier: Tier) -> Config {
     config
 }
 
-/// Turn an error from zid into a failed test case, keeping its message.
+/// Turn an error from ZID into a failed test case, keeping its message.
 pub(crate) fn fail(error: impl Display) -> TestCaseError {
     TestCaseError::fail(error.to_string())
 }

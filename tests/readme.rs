@@ -136,7 +136,7 @@ fn readme_encrypting_to_a_machine_key() -> Result<(), zid::CryptoError> {
     let public = machine.public_key();
 
     // Name the protocol and the purpose in the context (it must not be empty).
-    // zid binds the envelope to it and to the recipient's fingerprint.
+    // ZID binds the envelope to it and to the recipient's fingerprint.
     let context = Transcript::from_fields(&[b"example-protocol/v1", b"backup-delivery"])?;
     let envelope = public.seal(context.as_bytes(), b"request-42", b"secret payload")?;
 
@@ -175,7 +175,7 @@ fn readme_signed_envelope() -> Result<(), zid::CryptoError> {
     let opened = phone.open_signed(&laptop.public_key(), context, b"header", &received)?;
     assert_eq!(opened.plaintext.as_slice(), b"secret payload");
 
-    // zid does not refuse replays. Remember the sender's fingerprint with the
+    // ZID does not refuse replays. Remember the sender's fingerprint with the
     // message id, and refuse a pair you have already accepted.
     let seen = (laptop.public_key().fingerprint(), opened.message_id);
     let again = phone.open_signed(&laptop.public_key(), context, b"header", &received)?;

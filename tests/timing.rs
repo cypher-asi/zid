@@ -306,8 +306,8 @@ fn share(class: Class, x: u8, generator: &mut Generator) -> ShamirShare {
 }
 
 /// Lowercase hex of a share at x = 1, written here rather than by
-/// `to_hex`, so that zid's hex encoder does not run on the input before
-/// it is timed. (The checksum in it comes from zid, outside the clock.)
+/// `to_hex`, so that ZID's hex encoder does not run on the input before
+/// it is timed. (The checksum in it comes from ZID, outside the clock.)
 fn share_hex(class: Class, generator: &mut Generator) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     share(class, 1, generator)
@@ -449,7 +449,7 @@ fn a_secret_dependent_early_exit_is_caught() {
 
 #[test]
 fn early_exit_mul_is_the_same_function() {
-    // The control multiplies in the field zid uses (AES's): 0x53 and 0xca
+    // The control multiplies in the field ZID uses (AES's): 0x53 and 0xca
     // are inverses there, and 0x57 * 0x83 = 0xc1 (FIPS 197, section 4.2).
     assert_eq!(early_exit_mul(0x53, 0xca), 0x01);
     assert_eq!(early_exit_mul(0x57, 0x83), 0xc1);

@@ -2,7 +2,7 @@
 //!
 //! A buffer that grows while it holds a share can leave the share's bytes
 //! in the block it moved out of, where no `Zeroizing` wrapper reaches
-//! them. zid 0.7.0 decoded hex through the `hex` crate, which grew its
+//! them. ZID 0.7.0 decoded hex through the `hex` crate, which grew its
 //! output three times for one share; with an allocator that moves on
 //! `realloc` that left 8, 16 and 32 bytes of the share behind. These tests
 //! pin the fix: decoding a share from hex touches the heap not at all, and
@@ -10,7 +10,7 @@
 //!
 //! They also look at what is in a block at the moment it is freed: a
 //! buffer that held a share must be all zeros by then. That is the wipe
-//! itself, observed from outside `zeroize`, so it holds zid's use of
+//! itself, observed from outside `zeroize`, so it holds ZID's use of
 //! `Zeroizing` and the `zeroize` crate to their promise in whatever build
 //! profile the tests run in (CI runs this file in a release build too,
 //! where a wipe is most likely to be optimized away).
@@ -18,7 +18,7 @@
 //! This file is its own test binary because it replaces the global
 //! allocator. The allocator counts, reads a block before it is freed, and
 //! forwards to the system one; its `unsafe` is that forwarding and that
-//! read. zid itself stays `#![forbid(unsafe_code)]`.
+//! read. ZID itself stays `#![forbid(unsafe_code)]`.
 
 #![cfg(feature = "shamir")]
 

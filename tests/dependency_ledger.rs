@@ -13,9 +13,9 @@
 //! too, so that `cargo deny` admits exactly what the ledger describes.
 //!
 //! The fuzz targets in `fuzz/` are a package with a lock file of its own.
-//! It must lock every package it shares with zid at zid's version (what
+//! It must lock every package it shares with ZID at ZID's version (what
 //! is fuzzed is what ships), list the rest in `fuzz/README.md`, and keep
-//! zid's cargo-deny policy.
+//! ZID's cargo-deny policy.
 
 use std::collections::BTreeSet;
 
@@ -35,12 +35,12 @@ const ROLES: [&str; 6] = [
     "lock-only",
 ];
 
-/// `(name, version)` of every `[[package]]` in Cargo.lock except zid.
+/// `(name, version)` of every `[[package]]` in Cargo.lock except ZID.
 fn locked() -> BTreeSet<(String, String)> {
     packages(LOCK)
 }
 
-/// `(name, version)` of every `[[package]]` in a lock file except zid.
+/// `(name, version)` of every `[[package]]` in a lock file except ZID.
 fn packages(lock: &str) -> BTreeSet<(String, String)> {
     let quoted = |line: &str, key: &str| -> Option<String> {
         let rest = line.strip_prefix(key)?.strip_prefix(" = \"")?;
@@ -176,7 +176,7 @@ fn dependency_ledger_covers_the_fuzz_lock() {
     assert!(fuzz.len() > 40, "fuzz/Cargo.lock was not parsed");
     let zid_names: BTreeSet<&str> = zid.iter().map(|(name, _)| name.as_str()).collect();
 
-    // A package of both lock files has zid's version in both.
+    // A package of both lock files has ZID's version in both.
     let moved: Vec<_> = fuzz
         .iter()
         .filter(|package| zid_names.contains(package.0.as_str()) && !zid.contains(package))
@@ -246,7 +246,7 @@ fn fuzz_deny_toml_is_zids_policy() {
     }
 
     // The fuzz allowlist is the packages of fuzz/Cargo.lock, without the
-    // ones that zid's ledger marks as never built.
+    // ones that ZID's ledger marks as never built.
     let lock_only: BTreeSet<String> = ledger_rows()
         .into_iter()
         .filter(|row| row[2] == "lock-only")

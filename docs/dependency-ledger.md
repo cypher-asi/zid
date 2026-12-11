@@ -17,7 +17,7 @@ change.
    That means: no RustSec advisory that applies to the locked version, no
    yanked version, and no security fix in a later release that the locked
    version lacks, unless the "Held versions" section says why it does not
-   reach zid. A green `cargo audit` is not enough: RustCrypto often ships
+   reach ZID. A green `cargo audit` is not enough: RustCrypto often ships
    side-channel fixes without an advisory, so the changelog of every
    cryptographic crate is read before its version moves.
 3. **A crate with a past advisory may stay only if** the locked version is
@@ -38,12 +38,12 @@ filed against the crate, and no security fix is known in any release.
 
 | Role | Meaning |
 | --- | --- |
-| `shipped` | Compiled into every build of zid. |
+| `shipped` | Compiled into every build of ZID. |
 | `shipped (serde)` | Compiled only with the `serde` feature (on by default). |
 | `shipped (target)` | Compiled only on some targets, named in the row. |
-| `build` | Runs at compile time (a procedural macro or a build script); not linked into zid. |
-| `tests` | Reached only through `[dev-dependencies]`; never part of a build of zid as a dependency. |
-| `lock-only` | Named by an optional dependency that zid does not enable. Never downloaded for a build, never compiled. |
+| `build` | Runs at compile time (a procedural macro or a build script); not linked into ZID. |
+| `tests` | Reached only through `[dev-dependencies]`; never part of a build of ZID as a dependency. |
+| `lock-only` | Named by an optional dependency that ZID does not enable. Never downloaded for a build, never compiled. |
 
 ## Packages
 
@@ -60,7 +60,7 @@ filed against the crate, and no security fix is known in any release.
 | `cfg-if` | 1.0.4 | shipped | getrandom, keccak, sha2 | `cfg` selection macro | None |
 | `cipher` | 0.5.2 | shipped | aes, aes-gcm, ctr | RustCrypto block and stream cipher traits | None |
 | `cmov` | 0.5.4 | shipped | ctutils | Constant-time conditional moves | RUSTSEC-2026-0003 (non-constant-time code generation on ARM32), fixed in 0.4.4; locked version is past it |
-| `const-oid` | 0.10.3 | shipped | digest | Object identifier constants (compiled through ml-dsa's `digest/oid`; zid uses no OID) | None |
+| `const-oid` | 0.10.3 | shipped | digest | Object identifier constants (compiled through ml-dsa's `digest/oid`; ZID uses no OID) | None |
 | `cpubits` | 0.1.1 | shipped | aes, polyval | Compile-time word-size selection | None |
 | `cpufeatures` | 0.3.1 | shipped | aes, keccak, polyval, sha2 | Run-time CPU feature detection | None |
 | `crypto-common` | 0.2.2 | shipped | aead, cipher, digest, kem, ml-dsa, universal-hash | RustCrypto common traits (keys, output sizes) | None |
@@ -90,10 +90,10 @@ filed against the crate, and no security fix is known in any release.
 | `quote` | 1.0.44 | build | zeroize_derive, thiserror-impl, serde_derive, syn, zerocopy-derive | Procedural macro support | None |
 | `r-efi` | 5.3.0 | tests | getrandom 0.3 | UEFI bindings, on UEFI targets only | None |
 | `r-efi` | 6.0.0 | shipped (target) | getrandom 0.4 | UEFI bindings, on UEFI targets only | None |
-| `rand` | 0.9.5 | tests | proptest, zid (floor only) | Random number generators for proptest; zid's own code does not use it | RUSTSEC-2026-0097 (unsound with a custom logger and `rand::rng()`), fixed in 0.9.3; locked version is past it |
+| `rand` | 0.9.5 | tests | proptest, zid (floor only) | Random number generators for proptest; ZID's own code does not use it | RUSTSEC-2026-0097 (unsound with a custom logger and `rand::rng()`), fixed in 0.9.3; locked version is past it |
 | `rand_chacha` | 0.9.0 | tests | proptest, rand | ChaCha generator for proptest | None |
 | `rand_core` | 0.9.5 | tests | rand, rand_chacha, rand_xorshift | RNG traits, proptest's generation | RUSTSEC-2019-0035 and RUSTSEC-2021-0023 concern 0.3 to 0.6.1; locked version is past them |
-| `rand_core` | 0.10.1 | shipped | getrandom, crypto-common, kem, ml-kem, signature | RNG traits that ml-dsa and ml-kem take; zid passes the OS generator | As the row above |
+| `rand_core` | 0.10.1 | shipped | getrandom, crypto-common, kem, ml-kem, signature | RNG traits that ml-dsa and ml-kem take; ZID passes the OS generator | As the row above |
 | `rand_xorshift` | 0.4.0 | tests | proptest | Generator for proptest | None |
 | `regex-syntax` | 0.8.12 | tests | proptest | String strategies in proptest | None |
 | `serde` | 1.0.228 | shipped (serde) | zid, serde_bytes, serde_test | Serialization of public keys, signatures, certificates and identifiers | None filed. 1.0.172 to 1.0.183 shipped a precompiled `serde_derive` binary; the floor in `Cargo.toml` is past them |
@@ -102,12 +102,12 @@ filed against the crate, and no security fix is known in any release.
 | `serde_derive` | 1.0.228 | build | serde | `Serialize` and `Deserialize` derive macros (with the `serde` feature) | As `serde` |
 | `serde_test` | 1.0.177 | tests | zid | serde round-trip assertions | None |
 | `sha2` | 0.11.3 | shipped | zid | SHA-512 (HKDF, share checksum) and SHA-384 (fingerprints, HPKE); `zeroize` feature on | RUSTSEC-2021-0100 (wrong results in the AVX2 backend of 0.9.7), fixed in 0.9.8. 0.11.1 fixed round-constant loading in the AArch64 backends (Stacked Borrows; no wrong output known). 0.11.2 was yanked; 0.11.3 fixes its big-endian AArch64 and 32-bit RISC-V backends. Locked version has all of these |
-| `sha3` | 0.12.0 | shipped | ml-kem | SHA-3 and SHAKE inside ML-KEM. zid's own code does not use it since 0.8.0, which removed the SHA3-256 version 2 fingerprints | None |
+| `sha3` | 0.12.0 | shipped | ml-kem | SHA-3 and SHAKE inside ML-KEM. ZID's own code does not use it since 0.8.0, which removed the SHA3-256 version 2 fingerprints | None |
 | `shake` | 0.1.0 | shipped | ml-dsa, ml-kem | SHAKE128 and SHAKE256 | None |
 | `signature` | 3.0.0 | shipped | ml-dsa | RustCrypto signature traits | None |
 | `spki` | 0.8.1 | lock-only | pkcs8 | X.509 SubjectPublicKeyInfo | None |
 | `sponge-cursor` | 0.1.0 | shipped | sha3, shake | Sponge absorb and squeeze position | None |
-| `subtle` | 2.6.1 | shipped | zid | Constant-time equality and selection in zid's own code | None |
+| `subtle` | 2.6.1 | shipped | zid | Constant-time equality and selection in ZID's own code | None |
 | `syn` | 2.0.117 | build | zeroize_derive, thiserror-impl, serde_derive, zerocopy-derive | Procedural macro support | None |
 | `thiserror` | 2.0.18 | shipped | zid | `CryptoError` derive | None |
 | `thiserror-impl` | 2.0.18 | build | thiserror | Procedural macro of thiserror | None |
@@ -129,14 +129,14 @@ filed against the crate, and no security fix is known in any release.
 
 Versions that are not the newest, and why. Rule 2 applies to each.
 
-A new release is taken at once when it carries a fix that reaches zid.
+A new release is taken at once when it carries a fix that reaches ZID.
 Otherwise it waits until it is at least 14 days old and its source diff
-has been read: a release that fixes nothing for zid can only add risk,
+has been read: a release that fixes nothing for ZID can only add risk,
 and a compromised upload is most likely to be found in its first days.
 `ml-kem` 0.3.7 (one day old, timing fixes) and `sha2` 0.11.3 (nine days
 old, AArch64 fixes) were taken under the first sentence.
 
-| Crate | Locked | Newest | Why held | Does a missing fix reach zid? |
+| Crate | Locked | Newest | Why held | Does a missing fix reach ZID? |
 | --- | --- | --- | --- | --- |
 | `aes` | 0.9.1 | 0.9.4 | 0.9.3 and later need Rust 1.89. 0.9.2 builds on 1.88 but moves and rewrites every backend (about 10,000 changed lines), and has not been read | No: performance and backend selection only |
 | `proptest` | 1.11.0 | 1.12.0 | Tests only; not read | No |
@@ -157,10 +157,10 @@ row here.
 - No elliptic-curve, RSA, DSA or Diffie-Hellman crate, and no TLS stack:
   see the `deny` list in `deny.toml`.
 - No general-purpose HPKE crate: the ones published bundle classical KEMs.
-  zid implements the one suite it uses (`src/ops/hpke.rs`) and checks it
+  ZID implements the one suite it uses (`src/ops/hpke.rs`) and checks it
   against the published vectors.
 - No `hex` crate since 0.7.1 and no `shamir-vault` since 0.5.0: both
-  handled share bytes in ways zid could not make safe from outside
+  handled share bytes in ways ZID could not make safe from outside
   (`src/sharing/hex.rs`, `src/sharing/gf256.rs`).
 - No JSON parser, even for tests: the published vectors are converted to
   `key = value` lines by a script that is not part of the build.

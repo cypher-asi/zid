@@ -14,8 +14,8 @@
 //! algorithm ids. The version byte fixes the hash and the input layout: a
 //! later hash is a new version, not a new format.
 //!
-//! This is version 3, the only one zid computes or reads. Version 2 (32
-//! bytes, SHA3-256 of an ML-DSA-87 verifying key with no role, zid 0.4.0)
+//! This is version 3, the only one ZID computes or reads. Version 2 (32
+//! bytes, SHA3-256 of an ML-DSA-87 verifying key with no role, ZID 0.4.0)
 //! was removed in 0.8.0: any 32 bytes decoded as one, and a machine's
 //! covered only its signing key.
 
@@ -89,7 +89,7 @@ impl Fingerprint {
     /// [`FINGERPRINT_VERSION`].
     ///
     /// Fails with [`CryptoError::InvalidLength`] for any other length (the
-    /// 32-byte version 2 fingerprints of zid 0.4.0 included), and with
+    /// 32-byte version 2 fingerprints of ZID 0.4.0 included), and with
     /// [`CryptoError::UnknownAlgorithm`] for 49 bytes with another version
     /// byte.
     ///

@@ -1,4 +1,4 @@
-//! Invariants that zid 0.4.0 breaks, written the way they should pass.
+//! Invariants that ZID 0.4.0 breaks, written the way they should pass.
 //!
 //! Each test names the Part 2 finding of
 //! `docs/security-review-post-quantum.md` that it checks and the proposal in
@@ -8,7 +8,7 @@
 //! `#[ignore]` of its test. Never change a test so that it passes against
 //! the broken behaviour (review decision 21: no test pins weak behaviour).
 //!
-//! On since zid 0.5.0 (proposal 11, version 3 identifiers):
+//! On since ZID 0.5.0 (proposal 11, version 3 identifiers):
 //! `machine_fingerprint_covers_kem_key` (the fingerprint part of code H1),
 //! `machine_fingerprint_differs_from_identity_fingerprint_of_same_key` (the fingerprint half of
 //! code M2) and `certificate_authenticates_capabilities_and_epoch` (the rest

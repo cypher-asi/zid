@@ -159,7 +159,7 @@ fn count_unique_bytes(data: &[u8; 32]) -> u32 {
 }
 
 /// The longest run of adjacent steps in the same direction (up, down or
-/// level), counted as zid always has: the first run counts its bytes, a
+/// level), counted as ZID always has: the first run counts its bytes, a
 /// later run counts its steps.
 fn max_run_length(data: &[u8; 32]) -> u32 {
     let mut max_run = 1u32;
@@ -198,7 +198,7 @@ fn has_repeating_pattern(data: &[u8; 32]) -> bool {
 mod tests {
     use super::*;
 
-    /// The checks as zid 0.7.0 wrote them, with tables indexed by key
+    /// The checks as ZID 0.7.0 wrote them, with tables indexed by key
     /// bytes, branches and floating point. Kept as the definition the
     /// constant-time versions must agree with on every input.
     mod reference {

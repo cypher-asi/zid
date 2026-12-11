@@ -16,7 +16,7 @@
 //! - **The expected identity is an identity fingerprint.** It is compared
 //!   in constant time with the recovered key's fingerprint; a machine
 //!   fingerprint never matches, and the 32-byte version 2 fingerprints of
-//!   zid 0.4.0 no longer decode.
+//!   ZID 0.4.0 no longer decode.
 
 use crate::error::CryptoError;
 use crate::fingerprint::Fingerprint;
@@ -164,7 +164,7 @@ pub fn derive_machine_keypair_from_shares(
 /// ephemerally from shares: the identity states `claims` about
 /// `machine_key`. The identity key is the one of `claims.identity_id`.
 ///
-/// The same as [`MachineCertificate::issue`], and like it zid does not
+/// The same as [`MachineCertificate::issue`], and like it ZID does not
 /// check how `machine_key` was derived. Issues nothing unless the shares
 /// recover the identity `expected` names (see [`verify_shares`]);
 /// otherwise [`CryptoError::FingerprintMismatch`].

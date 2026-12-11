@@ -149,7 +149,7 @@ fn every_seal_has_a_new_message_id() {
     }
 }
 
-/// zid does not refuse a replay: the same envelope opens twice, with the
+/// ZID does not refuse a replay: the same envelope opens twice, with the
 /// same id, which is what the caller deduplicates on.
 #[test]
 fn a_replay_opens_with_the_same_message_id() {

@@ -168,7 +168,7 @@ pub(crate) fn sign_ml_dsa87(
 /// pre-hashed. See review finding code L7 and proposal 17.
 ///
 /// A failing OS generator is [`CryptoError::RandomnessUnavailable`], as it
-/// is everywhere else in zid; any other refusal (a context over 255 bytes)
+/// is everywhere else in ZID; any other refusal (a context over 255 bytes)
 /// is [`CryptoError::SigningFailed`].
 fn hedged_sign(
     key: &ml_dsa::SigningKey<MlDsa87>,

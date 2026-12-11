@@ -1,7 +1,7 @@
-//! Every strict decoder of zid on the same input.
+//! Every strict decoder of ZID on the same input.
 //!
 //! No decoder may panic, whatever the bytes. One that accepts must give
-//! the same bytes back when the value is encoded again: zid's encodings
+//! the same bytes back when the value is encoded again: ZID's encodings
 //! have one form per value, so a decoder that accepts a second form (a
 //! padded length, an unknown bit, trailing bytes) fails here.
 

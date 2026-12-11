@@ -1,4 +1,4 @@
-# cargo-deny policy for zid. Run locally with `cargo deny --all-features check`.
+# cargo-deny policy for ZID. Run locally with `cargo deny --all-features check`.
 
 [graph]
 all-features = true
@@ -9,7 +9,7 @@ db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 # Version 2 denies every vulnerability, unmaintained and unsound advisory.
 # Yanked crates are denied too. Any ignore below must name the RUSTSEC id and
-# say why it does not affect zid.
+# say why it does not affect ZID.
 yanked = "deny"
 ignore = []
 
@@ -17,7 +17,7 @@ ignore = []
 version = 2
 confidence-threshold = 0.8
 # Every license in the current dependency tree. All are permissive and
-# compatible with zid's MIT license. Add to this list only after review.
+# compatible with ZID's MIT license. Add to this list only after review.
 allow = [
     "MIT",
     "Apache-2.0",
@@ -33,7 +33,7 @@ ignore = false
 # 10 (hkdf 0.13, sha2 0.11, sha3 0.12, no rand_core 0.6) the shipped build
 # has one version of every crate. The proptest dev-dependency (tests only)
 # still adds rand_core 0.9 and getrandom 0.3 (with r-efi 5) through rand
-# 0.9, next to the rand_core 0.10 and getrandom 0.4 that zid uses. zid
+# 0.9, next to the rand_core 0.10 and getrandom 0.4 that ZID uses. ZID
 # cannot unify those from its own manifest, and a skip list would churn
 # with every proptest release, so this stays a warning.
 multiple-versions = "warn"
@@ -44,7 +44,7 @@ wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "all"
 
-# zid is post-quantum only: no classical public-key cryptography (elliptic
+# ZID is post-quantum only: no classical public-key cryptography (elliptic
 # curves, RSA, DSA, finite-field Diffie-Hellman) may enter the dependency
 # tree, through any feature or target. The list is by name, so it is a
 # tripwire, not a proof: a new dependency still needs reading. Removing an
@@ -102,7 +102,7 @@ deny = [
     { crate = "crypto_box", reason = "bundles classical public-key cryptography" },
     { crate = "hpke", reason = "bundles classical public-key cryptography" },
     # Hybrids of a classical and a post-quantum algorithm.
-    { crate = "x-wing", reason = "hybrid with a classical algorithm; zid is post-quantum only" },
+    { crate = "x-wing", reason = "hybrid with a classical algorithm; ZID is post-quantum only" },
     # Round-3 drafts (Kyber, Dilithium). They are not FIPS 203 or FIPS 204 and
 # do not interoperate with ML-KEM or ML-DSA.
     { crate = "pqc_kyber", reason = "pre-standard draft, not FIPS 203/204" },
@@ -121,7 +121,7 @@ deny = [
 # each one why it is there and what is known against it. Add a name here
 # only together with its row there. The four `lock-only` crates of the
 # ledger (base64ct, der, pkcs8, spki) are left out on purpose: they are in
-# Cargo.lock only as optional dependencies that zid does not enable, so
+# Cargo.lock only as optional dependencies that ZID does not enable, so
 # they are not in this graph, and this check fails if one ever is.
 # `tests/dependency_ledger.rs` fails when this list and the ledger differ.
 allow = [

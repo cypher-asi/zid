@@ -1,7 +1,7 @@
 //! Published ML-KEM-1024, ML-DSA-87 and HPKE test vectors, run through the
-//! functions zid itself calls.
+//! functions ZID itself calls.
 //!
-//! `tests/known_answers.rs` pins zid's own outputs; these check the
+//! `tests/known_answers.rs` pins ZID's own outputs; these check the
 //! primitives underneath against two outside sources:
 //!
 //! - NIST ACVP (`usnistgov/ACVP-Server`, `gen-val/json-files`): key
@@ -22,7 +22,7 @@
 //! failure after a dependency update means the new release computes
 //! something else or accepts something it should refuse: do not update.
 //!
-//! Not covered: signing known answers. zid signs hedged only, so its
+//! Not covered: signing known answers. ZID signs hedged only, so its
 //! signatures cannot be compared with fixed bytes; that the hedged path
 //! produces signatures the standard verifier accepts is checked in
 //! `ops::signing`.
@@ -77,7 +77,7 @@ impl Case {
         self.text(key) == value
     }
 
-    /// Wycheproof `result`: `valid` and `acceptable` must be accepted (zid
+    /// Wycheproof `result`: `valid` and `acceptable` must be accepted (ZID
     /// has no limit that an `acceptable` case in these files exercises),
     /// `invalid` must be refused.
     fn expects_success(&self) -> bool {
@@ -149,7 +149,7 @@ fn kem_recipient(ek: KemEncapKey) -> MachinePublicKey {
     }
 }
 
-/// zid's whole ML-DSA-87 verification path on raw inputs: strict key
+/// ZID's whole ML-DSA-87 verification path on raw inputs: strict key
 /// decoding, strict signature decoding, then verification under `ctx`.
 fn ml_dsa_verifies(pk: &[u8], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
     let Ok(key) = decode_ml_dsa87_vk(pk) else {
@@ -273,7 +273,7 @@ mod wycheproof {
 
     /// Decapsulation, including ciphertexts that must hit implicit
     /// rejection and still give the published secret. A seed or ciphertext
-    /// of the wrong length never reaches ML-KEM: zid's types refuse it.
+    /// of the wrong length never reaches ML-KEM: ZID's types refuse it.
     #[test]
     fn ml_kem_1024_decapsulation() {
         let text = include_str!("../tests/vectors/standard/wycheproof_mlkem1024_decaps.txt");

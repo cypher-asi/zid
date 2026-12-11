@@ -17,7 +17,7 @@ use crate::error::CryptoError;
 
 /// `len` as a u32 big-endian.
 ///
-/// Saturates at `u32::MAX`. Every field zid writes is a key, a fingerprint
+/// Saturates at `u32::MAX`. Every field ZID writes is a key, a fingerprint
 /// or a signature of at most a few KiB, so the bound is never reached; a
 /// field that long could not be stored in these formats anyway.
 pub(crate) fn len_prefix(len: usize) -> [u8; 4] {

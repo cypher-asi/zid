@@ -1,7 +1,7 @@
 //! HPKE (RFC 9180) to a machine key, with ML-KEM-1024.
 //!
 //! One cipher suite, all three algorithms standardized and inside the CNSA
-//! 2.0 profile zid targets:
+//! 2.0 profile ZID targets:
 //!
 //! | Part | Algorithm | HPKE id |
 //! | --- | --- | --- |
@@ -20,7 +20,7 @@
 //!
 //! The caller gives an application `context`, which must not be empty
 //! (name the protocol and the purpose, for example with a
-//! [`Transcript`](crate::Transcript)). zid builds HPKE's `info` from it
+//! [`Transcript`](crate::Transcript)). ZID builds HPKE's `info` from it
 //! and from the recipient's version 3 machine fingerprint:
 //!
 //! ```text
@@ -69,7 +69,7 @@
 //!   it holds.
 //!
 //! The message id is 16 bytes from the OS generator, new for every
-//! envelope. zid keeps no state and cannot refuse a replay; the id is the
+//! envelope. ZID keeps no state and cannot refuse a replay; the id is the
 //! value for the caller to remember (see [`OpenedEnvelope`]).
 //!
 //! # Interoperation
@@ -122,7 +122,7 @@ pub const HPKE_AEAD_ID: u16 = 0x0002;
 /// Version byte of the [`SealedEnvelope`] encoding: HPKE base mode with
 /// ML-KEM-1024, HKDF-SHA384 and AES-256-GCM, with `info` built from the
 /// recipient's fingerprint and the application context (see
-/// [`HPKE_SEAL_LABEL`]). Version 1 (zid 0.7, `info` passed through) is
+/// [`HPKE_SEAL_LABEL`]). Version 1 (ZID 0.7, `info` passed through) is
 /// refused.
 pub const SEALED_ENVELOPE_VERSION: u8 = 2;
 /// First field of the HPKE `info` of [`MachinePublicKey::seal`] and
@@ -188,7 +188,7 @@ const fn suite_id(kem_id: u16, kdf_id: u16, aead_id: u16) -> SuiteId {
     [b'H', b'P', b'K', b'E', k0, k1, d0, d1, a0, a1]
 }
 
-/// The suite of every [`SealedEnvelope`] zid makes.
+/// The suite of every [`SealedEnvelope`] ZID makes.
 const SUITE: SuiteId = suite_id(HPKE_KEM_ID, HPKE_KDF_ID, HPKE_AEAD_ID);
 
 /// The secrets of an HPKE context (RFC 9180 section 5.1). All three are
@@ -595,7 +595,7 @@ impl MachineKeyPair {
 ///
 /// Encoded as
 /// `version (1) ‖ message id (16) ‖ enc (1568) ‖ signature (4628) ‖ ciphertext`,
-/// version [`SIGNED_ENVELOPE_VERSION`]. The signature is zid's
+/// version [`SIGNED_ENVELOPE_VERSION`]. The signature is ZID's
 /// [`Signature`] encoding, with its algorithm byte.
 ///
 /// Nothing in it is authenticated until `open_signed` returns.
@@ -677,7 +677,7 @@ impl SignedEnvelope {
 ///
 /// # Replays
 ///
-/// zid keeps no state, so it opens the same envelope as often as it is
+/// ZID keeps no state, so it opens the same envelope as often as it is
 /// given. To refuse replays, remember **the sender's fingerprint together
 /// with the message id** of every envelope you accept, for as long as you
 /// would accept it again, and refuse a pair you have seen. Key the record
@@ -801,7 +801,7 @@ impl MachineKeyPair {
     /// [`open_signed`](Self::open_signed).
     ///
     /// What it does not give: forward secrecy (a later compromise of the
-    /// recipient's key opens the envelope), replay protection inside zid
+    /// recipient's key opens the envelope), replay protection inside ZID
     /// (see [`OpenedEnvelope`]) and deniability (the signature proves
     /// authorship to anyone). Authenticate `recipient` before sealing to
     /// it.
@@ -843,7 +843,7 @@ impl MachineKeyPair {
     /// `sender` is the machine key the caller expects the envelope to be
     /// from, already authenticated (through its
     /// [`MachineCertificate`](crate::MachineCertificate), which must grant
-    /// `SIGN`). zid does not look the sender up.
+    /// `SIGN`). ZID does not look the sender up.
     ///
     /// Returns the plaintext and the message id; **read [`OpenedEnvelope`]
     /// on replays**.
@@ -899,7 +899,7 @@ impl MachineKeyPair {
 #[cfg(test)]
 mod tests {
     //! Known answers from draft-ietf-hpke-pq-05 appendix A.3 (the
-    //! ML-KEM-1024 suite zid uses) and RFC 9180 appendix A.6.1 (the same
+    //! ML-KEM-1024 suite ZID uses) and RFC 9180 appendix A.6.1 (the same
     //! KDF family and AEAD, to check the key schedule on its own).
 
     use super::*;
@@ -957,7 +957,7 @@ mod tests {
     }
 
     /// RFC 9180 A.6.1: DHKEM(P-521, HKDF-SHA512), HKDF-SHA512,
-    /// AES-256-GCM. The KDF differs from zid's suite, so this checks the
+    /// AES-256-GCM. The KDF differs from ZID's suite, so this checks the
     /// labeled HKDF layout against a second, independent source by
     /// running the same schedule over SHA-512.
     #[test]
@@ -1030,7 +1030,7 @@ mod tests {
     }
 
     /// The recipient of the draft vector: its 64-byte ML-KEM seed `d ‖ z`
-    /// as zid's KEM seed, and the ML-DSA key of `vector_public_key`.
+    /// as ZID's KEM seed, and the ML-DSA key of `vector_public_key`.
     const PQ_SK_R: &str = "73a9ffe155d39edcc023b11171ad6cf541ff85eff68c33b521ba25cbb1b7079bf848b63f5b8ca53f809255b51f1bef24b342d706a77cb460981e16b2ce737552";
     /// `(exporter_context, exported_value)` of the draft vector, `L = 32`.
     const PQ_EXPORTS: [(&str, &str); 5] = [
@@ -1091,7 +1091,7 @@ mod tests {
         }
     }
 
-    /// The `info` zid builds, byte for byte.
+    /// The `info` ZID builds, byte for byte.
     #[test]
     fn bound_info_layout() {
         let recipient = vector_pair().public_key();
@@ -1135,8 +1135,8 @@ mod tests {
 
     /// Known answer for envelope version 2: the draft vector's recipient
     /// key, encapsulation randomness, `aad` and plaintext, sealed in the
-    /// context `zid-kat:hpke`. The ciphertext was recorded once from zid
-    /// 0.8.0 and recomputed outside zid (HKDF-SHA384 and AES-256-GCM in
+    /// context `zid-kat:hpke`. The ciphertext was recorded once from ZID
+    /// 0.8.0 and recomputed outside ZID (HKDF-SHA384 and AES-256-GCM in
     /// Python, from the vector's shared secret and the `info` below).
     /// `enc` is the draft vector's, since `info` does not enter the
     /// encapsulation.
@@ -1214,7 +1214,7 @@ mod tests {
         ));
     }
 
-    /// A version 1 envelope (zid 0.7: `info` passed through) is refused by
+    /// A version 1 envelope (ZID 0.7: `info` passed through) is refused by
     /// its version byte, and its parts do not open as version 2 with the
     /// old `info` as the context.
     #[test]
@@ -1321,8 +1321,8 @@ mod tests {
     /// Known answer for a signed envelope: the draft vector's recipient
     /// key, encapsulation randomness, `aad` and plaintext, a fixed message
     /// id and a fixed sender, in the context `zid-kat:hpke`. The
-    /// ciphertext was recorded once from zid 0.8.0 and recomputed outside
-    /// zid like the one of `version_2_seal_known_answer`. The signature is
+    /// ciphertext was recorded once from ZID 0.8.0 and recomputed outside
+    /// ZID like the one of `version_2_seal_known_answer`. The signature is
     /// hedged, so only its verification is checked.
     #[test]
     fn signed_envelope_known_answer() {

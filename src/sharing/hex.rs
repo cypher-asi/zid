@@ -24,7 +24,7 @@
 //! records which builds were disassembled.
 //!
 //! Encoding is lowercase. Decoding accepts both cases, like the `hex`
-//! crate that zid used through 0.7.0, and nothing else: no whitespace, no
+//! crate that ZID used through 0.7.0, and nothing else: no whitespace, no
 //! prefix.
 
 use zeroize::Zeroizing;

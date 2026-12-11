@@ -68,7 +68,7 @@ impl KemAlgorithm {
 /// HKDF info label of [`SharedSecret::derive_key`].
 pub const KEM_DERIVE_KEY_LABEL: &str = "zid:v3:kem-derive-key";
 /// Shortest key [`SharedSecret::derive_key`] and the HPKE exports produce,
-/// in bytes: 256 bits, the strength of everything else in zid. (It was 16
+/// in bytes: 256 bits, the strength of everything else in ZID. (It was 16
 /// before 0.8.0.)
 pub const MIN_DERIVED_KEY_LEN: usize = 32;
 /// Longest key [`SharedSecret::derive_key`] produces, in bytes (one
@@ -234,14 +234,14 @@ fn shared_secret(key: &mut ml_kem::SharedKey) -> SharedSecret {
 ///
 /// Why the hazmat API: `ml-kem` 0.3.7 offers randomized encapsulation only
 /// through `Encapsulate::encapsulate_with_rng`, which takes an infallible
-/// `CryptoRng`, so a failing OS generator could only panic there. zid draws
+/// `CryptoRng`, so a failing OS generator could only panic there. ZID draws
 /// `m` itself with `getrandom::fill`, which returns an error, and calls
 /// `encapsulate_deterministic`, which is public only with the `hazmat`
 /// feature (`#[doc(hidden)]` otherwise). That is the same computation
 /// `encapsulate_with_rng` does. What must hold: `m` is 32 uniform bytes from
 /// the OS generator, fresh for this call, used once and zeroized after. A
 /// repeated or predictable `m` reveals the shared secret. `ml-kem` is pinned
-/// exactly so the hazmat function cannot change under zid. See review
+/// exactly so the hazmat function cannot change under ZID. See review
 /// finding code L7 and proposal 17.
 fn encapsulate_with_os_randomness(
     ek: &ml_kem::EncapsulationKey<MlKem1024>,
